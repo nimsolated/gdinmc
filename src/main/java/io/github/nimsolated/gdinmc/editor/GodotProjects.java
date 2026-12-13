@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /** Godot's own project list, the one its Project Manager shows. */
 public final class GodotProjects {
@@ -21,16 +22,43 @@ public final class GodotProjects {
     private GodotProjects() {
     }
 
+    /** Where this system's Godot keeps its project list. */
+    public static Path listFile(Path godotExecutable) {
+        return listFile(godotExecutable, editorDataFolder(System.getProperty("os.name"), System::getenv));
+    }
+
     /**
      * A self-contained Godot, with {@code _sc_} or {@code ._sc_} next to it as Steam's has, keeps the list in its own folder. Any other
-     * keeps it in the user's application data folder.
+     * keeps it in {@code editorDataFolder}. As Godot's own EditorPaths decides.
      */
-    public static Path listFile(Path godotExecutable, Path appData) {
+    public static Path listFile(Path godotExecutable, Path editorDataFolder) {
         Path folder = godotExecutable.toAbsolutePath().getParent();
-        if (Files.exists(folder.resolve("_sc_")) || Files.exists(folder.resolve("._sc_"))) {
-            return folder.resolve("editor_data").resolve("projects.cfg");
+        boolean selfContained = hasSelfContainedFile(folder);
+        // On macOS Godot looks beside its .app too, because the bundle is read-only, and keeps its data there.
+        if (folder.endsWith(Path.of("Contents", "MacOS"))) {
+            folder = folder.getParent().getParent().getParent();
+            selfContained |= hasSelfContainedFile(folder);
         }
-        return appData.resolve("Godot").resolve("projects.cfg");
+        return (selfContained ? folder.resolve("editor_data") : editorDataFolder).resolve("projects.cfg");
+    }
+
+    /** The folder a Godot that is not self-contained keeps its editor data in, as Godot's own OS classes find it. */
+    public static Path editorDataFolder(String osName, UnaryOperator<String> environment) {
+        String home = environment.apply("HOME") != null ? environment.apply("HOME") : System.getProperty("user.home");
+        if (osName.startsWith("Windows")) {
+            String appData = environment.apply("APPDATA");
+            return Path.of(appData != null ? appData : System.getProperty("user.home"), "Godot");
+        }
+        if (osName.startsWith("Mac")) {
+            return Path.of(home, "Library", "Application Support", "Godot");
+        }
+        // Godot ignores a relative XDG_DATA_HOME, as the XDG Base Directory specification asks.
+        String dataHome = environment.apply("XDG_DATA_HOME");
+        return (dataHome != null && dataHome.startsWith("/") ? Path.of(dataHome) : Path.of(home, ".local", "share")).resolve("godot");
+    }
+
+    private static boolean hasSelfContainedFile(Path folder) {
+        return Files.exists(folder.resolve("_sc_")) || Files.exists(folder.resolve("._sc_"));
     }
 
     /** The projects in the list, by name. A missing list is an empty one. */

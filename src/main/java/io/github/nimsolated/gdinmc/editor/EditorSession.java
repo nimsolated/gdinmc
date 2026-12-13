@@ -9,9 +9,13 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.Channel;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -19,7 +23,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -46,6 +52,8 @@ public final class EditorSession implements AutoCloseable {
     public static final int CREDITS_IN_FLIGHT = 4;
     private static final long CONNECT_TIMEOUT_NANOS = 5L * 60 * 1_000_000_000L;
     private static final long ACCEPT_POLL_MILLIS = 100;
+    /** How long a reset connection waits for Godot to exit, to tell a quit from a crash. */
+    private static final long EXIT_WAIT_SECONDS = 5;
     /**
      * The Bridge dials 127.0.0.1. Not {@link InetAddress#getLoopbackAddress()}: the game runs with preferIPv6Addresses=system, which
      * makes that ::1 on Windows.
@@ -269,7 +277,7 @@ public final class EditorSession implements AutoCloseable {
                 }
             }
         } catch (IOException e) {
-            end(e instanceof EOFException ? "The editor closed" : Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+            end(endReason(e, process));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             end("Interrupted");
@@ -277,55 +285,133 @@ public final class EditorSession implements AutoCloseable {
     }
 
     /**
-     * Accepts connections until one proves it is the Bridge GDinMC started.
-     * shortcut: a local program that connects and stays silent holds the port until Godot is restarted; add a handshake timeout
-     * if that ever matters.
+     * Why the connection ended. On Windows, Godot's exit resets the connection instead of closing it when messages from the mod are
+     * still unread, so a reset from an editor that then exits with code 0 is a normal close too. A crash exits with another code.
      */
-    private SocketChannel acceptBridge() throws IOException, InterruptedException {
-        long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
-        while (true) {
-            SocketChannel candidate = server.accept();
-            if (candidate == null) {
-                if (process != null && !process.isAlive()) {
-                    throw new IOException("Godot closed before its GDinMC Bridge connected. Is the Bridge enabled in the project?");
-                }
-                if (System.nanoTime() > deadline) {
-                    throw new IOException("Godot's GDinMC Bridge did not connect in time. Is the Bridge enabled in the project?");
-                }
-                Thread.sleep(ACCEPT_POLL_MILLIS);
-                continue;
-            }
-            candidate.configureBlocking(true);
-            Hello hello = readHello(candidate);
-            if (hello != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), hello.token().getBytes(StandardCharsets.UTF_8))) {
-                server.close();
-                if (hello.protocolVersion() != Messages.PROTOCOL_VERSION) {
-                    candidate.close();
-                    throw new IOException("The project's GDinMC Bridge speaks protocol %d, this GDinMC speaks %d"
-                            .formatted(hello.protocolVersion(), Messages.PROTOCOL_VERSION));
-                }
-                candidate.socket().setTcpNoDelay(true);
-                editorWindow = hello.editorWindow();
-                return candidate;
-            }
-            LOGGER.warn("Refused a connection to the GDinMC port that did not carry the session token");
-            candidate.close();
+    static String endReason(IOException failure, @Nullable Process editor) {
+        if (failure instanceof EOFException || failure instanceof SocketException && exitedNormally(editor)) {
+            return "The editor closed";
+        }
+        return Objects.toString(failure.getMessage(), failure.getClass().getSimpleName());
+    }
+
+    private static boolean exitedNormally(@Nullable Process editor) {
+        try {
+            return editor != null && editor.waitFor(EXIT_WAIT_SECONDS, TimeUnit.SECONDS) && editor.exitValue() == 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
-    private static @Nullable Hello readHello(SocketChannel candidate) {
-        try {
-            ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-            readFully(candidate, header);
-            int payloadLength = header.flip().getInt() - 1;
-            if (header.get() != Messages.HELLO || payloadLength < 0 || payloadLength > Messages.MAX_HELLO_BYTES) {
-                return null;
+    /**
+     * Accepts connections until one proves it is the Bridge GDinMC started. Every connection's HELLO is read as its bytes arrive,
+     * so a local program that connects and stays silent holds up no other connection, and the connect limit still runs.
+     */
+    private SocketChannel acceptBridge() throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
+        SocketChannel bridge = null;
+        try (Selector selector = Selector.open()) {
+            server.register(selector, SelectionKey.OP_ACCEPT);
+            try {
+                while (bridge == null) {
+                    if (!server.isOpen()) {
+                        throw new ClosedChannelException();
+                    }
+                    if (process != null && !process.isAlive()) {
+                        throw new IOException("Godot closed before its GDinMC Bridge connected. Is the Bridge enabled in the project?");
+                    }
+                    if (System.nanoTime() > deadline) {
+                        throw new IOException("Godot's GDinMC Bridge did not connect in time. Is the Bridge enabled in the project?");
+                    }
+                    selector.select(ACCEPT_POLL_MILLIS);
+                    if (Thread.interrupted()) {
+                        throw new InterruptedException();
+                    }
+                    Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
+                    while (bridge == null && keys.hasNext()) {
+                        SelectionKey key = keys.next();
+                        keys.remove();
+                        if (key.channel() == server) {
+                            SocketChannel candidate = server.accept();
+                            if (candidate != null) {
+                                candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ, new PendingHello());
+                            }
+                        } else if (key.isValid()) {
+                            bridge = bridgeOnceItsHelloArrives(key);
+                        }
+                    }
+                }
+            } finally {
+                for (SelectionKey key : selector.keys()) {
+                    if (key.channel() != server && key.channel() != bridge) {
+                        closeQuietly(key.channel());
+                    }
+                }
             }
-            ByteBuffer payload = ByteBuffer.allocate(payloadLength);
-            readFully(candidate, payload);
-            return Messages.decodeHello(payload.flip());
+        }
+        // The selector is closed, so the connection may block again.
+        bridge.configureBlocking(true);
+        bridge.socket().setTcpNoDelay(true);
+        return bridge;
+    }
+
+    /** The connection, once its whole HELLO carries the session token. Null while the HELLO is still arriving or after a refusal. */
+    private @Nullable SocketChannel bridgeOnceItsHelloArrives(SelectionKey key) throws IOException {
+        SocketChannel candidate = (SocketChannel) key.channel();
+        Hello hello;
+        try {
+            hello = ((PendingHello) key.attachment()).readFrom(candidate);
         } catch (IOException e) {
+            refuse(candidate);
             return null;
+        }
+        if (hello == null) {
+            return null;
+        }
+        if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), hello.token().getBytes(StandardCharsets.UTF_8))) {
+            refuse(candidate);
+            return null;
+        }
+        server.close();
+        if (hello.protocolVersion() != Messages.PROTOCOL_VERSION) {
+            candidate.close();
+            throw new IOException("The project's GDinMC Bridge speaks protocol %d, this GDinMC speaks %d"
+                    .formatted(hello.protocolVersion(), Messages.PROTOCOL_VERSION));
+        }
+        editorWindow = hello.editorWindow();
+        return candidate;
+    }
+
+    private static void refuse(SocketChannel candidate) {
+        LOGGER.warn("Refused a connection to the GDinMC port that did not carry the session token");
+        closeQuietly(candidate);
+    }
+
+    /** One connection's HELLO, read as its bytes arrive. */
+    private static final class PendingHello {
+        private final ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        private @Nullable ByteBuffer payload;
+
+        /** The HELLO once all of it is in, or null while more is to come. Throws when the connection sends anything else. */
+        @Nullable Hello readFrom(SocketChannel candidate) throws IOException {
+            if (payload == null) {
+                if (candidate.read(header) < 0) {
+                    throw new EOFException();
+                }
+                if (header.hasRemaining()) {
+                    return null;
+                }
+                int payloadLength = header.flip().getInt() - 1;
+                if (header.get() != Messages.HELLO || payloadLength < 0 || payloadLength > Messages.MAX_HELLO_BYTES) {
+                    throw new ProtocolException("The first message is not a HELLO");
+                }
+                payload = ByteBuffer.allocate(payloadLength);
+            }
+            if (payload.hasRemaining() && candidate.read(payload) < 0) {
+                throw new EOFException();
+            }
+            return payload.hasRemaining() ? null : Messages.decodeHello(payload.flip());
         }
     }
 
