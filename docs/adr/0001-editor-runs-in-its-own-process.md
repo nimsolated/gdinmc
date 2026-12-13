@@ -10,6 +10,6 @@ GDinMC does not load Godot into Minecraft's process. The real Godot editor runs 
 
 ## Consequences
 
-- The editor window has to keep drawing while the player looks at Minecraft, so it is moved off the visible desktop instead of being minimized.
-- The Bridge turns on Godot's single window mode, so dialogs and popups are drawn inside the editor's frames instead of in separate windows.
+- The editor window has to keep drawing while the player looks at Minecraft, and Godot stops drawing only while its window is minimized. The window sits behind Minecraft's window instead (ADR 0005).
+- The mod starts the editor with `--single-window`, so dialogs and popups are drawn inside the editor's frames instead of in separate windows. The editor setting for single window mode is left alone, so the player's normal Godot is unchanged.
 - A game started from the editor opens in its own window, which the Bridge's frames do not include.
