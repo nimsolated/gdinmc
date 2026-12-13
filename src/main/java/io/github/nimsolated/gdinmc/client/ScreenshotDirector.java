@@ -206,7 +206,7 @@ public final class ScreenshotDirector {
 
     /** The test Godot's own project list, as its Project Manager writes it. */
     private static void writeProjectList(Path godot) {
-        Path list = GodotProjects.listFile(godot, Path.of(System.getProperty("user.home")));
+        Path list = GodotProjects.listFile(godot);
         // Never the player's own list: the test Godot keeps its list next to it.
         if (!list.startsWith(godot.toAbsolutePath().getParent())) {
             throw failed("The test Godot is not self-contained, so its project list would be " + list);
