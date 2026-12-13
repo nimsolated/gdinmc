@@ -80,6 +80,7 @@ project, without the Bridge, to `runs/shots/project/`. Then it starts the client
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `H` and check the Editor Monitor:
 
 - `H` with no editor opens the project list, and after the Bridge prompt the world runs with the monitor out and no screen open;
+- Godot draws its window, hidden behind Minecraft, without vsync;
 - pictures of the monitor in first person, third person from behind and from the front, and from above;
 - the monitor stays put after a turn of 40 degrees and swings back in front after a turn of 100;
 - frames stop while you look away from the monitor or hide it, and come again when it is back in view;

@@ -62,4 +62,5 @@ func run(command: String) -> PackedByteArray:
 		"keys": _keys,
 		"last_click": _last_click,
 		"last_captured_motion": _last_captured_motion,
+		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 	}))
