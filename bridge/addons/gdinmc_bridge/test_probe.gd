@@ -6,12 +6,14 @@ extends Node
 ## reached the editor.
 
 const BridgeProtocol := preload("bridge_protocol.gd")
+const FrameCapture := preload("frame_capture.gd")
 const FOCUSED_SLEEP_SETTING := &"interface/editor/timers/low_processor_mode_sleep_usec"
 
 var text_field := LineEdit.new()
 ## On Windows a real capture would take the player's pointer during a local test run, so
 ## the probe only tells the Bridge the mouse is captured. CI captures for real.
 var fakes_capture := false
+var frame_capture: FrameCapture
 var _keys := PackedStringArray()
 var _last_click := []
 var _last_captured_motion := []
@@ -56,6 +58,10 @@ func run(command: String) -> PackedByteArray:
 		"release":
 			fakes_capture = false
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		"idle":
+			# Nothing left to draw, as in an editor nobody touches.
+			set_process(false)
+			text_field.release_focus()
 		"state":
 			pass
 		_:
@@ -72,4 +78,9 @@ func run(command: String) -> PackedByteArray:
 		"ui_size": [ui_size.x, ui_size.y],
 		"sleep_usec": OS.low_processor_usage_mode_sleep_usec,
 		"focused_sleep_usec": EditorInterface.get_editor_settings().get_setting(FOCUSED_SLEEP_SETTING),
+		"frames_drawn": Engine.get_frames_drawn(),
+		"frames_sent": frame_capture.frames_sent,
+		"capture_usec": frame_capture.capture_usec,
+		"send_usec": frame_capture.send_usec,
+		"renderer": RenderingServer.get_current_rendering_method(),
 	}))

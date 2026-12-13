@@ -39,6 +39,8 @@ neoForge {
             systemProperty 'gdinmc.screenshots', 'true'
             systemProperty 'gdinmc.testGodot', godotBinary.absolutePath
             systemProperty 'gdinmc.testProject', testProjectDir.absolutePath
+            // -Pgdinmc.renderer=forward_plus measures the speed on Forward+, which CI cannot draw.
+            systemProperty 'gdinmc.testRenderer', findProperty('gdinmc.renderer') ?: ''
             programArgument '--width'
             programArgument '1280'
             programArgument '--height'

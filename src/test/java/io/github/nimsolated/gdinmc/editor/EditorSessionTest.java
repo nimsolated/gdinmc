@@ -49,26 +49,31 @@ class EditorSessionTest {
     }
 
     @Test
-    void creditsGoOutOneAtATimeAndTheWindowOnlyWhenItChanges() throws Exception {
+    void creditsStopAtTheLimitInFlightAndTheWindowGoesOnlyWhenItChanges() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
             bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.CONNECTED);
 
-            session.requestFrame();
-            session.requestFrame();
+            for (int request = 0; request <= EditorSession.CREDITS_IN_FLIGHT; request++) {
+                session.requestFrame();
+            }
             WindowRect rect = new WindowRect(10, 20, 1280, 720);
             session.followWindow(rect);
             session.followWindow(rect);
 
             ByteBuffer credit = Messages.encodeFrameCredit();
             ByteBuffer windowRect = Messages.encodeWindowRect(rect);
-            ByteBuffer expected = ByteBuffer.allocate(credit.remaining() + windowRect.remaining()).put(credit).put(windowRect).flip();
+            ByteBuffer expected = ByteBuffer.allocate(credit.remaining() * EditorSession.CREDITS_IN_FLIGHT + windowRect.remaining());
+            for (int sent = 0; sent < EditorSession.CREDITS_IN_FLIGHT; sent++) {
+                expected.put(credit.duplicate());
+            }
+            expected.put(windowRect).flip();
             ByteBuffer received = ByteBuffer.allocate(expected.remaining() + 1);
             long deadline = System.currentTimeMillis() + WAIT_MILLIS;
             while (received.position() < expected.remaining() && System.currentTimeMillis() < deadline) {
                 bridge.read(received);
             }
-            assertEquals(expected, received.flip(), "one credit and one window rectangle, nothing more");
+            assertEquals(expected, received.flip(), "the credits up to the limit and one window rectangle, nothing more");
         }
     }
 

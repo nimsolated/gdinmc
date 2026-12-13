@@ -39,6 +39,11 @@ public final class EditorSession implements AutoCloseable {
     }
 
     /** Godot's first start of a project imports it, which takes a while on a slow machine. */
+    /**
+     * Pictures the Bridge may capture before the mod has the first of them. With one, each picture waited for the last one's
+     * whole round trip, about 55 ms on Forward+ with the read's two-frame delay. Four cover that at 60 frames a second.
+     */
+    public static final int CREDITS_IN_FLIGHT = 4;
     private static final long CONNECT_TIMEOUT_NANOS = 5L * 60 * 1_000_000_000L;
     private static final long ACCEPT_POLL_MILLIS = 100;
     /**
@@ -72,7 +77,10 @@ public final class EditorSession implements AutoCloseable {
     private boolean frontReady;
 
     /** Render thread only. */
-    private boolean creditOutstanding;
+    /** Credits sent so far. Each frame answers one, so the ones still out are this minus the frames received. Render thread only. */
+    private long creditsSent;
+    private volatile long receiveNanos;
+    private long uploadNanos;
     private @Nullable WindowRect sentWindowRect;
 
     /** Receives a frame on the render thread; the buffer is only valid during the call. */
@@ -146,23 +154,34 @@ public final class EditorSession implements AutoCloseable {
         return framesReceived.get();
     }
 
+    /** Time spent reading frames' pixels off the connection, for the speed check. Only the reader thread adds to it. */
+    public long receiveNanos() {
+        return receiveNanos;
+    }
+
+    /** Time spent uploading frames to the texture, for the speed check. Render thread only. */
+    public long uploadNanos() {
+        return uploadNanos;
+    }
+
     /** Uploads the newest frame if one arrived since the last upload. Render thread only. */
     public boolean uploadLatestFrame(FrameSink sink) {
         synchronized (frameLock) {
             if (!frontReady || frontBuffer == null || frontSize == null) {
                 return false;
             }
+            long started = System.nanoTime();
             sink.upload(frontBuffer, frontSize.width(), frontSize.height());
+            uploadNanos += System.nanoTime() - started;
             frontReady = false;
         }
-        creditOutstanding = false;
         return true;
     }
 
-    /** Asks the Bridge for the next picture, unless one is already asked for. Render thread only. */
+    /** Asks the Bridge for another picture, unless {@link #CREDITS_IN_FLIGHT} are already asked for. Render thread only. */
     public void requestFrame() {
-        if (state == State.CONNECTED && !creditOutstanding) {
-            creditOutstanding = true;
+        if (state == State.CONNECTED && creditsSent - framesReceived.get() < CREDITS_IN_FLIGHT) {
+            creditsSent++;
             send(Messages.encodeFrameCredit());
         }
     }
@@ -333,7 +352,9 @@ public final class EditorSession implements AutoCloseable {
         if (back == null || back.capacity() < pixelBytes) {
             back = ByteBuffer.allocateDirect(pixelBytes);
         }
+        long started = System.nanoTime();
         readFully(bridge, back.clear().limit(pixelBytes));
+        receiveNanos += System.nanoTime() - started;
         back.flip();
         synchronized (frameLock) {
             backBuffer = frontBuffer;
