@@ -32,6 +32,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL11;
 
 /**
  * The Editor Monitor: the editor's picture on a panel that floats in front of the player and moves with them (ADR 0004). {@code H}
@@ -63,6 +64,8 @@ public final class EditorMonitor {
     private static final Matrix4f CLIP_TO_WORLD = new Matrix4f();
 
     private static boolean out;
+    /** Whether the panel's depth went in this frame, so its colour goes in after the entities. */
+    private static boolean placed;
     /** How far into Focus the panel is, from 0 to 1, now and at the last tick. */
     private static float focus;
     private static float previousFocus;
@@ -141,14 +144,34 @@ public final class EditorMonitor {
         }
     }
 
+    /**
+     * Two passes, so blocks never hide the panel, while whatever stands in front of it, the player's own character in third person
+     * included, still draws over it. After the solid blocks and before the entities, the panel's depth replaces theirs. After the
+     * entities, the panel's colour goes in wherever nothing nearer was drawn.
+     */
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
+            placed = place(event);
+        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES && placed && lastPanel != null) {
+            placed = false;
+            Minecraft minecraft = Minecraft.getInstance();
+            EditorSession session = EditorSessions.current();
+            EditorTexture texture = EditorSessions.texture(minecraft);
+            boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
+                    && texture.width() > 0;
+            draw(minecraft, event, lastPanel, texture, showsPicture || session == null ? null : EditorScreen.status(session));
+        }
+    }
+
+    /** Places this frame's panel, asks for a frame while it is in view, and puts the panel's depth in. False when there is none. */
+    private static boolean place(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         EditorSession session = EditorSessions.current();
         // The open Editor Screen covers the window and asks for frames itself.
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || !out || session == null || minecraft.player == null
+        if (!out || session == null || minecraft.player == null
                 || minecraft.screen != null && minecraft.screen.getClass() == EditorScreen.class) {
-            return;
+            return false;
         }
         EditorTexture texture = EditorSessions.texture(minecraft);
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
@@ -172,14 +195,13 @@ public final class EditorMonitor {
         lastCameraZ = at.z;
         WORLD_TO_CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
         CLIP_TO_WORLD.set(WORLD_TO_CLIP).invert();
-        boolean ended = session.state() == EditorSession.State.ENDED;
         // A panel out of view asks for nothing, so it costs the editor nothing.
-        if (!ended && event.getFrustum().isVisible(bounds(panel))) {
+        if (session.state() != EditorSession.State.ENDED && event.getFrustum().isVisible(bounds(panel))) {
             session.uploadLatestFrame(texture::upload);
             session.requestFrame();
         }
-        boolean showsPicture = !ended && session.framesReceived() > 0 && texture.width() > 0;
-        draw(minecraft, event, panel, texture, showsPicture ? null : EditorScreen.status(session));
+        writeDepth(event, panel);
+        return true;
     }
 
     /** Whether a window pixel shows the panel as last drawn. */
@@ -238,26 +260,48 @@ public final class EditorMonitor {
     }
 
     /**
-     * After the world and before the hand, with the depth test off, so blocks never hide the panel and the hand and the HUD, outside
-     * Focus, still draw over it. The back is a dark face; the front is the picture, or a dark face with {@code status} on it.
+     * The panel's depth, whatever was drawn there before, with no colour. Pushed back a hair, so the colour drawn on the same spot
+     * later passes the depth test.
+     */
+    private static void writeDepth(RenderLevelStageEvent event, MonitorPanel panel) {
+        Matrix4f toView = toView(event, panel);
+        float right = (float) panel.width() / 2;
+        float top = (float) panel.height() / 2;
+        Matrix4fStack modelView = enterPanelSpace();
+        RenderSystem.colorMask(false, false, false, false);
+        // With the depth test off, OpenGL writes no depth either.
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_ALWAYS);
+        RenderSystem.depthMask(true);
+        RenderSystem.disableCull();
+        RenderSystem.enablePolygonOffset();
+        RenderSystem.polygonOffset(1f, 1f);
+        RenderSystem.setShader(GameRenderer::getPositionShader);
+        BufferBuilder face = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION);
+        face.addVertex(toView, -right, top, 0);
+        face.addVertex(toView, right, top, 0);
+        face.addVertex(toView, right, -top, 0);
+        face.addVertex(toView, -right, -top, 0);
+        BufferUploader.drawWithShader(face.buildOrThrow());
+        RenderSystem.polygonOffset(0f, 0f);
+        RenderSystem.disablePolygonOffset();
+        RenderSystem.enableCull();
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.colorMask(true, true, true, true);
+        leavePanelSpace(modelView);
+    }
+
+    /**
+     * After the entities, where nothing nearer was drawn. The hand and, outside Focus, the HUD draw over it. The back is a dark face;
+     * the front is the picture, or a dark face with {@code status} on it.
      */
     private static void draw(Minecraft minecraft, RenderLevelStageEvent event, MonitorPanel panel, EditorTexture texture,
             @Nullable Component status) {
-        Vec3 camera = event.getCamera().getPosition();
-        // Panel space: x to the viewer's right, y up and z toward the viewer, in blocks from the panel's centre.
-        PANEL_TO_WORLD.set((float) panel.rightX(), (float) panel.rightY(), (float) panel.rightZ(), 0f, (float) panel.upX(),
-                (float) panel.upY(), (float) panel.upZ(), 0f, (float) panel.normalX(), (float) panel.normalY(), (float) panel.normalZ(),
-                0f, (float) (panel.centreX() - camera.x), (float) (panel.centreY() - camera.y), (float) (panel.centreZ() - camera.z), 1f);
-        Matrix4f toView = PANEL_TO_VIEW.set(event.getModelViewMatrix()).mul(PANEL_TO_WORLD);
+        Matrix4f toView = toView(event, panel);
         float right = (float) panel.width() / 2;
         float top = (float) panel.height() / 2;
-
-        // AFTER_LEVEL comes after the level's own view matrix is gone; the vertices carry all of it.
-        Matrix4fStack modelView = RenderSystem.getModelViewStack();
-        modelView.pushMatrix();
-        modelView.identity();
-        RenderSystem.applyModelViewMatrix();
-        RenderSystem.disableDepthTest();
+        Matrix4fStack modelView = enterPanelSpace();
+        RenderSystem.enableDepthTest();
         RenderSystem.depthMask(false);
         RenderSystem.disableBlend();
         RenderSystem.enableCull();
@@ -294,7 +338,28 @@ public final class EditorMonitor {
         }
 
         RenderSystem.depthMask(true);
-        RenderSystem.enableDepthTest();
+        leavePanelSpace(modelView);
+    }
+
+    /** Panel space, x to the viewer's right, y up and z toward the viewer in blocks from the panel's centre, to view space. */
+    private static Matrix4f toView(RenderLevelStageEvent event, MonitorPanel panel) {
+        Vec3 camera = event.getCamera().getPosition();
+        PANEL_TO_WORLD.set((float) panel.rightX(), (float) panel.rightY(), (float) panel.rightZ(), 0f, (float) panel.upX(),
+                (float) panel.upY(), (float) panel.upZ(), 0f, (float) panel.normalX(), (float) panel.normalY(), (float) panel.normalZ(),
+                0f, (float) (panel.centreX() - camera.x), (float) (panel.centreY() - camera.y), (float) (panel.centreZ() - camera.z), 1f);
+        return PANEL_TO_VIEW.set(event.getModelViewMatrix()).mul(PANEL_TO_WORLD);
+    }
+
+    /** The vertices carry the whole view transform, so the model-view matrix the level may have set is put aside. */
+    private static Matrix4fStack enterPanelSpace() {
+        Matrix4fStack modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix();
+        modelView.identity();
+        RenderSystem.applyModelViewMatrix();
+        return modelView;
+    }
+
+    private static void leavePanelSpace(Matrix4fStack modelView) {
         modelView.popMatrix();
         RenderSystem.applyModelViewMatrix();
     }
@@ -305,7 +370,7 @@ public final class EditorMonitor {
         // A hair in front of the face; font units run down the panel.
         TEXT_TO_VIEW.set(toView).translate(0f, 0f, 0.001f).scale(scale, -scale, scale);
         font.drawInBatch(status, -font.width(status) / 2f, -font.lineHeight / 2f, TEXT_COLOUR, false, TEXT_TO_VIEW, buffers,
-                Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT);
+                Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
         buffers.endBatch();
     }
 }

@@ -27,7 +27,8 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
 
 `H` shows or hides the Editor Monitor: the editor's picture on a panel that floats in front of you at eye height, about half
 the view wide, while you play. It moves with you, stays put while you look around it, and swings back in front once you turn
-more than 60 degrees away. Blocks never hide it. Pressed with no editor running, `H` opens the project list, and the monitor
+more than 60 degrees away. Blocks never hide it, but your own character in third person, and anything else that
+stands in front of it, draws over it. Pressed with no editor running, `H` opens the project list, and the monitor
 comes out once the editor starts. A hidden monitor, or one you look away from, asks the editor for nothing.
 
 With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
