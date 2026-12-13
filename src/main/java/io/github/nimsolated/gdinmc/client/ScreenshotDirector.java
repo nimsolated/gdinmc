@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,6 +36,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -78,10 +80,14 @@ public final class ScreenshotDirector {
     private static final int TICKS_BETWEEN_QUESTIONS = 10;
     /** Long enough for the editor to draw its last frame, so it has nothing left to draw. */
     private static final int TICKS_TO_GO_IDLE = 40;
+    /** Values unlike the defaults, so the check sees the config reach the panel. */
+    private static final double MONITOR_WIDTH = 4.0;
+    private static final double MONITOR_DISTANCE = 3.0;
+    private static final int TICKS_TO_DRAW_THE_MONITOR = 5;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        GOING_IDLE, CHECKING_THE_CHANGE, QUITTING, DONE
+        GOING_IDLE, CHECKING_THE_CHANGE, CHECKING_THE_MONITOR_SIZE, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -187,6 +193,24 @@ public final class ScreenshotDirector {
                         state -> "x".equals(state.get("text").getAsString()) && state.get("pending_reads").getAsInt() == 0,
                         "the changed text with no picture reads left waiting")) {
                     LOGGER.info("[screenshots] The picture of a change on an idle editor went out within {} ticks", ticksInPhase);
+                    minecraft.setScreen(null);
+                    ClientConfig.MONITOR_WIDTH.set(MONITOR_WIDTH);
+                    ClientConfig.MONITOR_DISTANCE.set(MONITOR_DISTANCE);
+                    EditorMonitor.show(minecraft);
+                    enter(Phase.CHECKING_THE_MONITOR_SIZE);
+                }
+            }
+            case CHECKING_THE_MONITOR_SIZE -> {
+                MonitorPanel panel = EditorMonitor.lastPanel();
+                if (waitUntil(panel != null && ticksInPhase > TICKS_TO_DRAW_THE_MONITOR, "the Editor Monitor's panel")) {
+                    Vec3 eyes = minecraft.player.getEyePosition(1f);
+                    double distance = eyes.distanceTo(new Vec3(panel.centreX(), panel.centreY(), panel.centreZ()));
+                    if (Math.abs(panel.width() - MONITOR_WIDTH) > 0.01 || Math.abs(distance - MONITOR_DISTANCE) > 0.01) {
+                        throw failed("The monitor is %.2f blocks wide and %.2f away, not the config's %.2f and %.2f"
+                                .formatted(panel.width(), distance, MONITOR_WIDTH, MONITOR_DISTANCE));
+                    }
+                    LOGGER.info("[screenshots] The monitor is {} blocks wide and {} away, as the config says", MONITOR_WIDTH,
+                            MONITOR_DISTANCE);
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }

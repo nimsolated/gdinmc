@@ -31,6 +31,9 @@ more than 60 degrees away. Blocks never hide it, but your own character in third
 stands in front of it, draws over it. Pressed with no editor running, `H` opens the project list, and the monitor
 comes out once the editor starts. A hidden monitor, or one you look away from, asks the editor for nothing.
 
+The monitor is 2.5 blocks wide and floats 2 blocks from your eyes. Mods, GDinMC, Config sets both: Editor Monitor width, from
+0.5 to 8 blocks, and Editor Monitor distance, from 1 to 8 blocks. Its height follows the editor's picture.
+
 With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
 tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
 keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
@@ -87,11 +90,13 @@ and closes the game.
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. One check lets the editor go idle and
 then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the Bridge.
 Compatibility reads each picture at once, so that check matters on Forward+. Another writes a window placement into the test
-project's editor layout before the editor starts, and after the quit the layout must still hold it, not Minecraft's window. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
-picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
-at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
-Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and
-Godot's vsync turned off and its pacing at 240 frames a second.
+project's editor layout before the editor starts, and after the quit the layout must still hold it, not Minecraft's window. A
+third closes the Editor Screen, sets the monitor's width and distance in the config to 4 and 3 blocks, shows the monitor, and
+measures the panel it draws. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes.
+Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest
+editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures
+of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse
+capture, and Godot's vsync turned off and its pacing at 240 frames a second.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.

@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel.Spot;
@@ -85,6 +86,11 @@ public final class EditorMonitor {
     /** The direction the panel floats in, for the client test run. */
     public static double anchorYaw() {
         return PLACEMENT.anchorYaw();
+    }
+
+    /** The panel as last drawn, for the client test run. */
+    static @Nullable MonitorPanel lastPanel() {
+        return lastPanel;
     }
 
     /** Whether the panel has finished moving into Focus, for the client test run. */
@@ -177,14 +183,15 @@ public final class EditorMonitor {
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Vec3 eyes = minecraft.player.getEyePosition(partialTick);
         double aspect = texture.width() > 0 ? (double) texture.height() / texture.width() : DEFAULT_ASPECT;
-        MonitorPanel panel = MonitorPanel.floating(eyes.x, eyes.y, eyes.z, PLACEMENT.anchorYaw(partialTick), MonitorPlacement.DISTANCE,
-                MonitorPlacement.WIDTH, aspect);
+        double width = ClientConfig.MONITOR_WIDTH.get();
+        MonitorPanel panel = MonitorPanel.floating(eyes.x, eyes.y, eyes.z, PLACEMENT.anchorYaw(partialTick),
+                ClientConfig.MONITOR_DISTANCE.get(), width, aspect);
         Camera camera = event.getCamera();
         Vec3 at = camera.getPosition();
         float into = previousFocus + (focus - previousFocus) * partialTick;
         if (into > 0f) {
             Matrix4f projection = event.getProjectionMatrix();
-            MonitorPanel focused = MonitorPanel.focused(at.x, at.y, at.z, camera.getYRot(), camera.getXRot(), MonitorPlacement.WIDTH,
+            MonitorPanel focused = MonitorPanel.focused(at.x, at.y, at.z, camera.getYRot(), camera.getXRot(), width,
                     aspect, 1.0 / projection.m00(), 1.0 / projection.m11(), FOCUS_FILL);
             // Eased in and out.
             panel = MonitorPanel.blend(panel, focused, into * into * (3 - 2 * into));
