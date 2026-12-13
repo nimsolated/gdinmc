@@ -34,7 +34,7 @@ public class EditorScreen extends Screen {
 
     protected final EditorSession session;
     private final EditorTexture texture;
-    private final DoubleClickDetector doubleClicks = new DoubleClickDetector();
+    private final DoubleClickDetector doubleClicks = new DoubleClickDetector(SystemDoubleClick.millis());
     /** GLFW keys and Godot mouse buttons whose press Godot got, so it gets their release even if the screen closes first. */
     private final Set<Integer> heldKeys = new HashSet<>();
     private final Set<Integer> heldButtons = new HashSet<>();
