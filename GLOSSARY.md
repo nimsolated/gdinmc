@@ -20,16 +20,24 @@ _Avoid_: plugin, connector, agent
 The full-screen Minecraft view of the Editor Process, opened with a key.
 _Avoid_: GUI, overlay, editor window
 
-**Release Key**:
-The one key that Godot never receives while the Editor Screen is open. Pressing it leaves the Editor Screen.
-_Avoid_: host key, exit key, escape key
-
 **Editor Monitor**:
 A view of the Editor Process that floats in the world in front of the player and moves with them.
-_Avoid_: screen block, display, TV, hologram
+_Avoid_: floating screen, screen block, display, TV, hologram
+
+**Focus**:
+The state in which the Editor Monitor gets the mouse pointer and every key while the camera stays still.
+_Avoid_: active, grabbed, selected
+
+**Release Key**:
+The one key that Godot never receives while the player uses the editor. Pressing it leaves the Editor Screen or ends Focus.
+_Avoid_: host key, exit key, escape key
 
 ### Players
 
+**Owner**:
+The player an Editor Monitor floats in front of. The monitor shows the Owner's own Editor Process.
+_Avoid_: host, streamer
+
 **Viewer**:
-A player who watches someone else's Editor Monitor and cannot control it.
+A player who watches an Owner's Editor Monitor and cannot control it.
 _Avoid_: spectator, watcher, guest
