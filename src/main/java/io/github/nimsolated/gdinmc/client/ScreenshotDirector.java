@@ -187,6 +187,10 @@ public final class ScreenshotDirector {
             }
             case QUITTING -> {
                 if (session.state() == EditorSession.State.ENDED) {
+                    // The Editor Screen is open, so the mod's frame credits may be unread when Godot exits.
+                    if (!"The editor closed".equals(session.endReason())) {
+                        throw failed("The editor quit when asked, but the connection ended with: " + session.endReason());
+                    }
                     LOGGER.info("[screenshots] Done, the editor quit when asked: {}", session.endReason());
                     phase = Phase.DONE;
                     minecraft.stop();

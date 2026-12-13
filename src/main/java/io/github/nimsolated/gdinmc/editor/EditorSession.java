@@ -9,6 +9,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.Channel;
@@ -20,6 +21,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -46,6 +48,8 @@ public final class EditorSession implements AutoCloseable {
     public static final int CREDITS_IN_FLIGHT = 4;
     private static final long CONNECT_TIMEOUT_NANOS = 5L * 60 * 1_000_000_000L;
     private static final long ACCEPT_POLL_MILLIS = 100;
+    /** How long a reset connection waits for Godot to exit, to tell a quit from a crash. */
+    private static final long EXIT_WAIT_SECONDS = 5;
     /**
      * The Bridge dials 127.0.0.1. Not {@link InetAddress#getLoopbackAddress()}: the game runs with preferIPv6Addresses=system, which
      * makes that ::1 on Windows.
@@ -269,10 +273,30 @@ public final class EditorSession implements AutoCloseable {
                 }
             }
         } catch (IOException e) {
-            end(e instanceof EOFException ? "The editor closed" : Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+            end(endReason(e, process));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             end("Interrupted");
+        }
+    }
+
+    /**
+     * Why the connection ended. On Windows, Godot's exit resets the connection instead of closing it when messages from the mod are
+     * still unread, so a reset from an editor that then exits with code 0 is a normal close too. A crash exits with another code.
+     */
+    static String endReason(IOException failure, @Nullable Process editor) {
+        if (failure instanceof EOFException || failure instanceof SocketException && exitedNormally(editor)) {
+            return "The editor closed";
+        }
+        return Objects.toString(failure.getMessage(), failure.getClass().getSimpleName());
+    }
+
+    private static boolean exitedNormally(@Nullable Process editor) {
+        try {
+            return editor != null && editor.waitFor(EXIT_WAIT_SECONDS, TimeUnit.SECONDS) && editor.exitValue() == 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

@@ -80,7 +80,8 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
+and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Its one check now lets the editor go
 idle and then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the
