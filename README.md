@@ -32,6 +32,9 @@ more than 60 degrees away. Blocks never hide it, but your own character in third
 stands in front of it, draws over it. Pressed with no editor running, `H` opens the project list, and the monitor
 comes out once the editor starts. A hidden monitor, or one you look away from, asks the editor for nothing.
 
+The monitor is 2.5 blocks wide and floats 2 blocks from your eyes. Mods, GDinMC, Config sets both: Editor Monitor width, from
+0.5 to 8 blocks, and Editor Monitor distance, from 1 to 8 blocks. Its height follows the editor's picture.
+
 With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
 tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
 keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
@@ -41,10 +44,14 @@ Godot's window sits behind Minecraft's, at the same place and size, and follows 
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
 freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. While Minecraft shows
 the editor, Godot draws up to 240 frames a second, without vsync. Minecraft's own Max Framerate, in Video Settings, is 120 by
-default, so raise it to see more. When Minecraft closes, Godot's window comes to the front with its border back and its own
-vsync and frame rate, so no unsaved work is lost.
+default, so raise it to see more. When Minecraft closes, Godot's window comes to the front at its own place and size, with its
+border, vsync and frame rate back, so no unsaved work is lost. The project's editor layout keeps the window's own place and size
+too, so opening the project in Godot without Minecraft does not start the editor where Minecraft's window was.
 
-Godot's shortcuts follow a key's position on a US keyboard, so on other layouts a shortcut may sit on a different letter.
+Over the editor's picture, Minecraft's pointer takes the shape Godot gives its own: a text beam over text, a hand over links and
+resize arrows over splitters. Godot's wait and help pointers show as the arrow.
+
+Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZERTY, `Ctrl+Z` is the key labelled Z.
 
 ## Layout
 
@@ -81,17 +88,23 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
+and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Its one check now lets the editor go
-idle and then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the
-Bridge. Compatibility reads each picture at once, so the check matters on Forward+. Another check waits until Minecraft's window is
-active with the editor's right behind it, puts the editor's window in front, and waits until GDinMC puts it back. On Linux the
-stacking needs a window manager, so CI runs Openbox. The last check reads the real pointer and compares it with GLFW's. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
-picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
-at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
-Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and
-Godot's vsync turned off and its pacing at 240 frames a second.
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. One check lets the editor go idle and
+then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the Bridge.
+Compatibility reads each picture at once, so that check matters on Forward+. A second moves Godot's pointer over the probe's text
+field and then over the 3D view, and Minecraft's pointer must take Godot's text beam and then its arrow. A third writes a window
+placement into the test project's editor layout before the editor starts, and after the quit the layout must still hold it, not
+Minecraft's window. A fourth closes the Editor Screen, sets the monitor's width and distance in the config to 4 and 3 blocks,
+shows the monitor, and measures the panel it draws. A fifth waits until Minecraft's window is active with the editor's right
+behind it, puts the editor's window in front, and waits until GDinMC puts it back. On Linux the stacking needs a window manager,
+so CI runs Openbox. A sixth reads the real pointer and compares it with GLFW's. The checks of milestones 1 and 2 are in the file's
+git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse
+capture, a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a
+closed screen. Milestone 2's: `H` with no editor, pictures of the Editor Monitor from four views, its swing, its frames while out
+of view or hidden, Focus with its clicks, typing and mouse capture, and Godot's vsync turned off and its pacing at 240 frames a
+second.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.

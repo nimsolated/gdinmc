@@ -2,8 +2,8 @@
 # both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, protocol 2, token "abc123", editor window 0x000a0b2c
-hello = 15000000010200000006006162633132332c0b0a0000000000
+# HELLO, protocol 3, token "abc123", editor window 0x000a0b2c
+hello = 15000000010300000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
@@ -12,8 +12,8 @@ frame_credit = 0100000065
 window_rect = 1100000066f8ffffff170000008007000038040000
 # TEST_STATE, {"text":"abc"}
 test_state = 11000000030e007b2274657874223a22616263227d
-# KEY, keycode A (65), unicode "A" (65), no location, pressed and echo, Shift held
-key = 0c000000674100000041000000000301
+# KEY, the key at US W (87) labelled Z (90) on the player's layout, unicode "Z" (90), no location, pressed and echo, Shift held
+key = 1000000067570000005a0000005a000000000301
 # MOUSE_BUTTON, left (1), pressed and a double click, Ctrl held, at 640,360, factor 1.0
 mouse_button = 100000006801030280020000680100000000803f
 # MOUSE_MOTION, no modifiers, at 1279,-3
@@ -22,6 +22,8 @@ mouse_motion = 0a0000006900ff040000fdffffff
 test_command = 080000006a05007374617465
 # MOUSE_MODE, captured
 mouse_mode = 020000000401
+# CURSOR_SHAPE, Godot's CURSOR_IBEAM (1)
+cursor_shape = 020000000501
 # MOUSE_RELATIVE, Shift held, moved 40,-3
 mouse_relative = 0a0000006b0128000000fdffffff
 # QUIT_REQUEST

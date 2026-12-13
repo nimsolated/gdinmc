@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(2)
+	assert_int(hello[&"version"]).is_equal(3)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -49,7 +49,7 @@ func test_window_rect_matches_the_example() -> void:
 
 func test_input_matches_the_examples() -> void:
 	assert_dict(BridgeProtocol.decode(_examples["key"])).is_equal({
-		&"type": BridgeProtocol.MessageType.KEY, &"keycode": KEY_A, &"unicode": 65, &"location": KEY_LOCATION_UNSPECIFIED,
+		&"type": BridgeProtocol.MessageType.KEY, &"keycode": KEY_W, &"label": KEY_Z, &"unicode": 90, &"location": KEY_LOCATION_UNSPECIFIED,
 		&"pressed": true, &"echo": true, &"modifiers": 1,
 	})
 	assert_dict(BridgeProtocol.decode(_examples["mouse_button"])).is_equal({
@@ -66,6 +66,10 @@ func test_input_matches_the_examples() -> void:
 
 func test_quit_request_matches_the_example() -> void:
 	assert_dict(BridgeProtocol.decode(_examples["quit_request"])).is_equal({&"type": BridgeProtocol.MessageType.QUIT_REQUEST})
+
+
+func test_cursor_shape_matches_the_example() -> void:
+	assert_array(BridgeProtocol.encode_cursor_shape(DisplayServer.CURSOR_IBEAM)).is_equal(_examples["cursor_shape"])
 
 
 func test_mouse_mode_matches_the_example() -> void:

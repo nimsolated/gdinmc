@@ -12,17 +12,25 @@ var _button_mask := 0
 
 
 func key(message: Dictionary) -> void:
+	Input.parse_input_event(key_event(message))
+
+
+## Sets the three codes as Godot's own Windows build does. The keycode is the key's character on the player's layout when the key
+## and its character are both plain ASCII. The digit row and keys of other scripts, such as Cyrillic, keep their US position.
+static func key_event(message: Dictionary) -> InputEventKey:
 	var event := InputEventKey.new()
+	var position: Key = message[&"keycode"]
+	var label: Key = message[&"label"]
 	event.pressed = message[&"pressed"]
 	event.echo = message[&"echo"]
-	# The mod knows keys by their position on a US keyboard, so one value serves all three.
-	event.keycode = message[&"keycode"]
-	event.physical_keycode = message[&"keycode"]
-	event.key_label = message[&"keycode"]
+	event.physical_keycode = position
+	event.key_label = label if label != KEY_NONE else position
+	var digit := position >= KEY_0 and position <= KEY_9
+	event.keycode = label if _is_ascii(position) and _is_ascii(label) and not digit else position
 	event.unicode = message[&"unicode"]
 	event.location = message[&"location"]
 	_set_modifiers(event, message[&"modifiers"])
-	Input.parse_input_event(event)
+	return event
 
 
 func mouse_button(message: Dictionary) -> void:
@@ -84,6 +92,10 @@ func _parse_motion(relative: Vector2, modifiers: int) -> void:
 	event.button_mask = _button_mask
 	_set_modifiers(event, modifiers)
 	Input.parse_input_event(event)
+
+
+static func _is_ascii(key: Key) -> bool:
+	return key >= KEY_SPACE and key <= KEY_ASCIITILDE
 
 
 static func _set_modifiers(event: InputEventWithModifiers, modifiers: int) -> void:

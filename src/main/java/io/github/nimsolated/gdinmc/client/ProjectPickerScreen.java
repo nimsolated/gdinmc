@@ -20,13 +20,13 @@ final class ProjectPickerScreen extends Screen {
     private static final int LIST_BOTTOM_MARGIN = 36;
     private static final int ROW_HEIGHT = 26;
     private static final int ROW_WIDTH = 320;
-    private static final long DOUBLE_CLICK_MILLIS = 250;
     private static final int WHITE = 0xFFFFFFFF;
     private static final int GREY = 0xFF808080;
     private static final String ELLIPSIS = "...";
 
     private final List<Project> projects;
     private final Consumer<Project> onOpen;
+    private final long doubleClickMillis = SystemDoubleClick.millis();
     private @Nullable ProjectList projectList;
     private @Nullable Button openButton;
 
@@ -128,7 +128,7 @@ final class ProjectPickerScreen extends Screen {
                 projectList.setSelected(this);
             }
             long now = Util.getMillis();
-            if (now - lastClick < DOUBLE_CLICK_MILLIS) {
+            if (now - lastClick < doubleClickMillis) {
                 openSelected();
             }
             lastClick = now;

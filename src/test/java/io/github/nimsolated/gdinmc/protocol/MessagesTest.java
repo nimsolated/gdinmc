@@ -40,8 +40,8 @@ class MessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(2, "abc123", 0x000a0b2cL))));
-        assertEquals(new Hello(2, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(3, "abc123", 0x000a0b2cL))));
+        assertEquals(new Hello(3, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -75,7 +75,7 @@ class MessagesTest {
 
     @Test
     void inputMatchesTheExamples() {
-        assertArrayEquals(examples.get("key"), bytes(Messages.encodeKey(new Messages.Key(65, 65, 0, true, true, 1))));
+        assertArrayEquals(examples.get("key"), bytes(Messages.encodeKey(new Messages.Key('W', 'Z', 'Z', 0, true, true, 1))));
         assertArrayEquals(examples.get("mouse_button"),
                 bytes(Messages.encodeMouseButton(new Messages.MouseButton(1, true, true, 2, 640, 360, 1f))));
         assertArrayEquals(examples.get("mouse_motion"), bytes(Messages.encodeMouseMotion(new Messages.MouseMotion(0, 1279, -3))));
@@ -87,6 +87,13 @@ class MessagesTest {
     void mouseModeMatchesTheExample() throws ProtocolException {
         assertTrue(Messages.decodeMouseMode(payload("mouse_mode")));
         assertThrows(ProtocolException.class, () -> Messages.decodeMouseMode(ByteBuffer.allocate(2)));
+    }
+
+    @Test
+    void cursorShapeMatchesTheExample() throws ProtocolException {
+        assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.wrap(new byte[] {17})));
     }
 
     @Test

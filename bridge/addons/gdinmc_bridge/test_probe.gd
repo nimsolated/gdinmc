@@ -73,5 +73,6 @@ func run(command: String) -> PackedByteArray:
 		"last_captured_motion": _last_captured_motion,
 		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 		"sleep_usec": OS.low_processor_usage_mode_sleep_usec,
+		"text_field_centre": [text_field.get_global_rect().get_center().x, text_field.get_global_rect().get_center().y],
 		"pending_reads": frame_capture.pending_reads(),
 	}))

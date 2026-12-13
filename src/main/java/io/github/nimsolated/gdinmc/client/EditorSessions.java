@@ -261,9 +261,7 @@ public final class EditorSessions {
     }
 
     private static List<Project> projects(Path godot) {
-        // shortcut: other systems keep the list elsewhere (~/.local/share/godot on Linux); add them when GDinMC supports them.
-        String appData = System.getenv("APPDATA");
-        Path listFile = GodotProjects.listFile(godot, Path.of(appData == null ? System.getProperty("user.home") : appData));
+        Path listFile = GodotProjects.listFile(godot);
         try {
             return GodotProjects.read(listFile);
         } catch (IOException e) {

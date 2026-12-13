@@ -33,7 +33,7 @@ public class EditorScreen extends Screen {
 
     protected final EditorSession session;
     private final EditorTexture texture;
-    private final DoubleClickDetector doubleClicks = new DoubleClickDetector();
+    private final DoubleClickDetector doubleClicks = new DoubleClickDetector(SystemDoubleClick.millis());
     /** GLFW keys and Godot mouse buttons whose press Godot got, so it gets their release even if the screen closes first. */
     private final Set<Integer> heldKeys = new HashSet<>();
     private final Set<Integer> heldButtons = new HashSet<>();
@@ -77,12 +77,20 @@ public class EditorScreen extends Screen {
         }
     }
 
-    /** Every frame in either view: the key press still waiting for its character, and Minecraft's pointer lock following Godot's capture. */
+    /**
+     * Every frame in either view: the key press still waiting for its character, Minecraft's pointer lock following Godot's capture,
+     * and the pointer's shape following Godot's while it is over the picture.
+     */
     protected final void keepUp() {
         sendPendingPress();
         if (session.mouseCaptured() != mouseLocked) {
             lockMouse(session.mouseCaptured());
         }
+        Window window = minecraft.getWindow();
+        boolean overPicture = !mouseLocked && session.state() == EditorSession.State.CONNECTED
+                && onPicture((int) (minecraft.mouseHandler.xpos() * window.getWidth() / window.getScreenWidth()),
+                        (int) (minecraft.mouseHandler.ypos() * window.getHeight() / window.getScreenHeight()));
+        EditorCursor.show(window.getWindow(), overPicture ? session.cursorShape() : EditorCursor.ARROW);
     }
 
     /** The editor pixel a window pixel shows, or the nearest one when it is off the picture. The Editor Screen draws the picture 1:1. */
@@ -124,12 +132,14 @@ public class EditorScreen extends Screen {
         if (action == GLFW.GLFW_RELEASE) {
             // A key already down when the screen opened was pressed for Minecraft, not for Godot.
             if (heldKeys.remove(glfwKey)) {
-                session.send(Messages.encodeKey(new Key(key, 0, GodotKeys.location(glfwKey), false, false, modifiers & MODIFIER_BITS)));
+                session.send(Messages.encodeKey(new Key(key, label(glfwKey), 0, GodotKeys.location(glfwKey), false, false,
+                        modifiers & MODIFIER_BITS)));
             }
             return;
         }
         heldKeys.add(glfwKey);
-        pendingPress = new Key(key, 0, GodotKeys.location(glfwKey), true, action == GLFW.GLFW_REPEAT, modifiers & MODIFIER_BITS);
+        pendingPress = new Key(key, label(glfwKey), 0, GodotKeys.location(glfwKey), true, action == GLFW.GLFW_REPEAT,
+                modifiers & MODIFIER_BITS);
     }
 
     @Override
@@ -144,10 +154,11 @@ public class EditorScreen extends Screen {
         Key press = pendingPress;
         pendingPress = null;
         if (press != null) {
-            session.send(Messages.encodeKey(new Key(press.keycode(), codePoint, press.location(), true, press.echo(), press.modifiers())));
+            session.send(Messages.encodeKey(new Key(press.keycode(), press.label(), codePoint, press.location(), true, press.echo(),
+                    press.modifiers())));
         } else {
             // A character with no key of its own, such as one from an input method.
-            session.send(Messages.encodeKey(new Key(GodotKeys.NONE, codePoint, GodotKeys.LOCATION_UNSPECIFIED, true, false,
+            session.send(Messages.encodeKey(new Key(GodotKeys.NONE, GodotKeys.NONE, codePoint, GodotKeys.LOCATION_UNSPECIFIED, true, false,
                     modifiers & MODIFIER_BITS)));
         }
         return true;
@@ -208,18 +219,25 @@ public class EditorScreen extends Screen {
     @Override
     public void removed() {
         EditorSessions.editorScreenClosed(session);
+        EditorCursor.show(minecraft.getWindow().getWindow(), EditorCursor.ARROW);
         if (mouseLocked) {
             lockMouse(false);
         }
         sendPendingPress();
         for (int glfwKey : heldKeys) {
-            session.send(Messages.encodeKey(new Key(GodotKeys.key(glfwKey), 0, GodotKeys.location(glfwKey), false, false, 0)));
+            session.send(Messages.encodeKey(new Key(GodotKeys.key(glfwKey), label(glfwKey), 0, GodotKeys.location(glfwKey), false, false,
+                    0)));
         }
         for (int button : heldButtons) {
             session.send(Messages.encodeMouseButton(new MouseButton(button, false, false, 0, pointerX, pointerY, 1f)));
         }
         heldKeys.clear();
         heldButtons.clear();
+    }
+
+    /** The key's character on the player's layout. GLFW reads the scancode only for keys it has no name for, which Godot never gets. */
+    private static int label(int glfwKey) {
+        return GodotKeys.label(GLFW.glfwGetKeyName(glfwKey, 0));
     }
 
     private void sendPendingPress() {
@@ -270,9 +288,11 @@ public class EditorScreen extends Screen {
             lockedY = (int) Math.floor(y[0] * window.getHeight() / window.getScreenHeight());
             return;
         }
-        // GLFW would put the pointer back where the lock began. Godot already moved the real one where it wants it, such as back to
-        // where freelook began.
-        int[] pointer = WindowStacking.pointer();
+        // GLFW puts the pointer back where the lock began. With raw motion, Godot already moved the real one where it wants it, such
+        // as back to where freelook began. Without it (Minecraft's Raw Input off, or a Mac, where GLFW has none), GLFW kept the real
+        // pointer at the window's centre or where the lock began, so GLFW's own spot is the right one.
+        boolean rawMotion = GLFW.glfwGetInputMode(handle, GLFW.GLFW_RAW_MOUSE_MOTION) == GLFW.GLFW_TRUE;
+        int[] pointer = rawMotion ? WindowStacking.pointer() : null;
         GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
         if (pointer != null) {
             // Godot's window sits exactly behind Minecraft's, so the real pointer's place in the window is an editor pixel. GLFW
