@@ -6,8 +6,10 @@ extends Node
 ## reached the editor.
 
 const BridgeProtocol := preload("bridge_protocol.gd")
+const FrameCapture := preload("frame_capture.gd")
 
 var text_field := LineEdit.new()
+var frame_capture: FrameCapture
 ## On Windows a real capture would take the player's pointer during a local test run, so
 ## the probe only tells the Bridge the mouse is captured. CI captures for real.
 var fakes_capture := false
@@ -54,6 +56,13 @@ func run(command: String) -> PackedByteArray:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		"state":
 			pass
+		"idle":
+			# Nothing left to draw, as in an editor nobody touches.
+			set_process(false)
+			text_field.release_focus()
+		"change_text":
+			# One change, so one redraw.
+			text_field.text += "x"
 		_:
 			push_warning("GDinMC Bridge: unknown test command %s" % command)
 	return BridgeProtocol.encode_test_state(JSON.stringify({
@@ -64,4 +73,5 @@ func run(command: String) -> PackedByteArray:
 		"last_captured_motion": _last_captured_motion,
 		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 		"sleep_usec": OS.low_processor_usage_mode_sleep_usec,
+		"pending_reads": frame_capture.pending_reads(),
 	}))

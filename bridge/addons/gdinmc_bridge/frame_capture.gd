@@ -6,6 +6,8 @@ extends RefCounted
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
+## A read that never came back must not keep an idle editor drawing.
+const MAX_FLUSHES := 8
 
 var _viewport: Viewport
 var _connection: BridgeConnection
@@ -19,6 +21,12 @@ var _credits := 0
 ## The editor drew a picture the mod has not had yet. True at first, so the first credit gets one.
 var _unsent_picture := true
 var _stopped := false
+## Asynchronous reads not back yet. A read comes back only after the editor draws more frames.
+var _pending_reads := 0
+## True while the Bridge draws a frame only to bring reads back.
+var _flushing := false
+## Frames drawn to bring reads back since a read last came back.
+var _flushes := 0
 var _logged_format := false
 
 
@@ -44,7 +52,24 @@ func add_credit() -> void:
 		_capture()
 
 
+## Runs every main loop iteration. An editor that stopped drawing would hold back its last
+## pictures, which the player would see only after the next change. So while reads are out and
+## the editor has nothing new to draw, the Bridge draws the same picture again.
+func flush_reads() -> void:
+	if _pending_reads > 0 and _flushes < MAX_FLUSHES and not _stopped and not RenderingServer.has_changed():
+		_flushes += 1
+		_flushing = true
+		RenderingServer.force_draw(false)
+		_flushing = false
+
+
+func pending_reads() -> int:
+	return _pending_reads
+
+
 func _on_frame_post_draw() -> void:
+	if _flushing:
+		return
 	if _credits > 0:
 		_capture()
 	else:
@@ -58,7 +83,11 @@ func _capture() -> void:
 		# The blocking read waits for the GPU to finish, about 39 ms at 1080p on Forward+. This one
 		# arrives a few frames later and costs the editor's frame nothing.
 		var size := _device_texture_size
-		_device.texture_get_data_async(_device_texture, 0, func(pixels: PackedByteArray) -> void: _send(size, pixels))
+		_pending_reads += 1
+		_device.texture_get_data_async(_device_texture, 0, func(pixels: PackedByteArray) -> void:
+			_pending_reads -= 1
+			_flushes = 0
+			_send(size, pixels))
 		return
 	var image := _viewport.get_texture().get_image()
 	if image == null:
