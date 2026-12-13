@@ -271,10 +271,12 @@ public class EditorScreen extends Screen {
             lockedY = (int) Math.floor(y[0] * window.getHeight() / window.getScreenHeight());
             return;
         }
-        // GLFW would put the pointer back where the lock began. Godot already moved the real one where it wants it, such as back to
-        // where freelook began.
+        // GLFW puts the pointer back where the lock began. With raw motion, Godot already moved the real one where it wants it, such
+        // as back to where freelook began. Without it (Minecraft's Raw Input off), GLFW kept the real pointer at the window's centre,
+        // so GLFW's own spot is the right one.
         // shortcut: other systems get GLFW's spot; read the real pointer there too when they are supported.
-        int[] pointer = WINDOWS ? WindowStacking.pointer() : null;
+        boolean rawMotion = GLFW.glfwGetInputMode(handle, GLFW.GLFW_RAW_MOUSE_MOTION) == GLFW.GLFW_TRUE;
+        int[] pointer = WINDOWS && rawMotion ? WindowStacking.pointer() : null;
         GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
         if (pointer != null) {
             // Godot's window sits exactly behind Minecraft's, so the real pointer's place in the window is an editor pixel.
