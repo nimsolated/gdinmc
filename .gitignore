@@ -1,2 +1,34 @@
-.claude/worktrees/
+# Gradle
+.gradle/
+build/
+
+# NeoForge run directories
+run/
+runs/
+
+# Godot
+.godot/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Builds
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# Logs and crash reports
+*.log
+hs_err_pid*
+crash-reports/
+
+# The working plan of the task in progress (kept local)
 CURRENT_PLAN.md
+
+# Claude Code worktrees
+.claude/worktrees/
