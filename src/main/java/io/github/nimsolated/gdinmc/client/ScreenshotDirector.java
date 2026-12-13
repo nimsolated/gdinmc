@@ -2,6 +2,7 @@ package io.github.nimsolated.gdinmc.client;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -39,6 +40,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 /**
@@ -46,14 +48,15 @@ import org.slf4j.Logger;
  * Gradle task). It opens a flat test world by itself, opens a real Godot editor in the Editor Screen, runs the checks of the work in
  * progress and closes the game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
- * <p>It holds only the checks of the work in progress, so a run stays short. No work in progress has a client check now. The run gives
- * the test Godot ({@code gdinmc.testGodot}) a project list with the sample project ({@code gdinmc.testProject}), presses the open key,
- * adds the Bridge when asked, waits until the editor's picture fills the window and asks the editor to quit. That is what the CI job needs to catch
- * a crash while the client starts or draws the editor, and the next check starts from that open editor. The checks of milestone 1, and
- * the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and
- * come back with the next check: the project picker and Bridge prompt pictures, the picture's size and the window stacking, the frame
- * rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than Godot's smallest editor, the speed
- * count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed.
+ * <p>It holds only the checks of the work in progress, so a run stays short. Its checks now: the picture of a change on an idle editor, the
+ * editor window kept behind Minecraft's, and the real pointer. The run gives the test Godot ({@code gdinmc.testGodot}) a project list with
+ * the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked, waits until the editor's picture fills
+ * the window and asks the editor to quit. That is what the CI job needs to catch a crash while the client starts or draws the editor, and
+ * the next check starts from that open editor. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and
+ * the picture taking they use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt
+ * pictures, the picture's size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a
+ * game window smaller than Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the
+ * screen is closed.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -76,13 +79,14 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        GOING_IDLE, CHECKING_THE_CHANGE, QUITTING, DONE
+        GOING_IDLE, CHECKING_THE_CHANGE, CHECKING_THE_STACKING, CHECKING_THE_RESTACK, CHECKING_THE_POINTER, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
     private static long framesBeforeTheChange;
+    private static int restacksBeforeTheRaise;
     private static @Nullable JsonObject lastAnswer;
 
     private ScreenshotDirector() {
@@ -181,6 +185,41 @@ public final class ScreenshotDirector {
                         state -> "x".equals(state.get("text").getAsString()) && state.get("pending_reads").getAsInt() == 0,
                         "the changed text with no picture reads left waiting")) {
                     LOGGER.info("[screenshots] The picture of a change on an idle editor went out within {} ticks", ticksInPhase);
+                    enter(Phase.CHECKING_THE_STACKING);
+                }
+            }
+            case CHECKING_THE_STACKING -> {
+                long editorWindow = session.editorWindow();
+                boolean active = minecraft.isWindowActive();
+                boolean behind = WindowStacking.isBehind(minecraft.getWindow().getWindow(), editorWindow);
+                if (waitUntil(active && behind, "Minecraft's window to be active (%s) with the editor's behind it (%s)".formatted(active,
+                        behind))) {
+                    restacksBeforeTheRaise = WindowStacking.restacksForTestRun();
+                    WindowStacking.raiseEditorForTestRun(editorWindow);
+                    enter(Phase.CHECKING_THE_RESTACK);
+                }
+            }
+            case CHECKING_THE_RESTACK -> {
+                int restacks = WindowStacking.restacksForTestRun() - restacksBeforeTheRaise;
+                boolean behind = WindowStacking.isBehind(minecraft.getWindow().getWindow(), session.editorWindow());
+                String state = "%d restacks, behind: %s, active: %s".formatted(restacks, behind, minecraft.isWindowActive());
+                if (waitUntil(restacks > 0 && behind, "the raised editor window to go back behind Minecraft's (" + state + ")")) {
+                    LOGGER.info("[screenshots] Minecraft's window is active, and the raised editor window went back behind it within {} "
+                            + "ticks", ticksInPhase);
+                    enter(Phase.CHECKING_THE_POINTER);
+                }
+            }
+            case CHECKING_THE_POINTER -> {
+                Window window = minecraft.getWindow();
+                double[] x = new double[1];
+                double[] y = new double[1];
+                GLFW.glfwGetCursorPos(window.getWindow(), x, y);
+                int[] pointer = WindowStacking.pointer();
+                // GLFW gives the pointer from the window's top left, in the same screen coordinates.
+                if (waitUntil(pointer != null && Math.abs(pointer[0] - window.getX() - x[0]) <= 1
+                        && Math.abs(pointer[1] - window.getY() - y[0]) <= 1, "the real pointer to match GLFW's")) {
+                    LOGGER.info("[screenshots] The real pointer at {},{} matches GLFW's {},{} in the window at {},{}", pointer[0],
+                            pointer[1], x[0], y[0], window.getX(), window.getY());
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }

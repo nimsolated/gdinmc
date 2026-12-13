@@ -61,10 +61,11 @@ jobs:
         with:
           path: runs/godot
           key: godot-${{ env.GODOT_VERSION }}-linux
-      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libopenal1 libxcursor1 libxinerama1 libxrandr2 libxi6
-      # The screen is bigger than the game's 1280x720 window. With no window manager, the editor's first-start maximize only
-      # estimates the screen size, and a window of that same size would never be resized for real.
-      - run: xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientShots
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libopenal1 libxcursor1 libxinerama1 libxrandr2 libxi6 openbox
+      # The screen is bigger than the game's 1280x720 window, so the editor's first-start maximize never gives it the size the Bridge
+      # sets next, which would not resize it for real. Openbox stacks the windows as a desktop does, so the run can check that GDinMC
+      # keeps the editor window behind Minecraft's.
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & ./gradlew runClientShots'
       - uses: actions/upload-artifact@v7
         if: always()
         with:

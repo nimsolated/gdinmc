@@ -4,8 +4,9 @@ A NeoForge 1.21.1 mod that shows a real Godot editor, version 4.8 or newer, insi
 Minecraft's mouse and keyboard. The editor runs as its own program next to Minecraft, the Editor Process. An addon inside
 it, the Bridge, sends the editor's picture to the mod and passes your input to the editor.
 
-Requires Minecraft 1.21.1, NeoForge 21.1.267 or newer, Java 21 and Windows. Godot is not included: you point the mod at
-your own Godot 4.8 or newer.
+Requires Minecraft 1.21.1, NeoForge 21.1.267 or newer, Java 21, and Windows or Linux. Godot is not included: you point the mod at
+your own Godot 4.8 or newer. On Linux the mod starts Godot on X11, through XWayland on a Wayland desktop, and Minecraft must run on
+X11 or XWayland too: Wayland lets no program keep its window behind another's. The macOS code is written but has not run on a Mac.
 
 The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design decisions are in [docs/adr](docs/adr).
 
@@ -84,7 +85,9 @@ until the editor's picture fills the Editor Screen. Then it asks the editor to q
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Its one check now lets the editor go
 idle and then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the
-Bridge. Compatibility reads each picture at once, so the check matters on Forward+. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
+Bridge. Compatibility reads each picture at once, so the check matters on Forward+. Another check waits until Minecraft's window is
+active with the editor's right behind it, puts the editor's window in front, and waits until GDinMC puts it back. On Linux the
+stacking needs a window manager, so CI runs Openbox. The last check reads the real pointer and compares it with GLFW's. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
 picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
 at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
 Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and

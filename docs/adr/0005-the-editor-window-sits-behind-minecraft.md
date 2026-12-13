@@ -15,5 +15,9 @@ So the Editor Process window sits at the same position and size as Minecraft's w
 
 - The editor window follows Minecraft's window when it moves or changes size.
 - Minecraft takes focus back after it starts the Editor Process.
+- On Linux, Godot runs on X11, through XWayland on a Wayland desktop, because Wayland lets no program place its window behind
+  another's. Minecraft must run on X11 or XWayland as well. A window manager keeps each window in a frame of its own, so GDinMC asks
+  it through EWMH, as pagers do. Without a window manager nothing is kept.
+- On macOS only the active app's windows come in front, so Minecraft taking focus back is enough.
 - The editor shows on the desktop while Minecraft is minimized or in the background.
 - Not yet verified: whether Windows slows Godot's drawing while its window is fully covered.

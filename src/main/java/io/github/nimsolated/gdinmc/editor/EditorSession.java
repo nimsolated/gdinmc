@@ -142,9 +142,18 @@ public final class EditorSession implements AutoCloseable {
         return mouseCaptured;
     }
 
-    /** The editor window's native handle, an HWND on Windows; 0 until the Bridge connects or when it has none. */
+    /**
+     * The editor window's native handle, an HWND on Windows and an X11 window id on Linux; 0 until the Bridge connects or when it has
+     * none.
+     */
     public long editorWindow() {
         return editorWindow;
+    }
+
+    /** The Editor Process's id, or 0 before it starts. */
+    public long editorPid() {
+        Process started = process;
+        return started == null ? 0 : started.pid();
     }
 
     public long framesReceived() {
