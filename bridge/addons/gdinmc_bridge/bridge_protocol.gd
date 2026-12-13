@@ -2,7 +2,8 @@ extends RefCounted
 
 ## GDinMC's wire format, shared with the mod's Messages.java. Every message is
 ## [u32 length][u8 type][payload], little-endian, where the length counts the type
-## byte and the payload. Strings are a u16 byte count followed by UTF-8.
+## byte and the payload. Strings are a u16 byte count followed by UTF-8. A modifiers
+## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
 const PROTOCOL_VERSION := 1
@@ -13,8 +14,13 @@ const FRAME_HEADER_BYTES := HEADER_BYTES + 8
 enum MessageType {
 	HELLO = 1,
 	FRAME = 2,
+	TEST_STATE = 3,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
+	KEY = 103,
+	MOUSE_BUTTON = 104,
+	MOUSE_MOTION = 105,
+	TEST_COMMAND = 106,
 }
 
 
@@ -33,6 +39,13 @@ static func encode_frame_header(size: Vector2i) -> PackedByteArray:
 	header.put_u32(size.x)
 	header.put_u32(size.y)
 	return header.data_array
+
+
+## The answer to a TEST_COMMAND, which only GDinMC's client test run sends.
+static func encode_test_state(state_json: String) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	_put_string(payload, state_json)
+	return _message(MessageType.TEST_STATE, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -92,6 +105,40 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var width := reader.get_u32()
 			var height := reader.get_u32()
 			return {&"type": type, &"rect": Rect2i(x, y, width, height)}
+		MessageType.KEY:
+			if message.size() != HEADER_BYTES + 11:
+				return {}
+			var keycode := reader.get_u32()
+			var unicode := reader.get_u32()
+			var location := reader.get_u8()
+			var flags := reader.get_u8()
+			return {
+				&"type": type, &"keycode": keycode, &"unicode": unicode, &"location": location,
+				&"pressed": (flags & 1) != 0, &"echo": (flags & 2) != 0, &"modifiers": reader.get_u8(),
+			}
+		MessageType.MOUSE_BUTTON:
+			if message.size() != HEADER_BYTES + 15:
+				return {}
+			var button := reader.get_u8()
+			var flags := reader.get_u8()
+			var modifiers := reader.get_u8()
+			var x := reader.get_32()
+			var y := reader.get_32()
+			return {
+				&"type": type, &"button": button, &"pressed": (flags & 1) != 0, &"double_click": (flags & 2) != 0,
+				&"modifiers": modifiers, &"position": Vector2i(x, y), &"factor": reader.get_float(),
+			}
+		MessageType.MOUSE_MOTION:
+			if message.size() != HEADER_BYTES + 9:
+				return {}
+			var modifiers := reader.get_u8()
+			var x := reader.get_32()
+			var y := reader.get_32()
+			return {&"type": type, &"modifiers": modifiers, &"position": Vector2i(x, y)}
+		MessageType.TEST_COMMAND:
+			if message.size() < HEADER_BYTES + 2 or message.size() != HEADER_BYTES + 2 + message.decode_u16(HEADER_BYTES):
+				return {}
+			return {&"type": type, &"command": _get_string(reader)}
 	return {}
 
 

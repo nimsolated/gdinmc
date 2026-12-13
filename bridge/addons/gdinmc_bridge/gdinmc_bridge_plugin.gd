@@ -7,6 +7,8 @@ extends EditorPlugin
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
 const FrameCapture := preload("frame_capture.gd")
+const InputInjector := preload("input_injector.gd")
+const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
 
 const FOCUSED_SLEEP_SETTING := &"interface/editor/timers/low_processor_mode_sleep_usec"
@@ -15,6 +17,8 @@ const TEST_SCENE := "res://sample/main.tscn"
 
 var _connection: BridgeConnection
 var _frame_capture: FrameCapture
+var _input_injector := InputInjector.new()
+var _test_probe: TestProbe
 var _test_scene_pending := false
 
 
@@ -32,10 +36,19 @@ func _enter_tree() -> void:
 	_connection.connection_lost.connect(_on_connection_lost)
 	_frame_capture = FrameCapture.new(get_viewport(), _connection)
 	_frame_capture.start()
-	_test_scene_pending = OS.get_environment("GDINMC_TEST") == "1" and ResourceLoader.exists(TEST_SCENE)
+	if OS.get_environment("GDINMC_TEST") == "1":
+		_test_probe = TestProbe.new()
+		add_child(_test_probe)
+		add_control_to_container(CONTAINER_TOOLBAR, _test_probe.text_field)
+		_test_scene_pending = ResourceLoader.exists(TEST_SCENE)
 
 
 func _exit_tree() -> void:
+	if _test_probe:
+		remove_control_from_container(CONTAINER_TOOLBAR, _test_probe.text_field)
+		_test_probe.text_field.queue_free()
+		_test_probe.queue_free()
+		_test_probe = null
 	if _frame_capture:
 		_frame_capture.stop()
 		_frame_capture = null
@@ -66,6 +79,15 @@ func _on_message_received(message: Dictionary) -> void:
 			_frame_capture.add_credit()
 		BridgeProtocol.MessageType.WINDOW_RECT:
 			WindowFollower.apply(get_window(), message[&"rect"])
+		BridgeProtocol.MessageType.KEY:
+			_input_injector.key(message)
+		BridgeProtocol.MessageType.MOUSE_BUTTON:
+			_input_injector.mouse_button(message)
+		BridgeProtocol.MessageType.MOUSE_MOTION:
+			_input_injector.mouse_motion(message)
+		BridgeProtocol.MessageType.TEST_COMMAND:
+			if _test_probe:
+				_connection.send(_test_probe.run(message[&"command"]))
 
 
 func _on_connection_lost() -> void:

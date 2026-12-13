@@ -7,7 +7,8 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * GDinMC's wire format, shared with the Bridge's {@code bridge_protocol.gd}. Every message is {@code [u32 length][u8 type][payload]},
- * little-endian, where the length counts the type byte and the payload. Strings are a u16 byte count followed by UTF-8.
+ * little-endian, where the length counts the type byte and the payload. Strings are a u16 byte count followed by UTF-8. A modifiers
+ * byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
  * {@code bridge/test/protocol_examples.txt} pins the bytes for both sides.
  */
 public final class Messages {
@@ -20,13 +21,21 @@ public final class Messages {
 
     public static final byte HELLO = 1;
     public static final byte FRAME = 2;
+    /** The Bridge's answer to a TEST_COMMAND, as JSON. Only the client test run sends those. */
+    public static final byte TEST_STATE = 3;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
+    public static final byte KEY = 103;
+    public static final byte MOUSE_BUTTON = 104;
+    public static final byte MOUSE_MOTION = 105;
+    public static final byte TEST_COMMAND = 106;
 
     /** A side of a frame larger than this is a broken stream, not a picture. */
     public static final int MAX_FRAME_SIDE = 16_384;
     /** The longest HELLO payload accepted, so a stranger on the port cannot make the mod allocate much. */
     public static final int MAX_HELLO_BYTES = 1024;
+    /** A TEST_STATE payload: one string. */
+    public static final int MAX_TEST_STATE_BYTES = 2 + 0xFFFF;
 
     /** A message that does not follow the format: the connection is dropped. */
     public static final class ProtocolException extends IOException {
@@ -51,6 +60,20 @@ public final class Messages {
     public record WindowRect(int x, int y, int width, int height) {
     }
 
+    /**
+     * A key as Godot's {@code InputEventKey}: {@code keycode} is a Godot {@code Key} (0 for a character with no key), {@code unicode} the
+     * character it typed (0 for none) and {@code location} a Godot {@code KeyLocation}.
+     */
+    public record Key(int keycode, int unicode, int location, boolean pressed, boolean echo, int modifiers) {
+    }
+
+    /** {@code button} is a Godot {@code MouseButton}; {@code factor} is how far a wheel turned, 1 for other buttons. */
+    public record MouseButton(int button, boolean pressed, boolean doubleClick, int modifiers, int x, int y, float factor) {
+    }
+
+    public record MouseMotion(int modifiers, int x, int y) {
+    }
+
     private Messages() {
     }
 
@@ -58,6 +81,33 @@ public final class Messages {
         byte[] token = hello.token().getBytes(StandardCharsets.UTF_8);
         ByteBuffer message = message(HELLO, 4 + 2 + token.length);
         message.putInt(hello.protocolVersion()).putShort((short) token.length).put(token);
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeKey(Key key) {
+        ByteBuffer message = message(KEY, 11);
+        message.putInt(key.keycode()).putInt(key.unicode()).put((byte) key.location()).put(flags(key.pressed(), key.echo()))
+                .put((byte) key.modifiers());
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeMouseButton(MouseButton button) {
+        ByteBuffer message = message(MOUSE_BUTTON, 15);
+        message.put((byte) button.button()).put(flags(button.pressed(), button.doubleClick())).put((byte) button.modifiers())
+                .putInt(button.x()).putInt(button.y()).putFloat(button.factor());
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeMouseMotion(MouseMotion motion) {
+        ByteBuffer message = message(MOUSE_MOTION, 9);
+        message.put((byte) motion.modifiers()).putInt(motion.x()).putInt(motion.y());
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeTestCommand(String command) {
+        byte[] bytes = command.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer message = message(TEST_COMMAND, 2 + bytes.length);
+        message.putShort((short) bytes.length).put(bytes);
         return message.flip();
     }
 
@@ -116,6 +166,22 @@ public final class Messages {
             throw new ProtocolException("WINDOW_RECT has the wrong length");
         }
         return new WindowRect(payload.getInt(), payload.getInt(), payload.getInt(), payload.getInt());
+    }
+
+    /** Reads a TEST_STATE payload. */
+    public static String decodeTestState(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < 2 || payload.remaining() != 2 + Short.toUnsignedInt(payload.getShort())) {
+            throw new ProtocolException("TEST_STATE's text length does not match the message");
+        }
+        byte[] text = new byte[payload.remaining()];
+        payload.get(text);
+        return new String(text, StandardCharsets.UTF_8);
+    }
+
+    /** Bit 0 is the first, bit 1 the second. */
+    private static byte flags(boolean first, boolean second) {
+        return (byte) ((first ? 1 : 0) | (second ? 2 : 0));
     }
 
     private static ByteBuffer message(byte type, int payloadBytes) {

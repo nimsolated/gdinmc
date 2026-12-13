@@ -46,6 +46,30 @@ func test_window_rect_matches_the_example() -> void:
 	assert_that(BridgeProtocol.decode(_examples["window_rect"])[&"rect"]).is_equal(rect)
 
 
+func test_input_matches_the_examples() -> void:
+	assert_dict(BridgeProtocol.decode(_examples["key"])).is_equal({
+		&"type": BridgeProtocol.MessageType.KEY, &"keycode": KEY_A, &"unicode": 65, &"location": KEY_LOCATION_UNSPECIFIED,
+		&"pressed": true, &"echo": true, &"modifiers": 1,
+	})
+	assert_dict(BridgeProtocol.decode(_examples["mouse_button"])).is_equal({
+		&"type": BridgeProtocol.MessageType.MOUSE_BUTTON, &"button": MOUSE_BUTTON_LEFT, &"pressed": true, &"double_click": true,
+		&"modifiers": 2, &"position": Vector2i(640, 360), &"factor": 1.0,
+	})
+	assert_dict(BridgeProtocol.decode(_examples["mouse_motion"])).is_equal({
+		&"type": BridgeProtocol.MessageType.MOUSE_MOTION, &"modifiers": 0, &"position": Vector2i(1279, -3),
+	})
+
+
+func test_test_messages_match_the_examples() -> void:
+	assert_array(BridgeProtocol.encode_test_state('{"text":"abc"}')).is_equal(_examples["test_state"])
+	assert_dict(BridgeProtocol.decode(_examples["test_command"])).is_equal({
+		&"type": BridgeProtocol.MessageType.TEST_COMMAND, &"command": "state",
+	})
+	var cut := _examples["test_command"].slice(0, -1)
+	cut.encode_u32(0, cut.size() - BridgeProtocol.LENGTH_BYTES)
+	assert_dict(BridgeProtocol.decode(cut)).is_empty()
+
+
 func test_complete_message_size_waits_for_the_whole_message() -> void:
 	var two_messages := _examples["frame_credit"] + _examples["hello"]
 	assert_int(BridgeProtocol.complete_message_size(two_messages, 1024)).is_equal(_examples["frame_credit"].size())

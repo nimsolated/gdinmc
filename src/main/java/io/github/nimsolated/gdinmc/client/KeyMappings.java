@@ -8,6 +8,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.client.settings.KeyModifier;
 import org.lwjgl.glfw.GLFW;
 
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
@@ -17,12 +18,25 @@ public final class KeyMappings {
     /** G is unbound in vanilla 1.21.1, and NeoForge binds no keys. */
     public static final KeyMapping OPEN_EDITOR = new KeyMapping("key.gdinmc.open_editor", KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, CATEGORY);
+    /** The Release Key. Right Ctrl is unbound in vanilla 1.21.1, and Godot's shortcuts use Ctrl from either side. */
+    public static final KeyMapping RELEASE_EDITOR = new KeyMapping("key.gdinmc.release_editor", KeyConflictContext.GUI,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_CONTROL, CATEGORY);
 
     private KeyMappings() {
+    }
+
+    /**
+     * Whether a key is the Release Key. Not {@code isActiveAndMatches}: in a GUI context NeoForge turns down a binding without a
+     * modifier whenever Ctrl is held, and Right Ctrl is held while it is being pressed.
+     */
+    static boolean isReleaseKey(InputConstants.Key key) {
+        KeyModifier modifier = RELEASE_EDITOR.getKeyModifier();
+        return key.equals(RELEASE_EDITOR.getKey()) && (modifier == KeyModifier.NONE || modifier.isActive(null));
     }
 
     @SubscribeEvent
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(OPEN_EDITOR);
+        event.register(RELEASE_EDITOR);
     }
 }
