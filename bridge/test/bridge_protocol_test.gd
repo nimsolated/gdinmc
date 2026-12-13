@@ -1,0 +1,61 @@
+extends GdUnitTestSuite
+## The Bridge encodes and decodes exactly the bytes in protocol_examples.txt, which the mod's tests read too.
+
+const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
+const EXAMPLES_PATH := "res://test/protocol_examples.txt"
+
+var _examples: Dictionary[String, PackedByteArray] = {}
+
+
+func before() -> void:
+	for line in FileAccess.get_file_as_string(EXAMPLES_PATH).split("\n"):
+		var trimmed := line.strip_edges()
+		if trimmed.is_empty() or trimmed.begins_with("#"):
+			continue
+		var parts := trimmed.split("=")
+		_examples[parts[0].strip_edges()] = parts[1].strip_edges().hex_decode()
+
+
+func test_hello_matches_the_example() -> void:
+	assert_array(BridgeProtocol.encode_hello("abc123")).is_equal(_examples["hello"])
+	var hello := BridgeProtocol.decode(_examples["hello"])
+	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
+	assert_int(hello[&"version"]).is_equal(1)
+	assert_str(hello[&"token"]).is_equal("abc123")
+
+
+func test_frame_header_then_pixels_match_the_example() -> void:
+	var pixels := "ff00008000ff00ff".hex_decode()
+	var message := BridgeProtocol.encode_frame_header(Vector2i(2, 1))
+	message.append_array(pixels)
+	assert_array(message).is_equal(_examples["frame"])
+	var frame := BridgeProtocol.decode(_examples["frame"])
+	assert_int(frame[&"type"]).is_equal(BridgeProtocol.MessageType.FRAME)
+	assert_that(frame[&"size"]).is_equal(Vector2i(2, 1))
+	assert_array(frame[&"pixels"]).is_equal(pixels)
+
+
+func test_frame_credit_matches_the_example() -> void:
+	assert_array(BridgeProtocol.encode_frame_credit()).is_equal(_examples["frame_credit"])
+	assert_int(BridgeProtocol.decode(_examples["frame_credit"])[&"type"]).is_equal(BridgeProtocol.MessageType.FRAME_CREDIT)
+
+
+func test_window_rect_matches_the_example() -> void:
+	var rect := Rect2i(-8, 23, 1920, 1080)
+	assert_array(BridgeProtocol.encode_window_rect(rect)).is_equal(_examples["window_rect"])
+	assert_that(BridgeProtocol.decode(_examples["window_rect"])[&"rect"]).is_equal(rect)
+
+
+func test_complete_message_size_waits_for_the_whole_message() -> void:
+	var two_messages := _examples["frame_credit"] + _examples["hello"]
+	assert_int(BridgeProtocol.complete_message_size(two_messages, 1024)).is_equal(_examples["frame_credit"].size())
+	assert_int(BridgeProtocol.complete_message_size(_examples["hello"].slice(0, 6), 1024)).is_equal(0)
+	assert_int(BridgeProtocol.complete_message_size(PackedByteArray([1, 0]), 1024)).is_equal(0)
+
+
+func test_a_broken_stream_is_refused() -> void:
+	# A length past the limit, a zero length, and a message whose payload does not fit its type.
+	assert_int(BridgeProtocol.complete_message_size(_examples["hello"], 8)).is_equal(-1)
+	assert_int(BridgeProtocol.complete_message_size(PackedByteArray([0, 0, 0, 0, 7]), 1024)).is_equal(-1)
+	assert_dict(BridgeProtocol.decode(PackedByteArray([2, 0, 0, 0, 101, 0]))).is_empty()
+	assert_dict(BridgeProtocol.decode(_examples["frame"].slice(0, 13))).is_empty()

@@ -1,0 +1,331 @@
+package io.github.nimsolated.gdinmc.editor;
+
+import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
+import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.Channel;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * One Editor Process and its connection. The mod listens on a loopback port and the Bridge connects out, proving with the session
+ * token that GDinMC started it. A reader thread fills the back frame buffer and swaps it with the front one, which the render thread
+ * uploads. Frames are paced by credits: the Bridge sends one only after the mod asked, so a closed Editor Screen costs the editor nothing.
+ *
+ * <p>The frame buffers are direct buffers owned by this object, so they are freed with it and never while a thread still uses them.
+ */
+public final class EditorSession implements AutoCloseable {
+
+    public enum State {
+        STARTING, CONNECTED, ENDED
+    }
+
+    /** Godot's first start of a project imports it, which takes a while on a slow machine. */
+    private static final long CONNECT_TIMEOUT_NANOS = 5L * 60 * 1_000_000_000L;
+    private static final long ACCEPT_POLL_MILLIS = 100;
+    /**
+     * The Bridge dials 127.0.0.1. Not {@link InetAddress#getLoopbackAddress()}: the game runs with preferIPv6Addresses=system, which
+     * makes that ::1 on Windows.
+     */
+    private static final byte[] IPV4_LOOPBACK = {127, 0, 0, 1};
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(EditorSession.class);
+
+    private final String token;
+    private final ServerSocketChannel server;
+    private final Object writeLock = new Object();
+    private final Object frameLock = new Object();
+    private final AtomicLong framesReceived = new AtomicLong();
+
+    private volatile State state = State.STARTING;
+    private volatile String endReason = "";
+    private volatile @Nullable SocketChannel channel;
+    private @Nullable Process process;
+
+    /** Only the reader thread touches this. */
+    private @Nullable ByteBuffer backBuffer;
+    /** Guarded by {@link #frameLock}. */
+    private @Nullable ByteBuffer frontBuffer;
+    private @Nullable FrameSize frontSize;
+    private boolean frontReady;
+
+    /** Render thread only. */
+    private boolean creditOutstanding;
+    private @Nullable WindowRect sentWindowRect;
+
+    /** Receives a frame on the render thread; the buffer is only valid during the call. */
+    @FunctionalInterface
+    public interface FrameSink {
+        void upload(ByteBuffer rgba, int width, int height);
+    }
+
+    EditorSession(String token) throws IOException {
+        this.token = token;
+        server = ServerSocketChannel.open().bind(new InetSocketAddress(InetAddress.getByAddress(IPV4_LOOPBACK), 0), 1);
+        server.configureBlocking(false);
+    }
+
+    /** Listens, starts Godot on the project and waits for its Bridge on another thread. */
+    public static EditorSession start(Path godotExecutable, Path project, Path logFile, boolean testRun) throws IOException {
+        byte[] secret = new byte[16];
+        new SecureRandom().nextBytes(secret);
+        EditorSession session = new EditorSession(HexFormat.of().formatHex(secret));
+        try {
+            session.process = GodotLauncher.launch(godotExecutable, project, session.port(), session.token, logFile, testRun);
+        } catch (IOException e) {
+            session.close();
+            throw e;
+        }
+        session.startReading();
+        return session;
+    }
+
+    int port() {
+        return ((InetSocketAddress) server.socket().getLocalSocketAddress()).getPort();
+    }
+
+    void startReading() {
+        Thread reader = new Thread(this::read, "GDinMC editor connection");
+        // A connection to a Godot that outlives Minecraft must not keep the game's process alive.
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    public State state() {
+        return state;
+    }
+
+    public String endReason() {
+        return endReason;
+    }
+
+    public long framesReceived() {
+        return framesReceived.get();
+    }
+
+    /** Uploads the newest frame if one arrived since the last upload. Render thread only. */
+    public boolean uploadLatestFrame(FrameSink sink) {
+        synchronized (frameLock) {
+            if (!frontReady || frontBuffer == null || frontSize == null) {
+                return false;
+            }
+            sink.upload(frontBuffer, frontSize.width(), frontSize.height());
+            frontReady = false;
+        }
+        creditOutstanding = false;
+        return true;
+    }
+
+    /** Asks the Bridge for the next picture, unless one is already asked for. Render thread only. */
+    public void requestFrame() {
+        if (state == State.CONNECTED && !creditOutstanding) {
+            creditOutstanding = true;
+            send(Messages.encodeFrameCredit());
+        }
+    }
+
+    /** Tells the Bridge where Minecraft's window is whenever that changes, so the editor window sits exactly behind it. */
+    public void followWindow(WindowRect rect) {
+        if (state == State.CONNECTED && !rect.equals(sentWindowRect)) {
+            sentWindowRect = rect;
+            send(Messages.encodeWindowRect(rect));
+        }
+    }
+
+    public @Nullable FrameSize latestFrameSize() {
+        synchronized (frameLock) {
+            return frontSize;
+        }
+    }
+
+    /** For the client test run: whether the newest frame is a picture rather than one flat color. */
+    public boolean latestFrameHasMoreThanOneColour() {
+        synchronized (frameLock) {
+            if (frontBuffer == null) {
+                return false;
+            }
+            int first = frontBuffer.getInt(0);
+            for (int i = 0; i + 4 <= frontBuffer.limit(); i += 4 * 97) {
+                if (frontBuffer.getInt(i) != first) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /** For the client test run only. A player's editor is never stopped by the mod. */
+    public void stopEditorForTestRun() {
+        if (process != null) {
+            process.destroy();
+        }
+    }
+
+    /** Drops the connection. The Bridge sees it go and leaves the editor running. */
+    @Override
+    public void close() {
+        end("GDinMC closed the connection");
+    }
+
+    private void read() {
+        try {
+            SocketChannel bridge = acceptBridge();
+            channel = bridge;
+            state = State.CONNECTED;
+            LOGGER.info("The GDinMC Bridge connected");
+            ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer frameSizeBytes = ByteBuffer.allocate(Messages.FRAME_SIZE_BYTES);
+            while (state == State.CONNECTED) {
+                readFully(bridge, header.clear());
+                int payloadLength = header.flip().getInt() - 1;
+                byte type = header.get();
+                if (type != Messages.FRAME) {
+                    throw new ProtocolException("Unexpected message type " + type);
+                }
+                receiveFrame(bridge, payloadLength, frameSizeBytes);
+            }
+        } catch (IOException e) {
+            end(e instanceof EOFException ? "The editor closed" : Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            end("Interrupted");
+        }
+    }
+
+    /**
+     * Accepts connections until one proves it is the Bridge GDinMC started.
+     * shortcut: a local program that connects and stays silent holds the port until Godot is restarted; add a handshake timeout
+     * if that ever matters.
+     */
+    private SocketChannel acceptBridge() throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
+        while (true) {
+            SocketChannel candidate = server.accept();
+            if (candidate == null) {
+                if (process != null && !process.isAlive()) {
+                    throw new IOException("Godot closed before its GDinMC Bridge connected. Is the Bridge enabled in the project?");
+                }
+                if (System.nanoTime() > deadline) {
+                    throw new IOException("Godot's GDinMC Bridge did not connect in time. Is the Bridge enabled in the project?");
+                }
+                Thread.sleep(ACCEPT_POLL_MILLIS);
+                continue;
+            }
+            candidate.configureBlocking(true);
+            Hello hello = readHello(candidate);
+            if (hello != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), hello.token().getBytes(StandardCharsets.UTF_8))) {
+                server.close();
+                if (hello.protocolVersion() != Messages.PROTOCOL_VERSION) {
+                    candidate.close();
+                    throw new IOException("The project's GDinMC Bridge speaks protocol %d, this GDinMC speaks %d"
+                            .formatted(hello.protocolVersion(), Messages.PROTOCOL_VERSION));
+                }
+                candidate.socket().setTcpNoDelay(true);
+                return candidate;
+            }
+            LOGGER.warn("Refused a connection to the GDinMC port that did not carry the session token");
+            candidate.close();
+        }
+    }
+
+    private static @Nullable Hello readHello(SocketChannel candidate) {
+        try {
+            ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(candidate, header);
+            int payloadLength = header.flip().getInt() - 1;
+            if (header.get() != Messages.HELLO || payloadLength < 0 || payloadLength > Messages.MAX_HELLO_BYTES) {
+                return null;
+            }
+            ByteBuffer payload = ByteBuffer.allocate(payloadLength);
+            readFully(candidate, payload);
+            return Messages.decodeHello(payload.flip());
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void receiveFrame(SocketChannel bridge, int payloadLength, ByteBuffer frameSizeBytes) throws IOException {
+        readFully(bridge, frameSizeBytes.clear());
+        FrameSize size = Messages.decodeFrameSize(frameSizeBytes.flip(), payloadLength);
+        int pixelBytes = size.pixelBytes();
+        ByteBuffer back = backBuffer;
+        if (back == null || back.capacity() < pixelBytes) {
+            back = ByteBuffer.allocateDirect(pixelBytes);
+        }
+        readFully(bridge, back.clear().limit(pixelBytes));
+        back.flip();
+        synchronized (frameLock) {
+            backBuffer = frontBuffer;
+            frontBuffer = back;
+            frontSize = size;
+            frontReady = true;
+        }
+        framesReceived.incrementAndGet();
+    }
+
+    private void send(ByteBuffer message) {
+        SocketChannel bridge = channel;
+        if (bridge == null) {
+            return;
+        }
+        synchronized (writeLock) {
+            try {
+                while (message.hasRemaining()) {
+                    bridge.write(message);
+                }
+            } catch (IOException e) {
+                end("Lost the connection to the editor: " + e.getMessage());
+            }
+        }
+    }
+
+    private static void readFully(SocketChannel from, ByteBuffer into) throws IOException {
+        while (into.hasRemaining()) {
+            if (from.read(into) < 0) {
+                throw new EOFException();
+            }
+        }
+    }
+
+    private void end(String reason) {
+        synchronized (this) {
+            if (state == State.ENDED) {
+                return;
+            }
+            state = State.ENDED;
+            endReason = reason;
+        }
+        LOGGER.info("The editor connection ended: {}", reason);
+        closeQuietly(server);
+        closeQuietly(channel);
+    }
+
+    private static void closeQuietly(@Nullable Channel toClose) {
+        if (toClose == null) {
+            return;
+        }
+        try {
+            toClose.close();
+        } catch (IOException e) {
+            LOGGER.debug("Closing a GDinMC channel failed", e);
+        }
+    }
+}

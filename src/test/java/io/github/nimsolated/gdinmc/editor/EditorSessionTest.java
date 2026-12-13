@@ -1,0 +1,111 @@
+package io.github.nimsolated.gdinmc.editor;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
+import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.Test;
+
+/** The session against a fake Bridge on a real loopback socket, with no Godot. */
+class EditorSessionTest {
+
+    private static final String TOKEN = "0123456789abcdef";
+    private static final long WAIT_MILLIS = 5_000;
+
+    @Test
+    void aBridgeWithTheTokenConnectsAndItsFrameReachesTheRenderThread() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN)));
+            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+
+            byte[] pixels = {1, 2, 3, 4, 5, 6, 7, 8};
+            bridge.write(Messages.encodeFrameHeader(new FrameSize(2, 1)));
+            bridge.write(ByteBuffer.wrap(pixels));
+            waitFor(() -> session.framesReceived() == 1);
+
+            byte[] uploaded = new byte[8];
+            int[] size = new int[2];
+            assertTrue(session.uploadLatestFrame((rgba, width, height) -> {
+                rgba.get(0, uploaded);
+                size[0] = width;
+                size[1] = height;
+            }));
+            assertArrayEquals(pixels, uploaded);
+            assertArrayEquals(new int[] {2, 1}, size);
+            assertFalse(session.uploadLatestFrame((rgba, width, height) -> { }), "the same frame is uploaded only once");
+        }
+    }
+
+    @Test
+    void creditsGoOutOneAtATimeAndTheWindowOnlyWhenItChanges() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN)));
+            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+
+            session.requestFrame();
+            session.requestFrame();
+            WindowRect rect = new WindowRect(10, 20, 1280, 720);
+            session.followWindow(rect);
+            session.followWindow(rect);
+
+            ByteBuffer credit = Messages.encodeFrameCredit();
+            ByteBuffer windowRect = Messages.encodeWindowRect(rect);
+            ByteBuffer expected = ByteBuffer.allocate(credit.remaining() + windowRect.remaining()).put(credit).put(windowRect).flip();
+            ByteBuffer received = ByteBuffer.allocate(expected.remaining() + 1);
+            long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+            while (received.position() < expected.remaining() && System.currentTimeMillis() < deadline) {
+                bridge.read(received);
+            }
+            assertEquals(expected, received.flip(), "one credit and one window rectangle, nothing more");
+        }
+    }
+
+    @Test
+    void aConnectionWithoutTheTokenIsRefused() throws Exception {
+        try (EditorSession session = listening(); SocketChannel stranger = connect(session)) {
+            stranger.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, "fedcba9876543210")));
+            assertEquals(-1, stranger.read(ByteBuffer.allocate(1)), "the stranger's connection is closed");
+            assertEquals(EditorSession.State.STARTING, session.state());
+        }
+    }
+
+    @Test
+    void aBridgeOfAnotherProtocolVersionEndsTheSession() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION + 1, TOKEN)));
+            waitFor(() -> session.state() == EditorSession.State.ENDED);
+            assertTrue(session.endReason().contains("protocol"), session.endReason());
+        }
+    }
+
+    private static EditorSession listening() throws IOException {
+        EditorSession session = new EditorSession(TOKEN);
+        session.startReading();
+        return session;
+    }
+
+    private static SocketChannel connect(EditorSession session) throws IOException {
+        // The address the Bridge dials.
+        return SocketChannel.open(new InetSocketAddress("127.0.0.1", session.port()));
+    }
+
+    private static void waitFor(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("Timed out waiting");
+            }
+            Thread.sleep(10);
+        }
+    }
+}

@@ -1,0 +1,54 @@
+package io.github.nimsolated.gdinmc.client;
+
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.platform.TextureUtil;
+import com.mojang.blaze3d.systems.RenderSystem;
+import io.github.nimsolated.gdinmc.ModIdentity;
+import java.nio.ByteBuffer;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryUtil;
+
+/** The editor's picture on the GPU. The texture manager owns it and frees it when the game closes. */
+public final class EditorTexture extends AbstractTexture {
+
+    public static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(ModIdentity.MOD_ID, "editor");
+
+    private int width;
+    private int height;
+
+    @Override
+    public void load(ResourceManager resourceManager) {
+        // Filled from the editor's frames, not from a resource.
+    }
+
+    public int width() {
+        return width;
+    }
+
+    public int height() {
+        return height;
+    }
+
+    /** Copies a top-row-first RGBA8 picture in. Reallocates only when the editor's size changed. */
+    public void upload(ByteBuffer rgba, int width, int height) {
+        RenderSystem.assertOnRenderThread();
+        if (width != this.width || height != this.height) {
+            TextureUtil.prepareImage(getId(), 0, width, height);
+            // Drawn 1:1, so nearest keeps the editor's text sharp.
+            setFilter(false, false);
+            this.width = width;
+            this.height = height;
+        } else {
+            bind();
+        }
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
+        GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+                MemoryUtil.memAddress(rgba, 0));
+    }
+}

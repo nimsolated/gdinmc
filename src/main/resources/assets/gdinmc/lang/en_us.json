@@ -1,0 +1,13 @@
+{
+  "key.categories.gdinmc": "GDinMC",
+  "key.gdinmc.open_editor": "Open the Godot editor",
+  "gdinmc.editor_screen.title": "Godot editor",
+  "gdinmc.editor_screen.starting": "Starting Godot...",
+  "gdinmc.editor_screen.ended": "The editor connection ended: %s",
+  "gdinmc.message.not_configured": "GDinMC: set the Godot executable and the project folder in Mods, GDinMC, Config.",
+  "gdinmc.message.start_failed": "GDinMC: Godot could not start: %s",
+  "gdinmc.configuration.godotExecutable": "Godot executable",
+  "gdinmc.configuration.godotExecutable.tooltip": "The Godot 4.8 or newer editor executable GDinMC starts.",
+  "gdinmc.configuration.projectPath": "Godot project folder",
+  "gdinmc.configuration.projectPath.tooltip": "The folder with project.godot in it."
+}

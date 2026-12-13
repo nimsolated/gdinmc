@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GODOT_VERSION: 4.8-stable
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,3 +22,56 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew build
+
+  # The Bridge's own tests, in headless Godot. They read the same example messages as the mod's unit tests.
+  gdunit4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Godot
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          rm godot.zip
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Import the Bridge project
+        run: timeout 600 "$GODOT" --headless --path bridge --import
+      - name: Run the gdUnit4 tests
+        # The remote debugger points at a closed port so a script error is reported instead of stopping at a prompt.
+        run: timeout 900 "$GODOT" --headless --path bridge -s -d --remote-debug tcp://127.0.0.1:0 res://addons/gdUnit4/bin/GdUnitCmdTool.gd --ignoreHeadlessMode -a res://test -c
+
+  # The real client and a real Godot editor on a virtual display with software OpenGL. The client presses the open key, checks the
+  # editor's picture arrives in the Editor Screen and exits (see ScreenshotDirector). A crash or a timeout fails the job, and the
+  # pictures and logs are kept as an artifact.
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Godot's own CI does this: Vulkan does not work on the runners, and the editor draws with OpenGL on Mesa's software driver.
+      DRI_PRIME: 0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/cache@v4
+        with:
+          path: runs/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libopenal1 libxcursor1 libxinerama1 libxrandr2 libxi6
+      # The screen is bigger than the game's 1280x720 window. With no window manager, the editor's first-start maximize only
+      # estimates the screen size, and a window of that same size would never be resized for real.
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientShots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            runs/shots/screenshots
+            runs/shots/crash-reports
+            runs/shots/logs
+            runs/shots/gdinmc
+          retention-days: 14

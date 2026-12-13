@@ -1,0 +1,116 @@
+extends RefCounted
+
+## GDinMC's wire format, shared with the mod's Messages.java. Every message is
+## [u32 length][u8 type][payload], little-endian, where the length counts the type
+## byte and the payload. Strings are a u16 byte count followed by UTF-8.
+## No class_name: the Bridge is copied into players' projects and must not add global names there.
+
+const PROTOCOL_VERSION := 1
+const LENGTH_BYTES := 4
+const HEADER_BYTES := 5
+const FRAME_HEADER_BYTES := HEADER_BYTES + 8
+
+enum MessageType {
+	HELLO = 1,
+	FRAME = 2,
+	FRAME_CREDIT = 101,
+	WINDOW_RECT = 102,
+}
+
+
+static func encode_hello(token: String) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u32(PROTOCOL_VERSION)
+	_put_string(payload, token)
+	return _message(MessageType.HELLO, payload.data_array)
+
+
+## Only the header: the pixels follow it on the wire, so they are never copied into a bigger array.
+static func encode_frame_header(size: Vector2i) -> PackedByteArray:
+	var header := StreamPeerBuffer.new()
+	header.put_u32(1 + 8 + size.x * size.y * 4)
+	header.put_u8(MessageType.FRAME)
+	header.put_u32(size.x)
+	header.put_u32(size.y)
+	return header.data_array
+
+
+static func encode_frame_credit() -> PackedByteArray:
+	return _message(MessageType.FRAME_CREDIT, PackedByteArray())
+
+
+static func encode_window_rect(rect: Rect2i) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_32(rect.position.x)
+	payload.put_32(rect.position.y)
+	payload.put_u32(rect.size.x)
+	payload.put_u32(rect.size.y)
+	return _message(MessageType.WINDOW_RECT, payload.data_array)
+
+
+## The byte count of the first complete message in [param buffer], length prefix included;
+## 0 while it is still incomplete, -1 when its length is impossible or above [param max_bytes].
+static func complete_message_size(buffer: PackedByteArray, max_bytes: int) -> int:
+	if buffer.size() < LENGTH_BYTES:
+		return 0
+	var length := buffer.decode_u32(0)
+	if length < 1 or length > max_bytes:
+		return -1
+	if buffer.size() < LENGTH_BYTES + length:
+		return 0
+	return LENGTH_BYTES + length
+
+
+## A message as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when it is malformed.
+static func decode(message: PackedByteArray) -> Dictionary:
+	if message.size() < HEADER_BYTES or message.decode_u32(0) + LENGTH_BYTES != message.size():
+		return {}
+	var reader := StreamPeerBuffer.new()
+	reader.data_array = message
+	reader.seek(HEADER_BYTES)
+	var type := message[LENGTH_BYTES]
+	match type:
+		MessageType.HELLO:
+			var version := reader.get_u32()
+			var token := _get_string(reader)
+			return {&"type": type, &"version": version, &"token": token}
+		MessageType.FRAME:
+			var width := reader.get_u32()
+			var height := reader.get_u32()
+			if message.size() != FRAME_HEADER_BYTES + width * height * 4:
+				return {}
+			return {&"type": type, &"size": Vector2i(width, height), &"pixels": message.slice(FRAME_HEADER_BYTES)}
+		MessageType.FRAME_CREDIT:
+			if message.size() != HEADER_BYTES:
+				return {}
+			return {&"type": type}
+		MessageType.WINDOW_RECT:
+			if message.size() != HEADER_BYTES + 16:
+				return {}
+			var x := reader.get_32()
+			var y := reader.get_32()
+			var width := reader.get_u32()
+			var height := reader.get_u32()
+			return {&"type": type, &"rect": Rect2i(x, y, width, height)}
+	return {}
+
+
+static func _message(type: MessageType, payload: PackedByteArray) -> PackedByteArray:
+	var message := StreamPeerBuffer.new()
+	message.put_u32(1 + payload.size())
+	message.put_u8(type)
+	message.put_data(payload)
+	return message.data_array
+
+
+static func _put_string(buffer: StreamPeerBuffer, text: String) -> void:
+	var bytes := text.to_utf8_buffer()
+	buffer.put_u16(bytes.size())
+	buffer.put_data(bytes)
+
+
+static func _get_string(buffer: StreamPeerBuffer) -> String:
+	var byte_count := buffer.get_u16()
+	var result: Array = buffer.get_data(byte_count)
+	var bytes: PackedByteArray = result[1]
+	return bytes.get_string_from_utf8()
