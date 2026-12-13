@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 2;
+    public static final int PROTOCOL_VERSION = 3;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -75,7 +75,11 @@ public final class Messages {
      * A key as Godot's {@code InputEventKey}: {@code keycode} is a Godot {@code Key} (0 for a character with no key), {@code unicode} the
      * character it typed (0 for none) and {@code location} a Godot {@code KeyLocation}.
      */
-    public record Key(int keycode, int unicode, int location, boolean pressed, boolean echo, int modifiers) {
+    /**
+     * {@code keycode} is where the key sits on a US keyboard, and {@code label} is its character on the player's layout, as Godot's
+     * {@code key_label}, or {@link GodotKeys#NONE} for a key without one.
+     */
+    public record Key(int keycode, int label, int unicode, int location, boolean pressed, boolean echo, int modifiers) {
     }
 
     /** {@code button} is a Godot {@code MouseButton}; {@code factor} is how far a wheel turned, 1 for other buttons. */
@@ -99,8 +103,8 @@ public final class Messages {
     }
 
     public static ByteBuffer encodeKey(Key key) {
-        ByteBuffer message = message(KEY, 11);
-        message.putInt(key.keycode()).putInt(key.unicode()).put((byte) key.location()).put(flags(key.pressed(), key.echo()))
+        ByteBuffer message = message(KEY, 15);
+        message.putInt(key.keycode()).putInt(key.label()).putInt(key.unicode()).put((byte) key.location()).put(flags(key.pressed(), key.echo()))
                 .put((byte) key.modifiers());
         return message.flip();
     }

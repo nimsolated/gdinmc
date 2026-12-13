@@ -8,12 +8,15 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -35,6 +38,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -72,15 +76,24 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    /** The editor window's own placement in the test project's layout, as a player's Godot would have saved it. */
+    private static final List<String> OWN_EDITOR_WINDOW = List.of("screen=0", "mode=\"windowed\"", "size=Vector2i(800, 600)",
+            "position=Vector2i(40, 60)");
     private static final int TICKS_BETWEEN_QUESTIONS = 10;
     /** Long enough for the editor to draw its last frame, so it has nothing left to draw. */
     private static final int TICKS_TO_GO_IDLE = 40;
     /** Godot's DisplayServer.CURSOR_IBEAM. */
     private static final int GODOT_IBEAM = 1;
 
+    /** Values unlike the defaults, so the check sees the config reach the panel. */
+    private static final double MONITOR_WIDTH = 4.0;
+    private static final double MONITOR_DISTANCE = 3.0;
+    private static final int TICKS_TO_DRAW_THE_MONITOR = 5;
+
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        GOING_IDLE, CHECKING_THE_CHANGE, POINTING_AT_THE_TEXT_FIELD, CHECKING_THE_TEXT_BEAM, CHECKING_THE_ARROW, QUITTING, DONE
+        GOING_IDLE, CHECKING_THE_CHANGE, POINTING_AT_THE_TEXT_FIELD, CHECKING_THE_TEXT_BEAM, CHECKING_THE_ARROW, CHECKING_THE_MONITOR_SIZE,
+        QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -145,6 +158,7 @@ public final class ScreenshotDirector {
                     Path godot = Path.of(System.getProperty("gdinmc.testGodot"));
                     ClientConfig.GODOT_EXECUTABLE.set(godot.toString());
                     writeProjectList(godot);
+                    writeOwnEditorWindow();
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.PICKING_THE_PROJECT);
                 }
@@ -206,12 +220,39 @@ public final class ScreenshotDirector {
             case CHECKING_THE_ARROW -> {
                 if (waitUntil(EditorCursor.shown() == EditorCursor.ARROW, "Godot's arrow again over the 3D view")) {
                     LOGGER.info("[screenshots] Minecraft's pointer took Godot's text beam over the text field and its arrow over the 3D view");
+                    minecraft.setScreen(null);
+                    ClientConfig.MONITOR_WIDTH.set(MONITOR_WIDTH);
+                    ClientConfig.MONITOR_DISTANCE.set(MONITOR_DISTANCE);
+                    EditorMonitor.show(minecraft);
+                    enter(Phase.CHECKING_THE_MONITOR_SIZE);
+                }
+            }
+            case CHECKING_THE_MONITOR_SIZE -> {
+                MonitorPanel panel = EditorMonitor.lastPanel();
+                if (waitUntil(panel != null && ticksInPhase > TICKS_TO_DRAW_THE_MONITOR, "the Editor Monitor's panel")) {
+                    Vec3 eyes = minecraft.player.getEyePosition(1f);
+                    double distance = eyes.distanceTo(new Vec3(panel.centreX(), panel.centreY(), panel.centreZ()));
+                    if (Math.abs(panel.width() - MONITOR_WIDTH) > 0.01 || Math.abs(distance - MONITOR_DISTANCE) > 0.01) {
+                        throw failed("The monitor is %.2f blocks wide and %.2f away, not the config's %.2f and %.2f"
+                                .formatted(panel.width(), distance, MONITOR_WIDTH, MONITOR_DISTANCE));
+                    }
+                    LOGGER.info("[screenshots] The monitor is {} blocks wide and {} away, as the config says", MONITOR_WIDTH,
+                            MONITOR_DISTANCE);
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
             }
             case QUITTING -> {
                 if (session.state() == EditorSession.State.ENDED) {
+                    // The Editor Screen is open, so the mod's frame credits may be unread when Godot exits.
+                    if (!"The editor closed".equals(session.endReason())) {
+                        throw failed("The editor quit when asked, but the connection ended with: " + session.endReason());
+                    }
+                    List<String> saved = editorWindowSection();
+                    if (!Set.copyOf(saved).equals(Set.copyOf(OWN_EDITOR_WINDOW))) {
+                        throw failed("Godot saved its window as %s, not its own placement %s".formatted(saved, OWN_EDITOR_WINDOW));
+                    }
+                    LOGGER.info("[screenshots] Godot saved its own window placement, not Minecraft's");
                     LOGGER.info("[screenshots] Done, the editor quit when asked: {}", session.endReason());
                     phase = Phase.DONE;
                     minecraft.stop();
@@ -225,13 +266,44 @@ public final class ScreenshotDirector {
         }
     }
 
+    private static Path editorLayout() {
+        return testProject().resolve(".godot").resolve("editor").resolve("editor_layout.cfg");
+    }
+
+    private static void writeOwnEditorWindow() {
+        try {
+            Files.createDirectories(editorLayout().getParent());
+            Files.writeString(editorLayout(), "[EditorWindow]\n\n" + String.join("\n", OWN_EDITOR_WINDOW) + "\n");
+        } catch (IOException e) {
+            throw failed("Could not write the test project's editor layout: " + e);
+        }
+    }
+
+    /** The lines of the layout's EditorWindow section, without blank ones. */
+    private static List<String> editorWindowSection() {
+        List<String> lines = new ArrayList<>();
+        try {
+            boolean inside = false;
+            for (String line : Files.readAllLines(editorLayout())) {
+                if (line.startsWith("[")) {
+                    inside = line.equals("[EditorWindow]");
+                } else if (inside && !line.isBlank()) {
+                    lines.add(line);
+                }
+            }
+        } catch (IOException e) {
+            throw failed("Could not read the test project's editor layout: " + e);
+        }
+        return lines;
+    }
+
     private static Path testProject() {
         return Path.of(System.getProperty("gdinmc.testProject"));
     }
 
     /** The test Godot's own project list, as its Project Manager writes it. */
     private static void writeProjectList(Path godot) {
-        Path list = GodotProjects.listFile(godot, Path.of(System.getProperty("user.home")));
+        Path list = GodotProjects.listFile(godot);
         // Never the player's own list: the test Godot keeps its list next to it.
         if (!list.startsWith(godot.toAbsolutePath().getParent())) {
             throw failed("The test Godot is not self-contained, so its project list would be " + list);

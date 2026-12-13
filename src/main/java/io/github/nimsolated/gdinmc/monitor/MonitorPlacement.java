@@ -9,10 +9,13 @@ package io.github.nimsolated.gdinmc.monitor;
  */
 public final class MonitorPlacement {
 
-    /** From the player's eyes to the panel's centre, in blocks. */
-    public static final double DISTANCE = 2.0;
-    /** The panel's width in blocks. At {@link #DISTANCE}, about half the view's width at Minecraft's default field of view. */
-    public static final double WIDTH = 2.5;
+    /** From the player's eyes to the panel's centre, in blocks, unless the player set another in GDinMC's config. */
+    public static final double DEFAULT_DISTANCE = 2.0;
+    /**
+     * The panel's width in blocks, unless the player set another in GDinMC's config. At {@link #DEFAULT_DISTANCE}, about half the
+     * view's width at Minecraft's default field of view.
+     */
+    public static final double DEFAULT_WIDTH = 2.5;
     /** How far the player may look away, in degrees, before the panel swings back in front. */
     public static final double FOLLOW_ANGLE = 60.0;
     /** The share of the remaining angle the swing covers each tick, so it ends in about a third of a second. */
