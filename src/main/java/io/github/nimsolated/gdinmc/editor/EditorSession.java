@@ -76,11 +76,8 @@ public final class EditorSession implements AutoCloseable {
     private @Nullable FrameSize frontSize;
     private boolean frontReady;
 
-    /** Render thread only. */
     /** Credits sent so far. Each frame answers one, so the ones still out are this minus the frames received. Render thread only. */
     private long creditsSent;
-    private volatile long receiveNanos;
-    private long uploadNanos;
     private @Nullable WindowRect sentWindowRect;
 
     /** Receives a frame on the render thread; the buffer is only valid during the call. */
@@ -154,25 +151,13 @@ public final class EditorSession implements AutoCloseable {
         return framesReceived.get();
     }
 
-    /** Time spent reading frames' pixels off the connection, for the speed check. Only the reader thread adds to it. */
-    public long receiveNanos() {
-        return receiveNanos;
-    }
-
-    /** Time spent uploading frames to the texture, for the speed check. Render thread only. */
-    public long uploadNanos() {
-        return uploadNanos;
-    }
-
     /** Uploads the newest frame if one arrived since the last upload. Render thread only. */
     public boolean uploadLatestFrame(FrameSink sink) {
         synchronized (frameLock) {
             if (!frontReady || frontBuffer == null || frontSize == null) {
                 return false;
             }
-            long started = System.nanoTime();
             sink.upload(frontBuffer, frontSize.width(), frontSize.height());
-            uploadNanos += System.nanoTime() - started;
             frontReady = false;
         }
         return true;
@@ -352,9 +337,7 @@ public final class EditorSession implements AutoCloseable {
         if (back == null || back.capacity() < pixelBytes) {
             back = ByteBuffer.allocateDirect(pixelBytes);
         }
-        long started = System.nanoTime();
         readFully(bridge, back.clear().limit(pixelBytes));
-        receiveNanos += System.nanoTime() - started;
         back.flip();
         synchronized (frameLock) {
             backBuffer = frontBuffer;
