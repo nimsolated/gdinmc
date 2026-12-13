@@ -79,24 +79,15 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
-flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `H` and check the Editor Monitor:
+flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
 
-- `H` with no editor opens the project list, and after the Bridge prompt the world runs with the monitor out and no screen open;
-- Godot draws its window, hidden behind Minecraft, without vsync and at up to 240 frames a second;
-- pictures of the monitor in first person, third person from behind and from the front, and from above;
-- the monitor stays put after a turn of 40 degrees and swings back in front after a turn of 100;
-- frames stop while you look away from the monitor or hide it, and come again when it is back in view;
-- with the monitor hidden, `G` opens the Editor Screen;
-- with the monitor out, `G` gives it Focus: the panel fills nine tenths of the view, and the world keeps running;
-- in Focus, clicks reach Godot at the editor pixel they point at, typing and `Esc` reach Godot, and Godot's mouse capture locks
-  Minecraft's pointer and passes relative motion;
-- the Release Key ends Focus without reaching Godot, and the monitor stays out.
-
-Then it asks the editor to quit and closes the game.
-
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Milestone 1's checks are in the file's
-git history and come back when that work changes: the picker, typing and clicks, the window placement and mouse capture, a game
-window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
+now. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
+picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
+at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
+Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and
+Godot's vsync turned off and its pacing at 240 frames a second.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
