@@ -106,7 +106,7 @@ public final class ScreenshotDirector {
     private static final int TICKS_BETWEEN_QUESTIONS = 10;
 
     private enum Phase {
-        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
+        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE, CHECKING_GODOTS_VSYNC,
         SHOWING_FIRST_PERSON, SHOWING_THIRD_PERSON_BACK, SHOWING_THIRD_PERSON_FRONT, SHOWING_FROM_ABOVE, TURNING_A_LITTLE, TURNING_AWAY,
         LOOKING_UP, LOOKING_AHEAD, HIDING, OPENING_THE_EDITOR_SCREEN, SHOWING_AGAIN, FOCUSING, SHOWING_FOCUS, FOCUSING_THE_TEXT_FIELD, TYPING_IN_FOCUS,
         PRESSING_ESCAPE, CLICKING_THE_MIDDLE, CLICKING_OFF_THE_MIDDLE, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RELEASING,
@@ -217,6 +217,11 @@ public final class ScreenshotDirector {
                     }
                     LOGGER.info("[screenshots] The monitor's picture arrived at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    enter(Phase.CHECKING_GODOTS_VSYNC);
+                }
+            }
+            case CHECKING_GODOTS_VSYNC -> {
+                if (godotReports(session, state -> !state.get("vsync").getAsBoolean(), "its window's vsync off")) {
                     enter(Phase.SHOWING_FIRST_PERSON);
                 }
             }

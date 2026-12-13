@@ -22,6 +22,8 @@ var _test_probe: TestProbe
 var _test_scene_pending := false
 ## What the mod last heard about Godot's mouse capture.
 var _reported_capture := false
+## The editor window's vsync, put back when the player gets the window back.
+var _vsync_mode := DisplayServer.VSYNC_ENABLED
 
 
 func _enter_tree() -> void:
@@ -37,6 +39,10 @@ func _enter_tree() -> void:
 		return
 	_connection.message_received.connect(_on_message_received)
 	_connection.connection_lost.connect(_on_connection_lost)
+	# Behind Minecraft nobody sees the editor's window, and with vsync each of its frames waits for that
+	# window's refresh: the editor drew 60 frames a second in Minecraft with vsync and 141 without.
+	_vsync_mode = DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	_frame_capture = FrameCapture.new(get_viewport(), _connection)
 	_frame_capture.start()
 	if OS.get_environment("GDINMC_TEST") == "1":
@@ -108,6 +114,7 @@ func _on_connection_lost() -> void:
 	_frame_capture.stop()
 	# Minecraft can no longer finish a freelook or a drag, and the player needs the window back.
 	_input_injector.release_buttons()
+	DisplayServer.window_set_vsync_mode(_vsync_mode)
 	var window := get_window()
 	window.borderless = false
 	window.move_to_foreground()
