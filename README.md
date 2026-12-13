@@ -27,8 +27,14 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
 
 `H` shows or hides the Editor Monitor: the editor's picture on a panel that floats in front of you at eye height, about half
 the view wide, while you play. It moves with you, stays put while you look around it, and swings back in front once you turn
-more than 60 degrees away. Blocks never hide it. Pressed with no editor running, `H` opens the project list, and the monitor
+more than 60 degrees away. Blocks never hide it, but your own character in third person, and anything else that
+stands in front of it, draws over it. Pressed with no editor running, `H` opens the project list, and the monitor
 comes out once the editor starts. A hidden monitor, or one you look away from, asks the editor for nothing.
+
+With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
+tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
+keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
+switched project in Focus, so Godot's prompt about unsaved work shows on the panel.
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
@@ -77,7 +83,11 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 - pictures of the monitor in first person, third person from behind and from the front, and from above;
 - the monitor stays put after a turn of 40 degrees and swings back in front after a turn of 100;
 - frames stop while you look away from the monitor or hide it, and come again when it is back in view;
-- with the monitor hidden, `G` opens the Editor Screen.
+- with the monitor hidden, `G` opens the Editor Screen;
+- with the monitor out, `G` gives it Focus: the panel fills nine tenths of the view, and the world keeps running;
+- in Focus, clicks reach Godot at the editor pixel they point at, typing and `Esc` reach Godot, and Godot's mouse capture locks
+  Minecraft's pointer and passes relative motion;
+- the Release Key ends Focus without reaching Godot, and the monitor stays out.
 
 Then it asks the editor to quit and closes the game.
 

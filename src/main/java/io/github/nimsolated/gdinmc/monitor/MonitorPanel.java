@@ -28,11 +28,66 @@ public record MonitorPanel(double centreX, double centreY, double centreZ, doubl
      * {@code aspect} is the picture's height over its width.
      */
     public static MonitorPanel floating(double eyeX, double eyeY, double eyeZ, double yaw, double distance, double width, double aspect) {
-        double radians = Math.toRadians(yaw);
-        double sin = Math.sin(radians);
-        double cos = Math.cos(radians);
-        // Facing (-sin, 0, cos); the viewer's right is that direction crossed with up.
-        return new MonitorPanel(eyeX - sin * distance, eyeY, eyeZ + cos * distance, -cos, 0, -sin, 0, 1, 0, width, width * aspect);
+        return ahead(eyeX, eyeY, eyeZ, yaw, 0, distance, width, width * aspect);
+    }
+
+    /**
+     * Straight ahead along the look direction ({@code yaw} and {@code pitch} in Minecraft's degrees), facing the eyes, as near as it
+     * can be while it fills no more than {@code fill} of the view either way. {@code tanHalfWidth} and {@code tanHalfHeight} are the
+     * tangents of half the view's angle across and up.
+     */
+    public static MonitorPanel focused(double eyeX, double eyeY, double eyeZ, double yaw, double pitch, double width, double aspect,
+            double tanHalfWidth, double tanHalfHeight, double fill) {
+        double height = width * aspect;
+        double distance = Math.max(width / tanHalfWidth, height / tanHalfHeight) / 2 / fill;
+        return ahead(eyeX, eyeY, eyeZ, yaw, pitch, distance, width, height);
+    }
+
+    /**
+     * Part way from {@code from} ({@code t} 0) to {@code to} ({@code t} 1). Right and up stay unit length and at right angles. Between
+     * two panels that face opposite ways it turns around half way.
+     */
+    public static MonitorPanel blend(MonitorPanel from, MonitorPanel to, double t) {
+        double rightX = lerp(from.rightX, to.rightX, t);
+        double rightY = lerp(from.rightY, to.rightY, t);
+        double rightZ = lerp(from.rightZ, to.rightZ, t);
+        double rightLength = Math.sqrt(rightX * rightX + rightY * rightY + rightZ * rightZ);
+        double upX = lerp(from.upX, to.upX, t);
+        double upY = lerp(from.upY, to.upY, t);
+        double upZ = lerp(from.upZ, to.upZ, t);
+        if (rightLength < PARALLEL) {
+            return t < 0.5 ? from : to;
+        }
+        rightX /= rightLength;
+        rightY /= rightLength;
+        rightZ /= rightLength;
+        double alongRight = upX * rightX + upY * rightY + upZ * rightZ;
+        upX -= alongRight * rightX;
+        upY -= alongRight * rightY;
+        upZ -= alongRight * rightZ;
+        double upLength = Math.sqrt(upX * upX + upY * upY + upZ * upZ);
+        if (upLength < PARALLEL) {
+            return t < 0.5 ? from : to;
+        }
+        return new MonitorPanel(lerp(from.centreX, to.centreX, t), lerp(from.centreY, to.centreY, t), lerp(from.centreZ, to.centreZ, t),
+                rightX, rightY, rightZ, upX / upLength, upY / upLength, upZ / upLength, lerp(from.width, to.width, t),
+                lerp(from.height, to.height, t));
+    }
+
+    private static MonitorPanel ahead(double eyeX, double eyeY, double eyeZ, double yaw, double pitch, double distance, double width,
+            double height) {
+        double sinYaw = Math.sin(Math.toRadians(yaw));
+        double cosYaw = Math.cos(Math.toRadians(yaw));
+        double sinPitch = Math.sin(Math.toRadians(pitch));
+        double cosPitch = Math.cos(Math.toRadians(pitch));
+        // Looking along (-sin yaw cos pitch, -sin pitch, cos yaw cos pitch). The viewer's right stays level, and up is right crossed
+        // with the look.
+        return new MonitorPanel(eyeX - sinYaw * cosPitch * distance, eyeY - sinPitch * distance, eyeZ + cosYaw * cosPitch * distance,
+                -cosYaw, 0, -sinYaw, -sinYaw * sinPitch, cosPitch, cosYaw * sinPitch, width, height);
+    }
+
+    private static double lerp(double from, double to, double t) {
+        return from + (to - from) * t;
     }
 
     /** The direction the panel's picture faces, toward its viewer. */

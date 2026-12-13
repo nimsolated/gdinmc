@@ -21,9 +21,10 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * The Editor Process shown over the whole window, one editor pixel to one window pixel. Pauses a singleplayer world. Every key, click,
- * pointer move and wheel turn goes to Godot, except the Release Key, which closes the screen.
+ * pointer move and wheel turn goes to Godot, except the Release Key, which closes the screen. {@link MonitorFocusScreen} passes input
+ * the same way, with its own pointer mapping.
  */
-public final class EditorScreen extends Screen {
+public class EditorScreen extends Screen {
 
     private static final int BLACK = 0xFF000000;
     private static final int WHITE = 0xFFFFFFFF;
@@ -31,7 +32,7 @@ public final class EditorScreen extends Screen {
     private static final int MODIFIER_BITS = 0xF;
     private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
-    private final EditorSession session;
+    protected final EditorSession session;
     private final EditorTexture texture;
     private final DoubleClickDetector doubleClicks = new DoubleClickDetector();
     /** GLFW keys and Godot mouse buttons whose press Godot got, so it gets their release even if the screen closes first. */
@@ -58,10 +59,7 @@ public final class EditorScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        sendPendingPress();
-        if (session.mouseCaptured() != mouseLocked) {
-            lockMouse(session.mouseCaptured());
-        }
+        keepUp();
         Window window = minecraft.getWindow();
         session.uploadLatestFrame(texture::upload);
         session.requestFrame();
@@ -78,6 +76,29 @@ public final class EditorScreen extends Screen {
         } else {
             graphics.drawCenteredString(font, status(session), width / 2, height / 2, WHITE);
         }
+    }
+
+    /** Every frame in either view: the key press still waiting for its character, and Minecraft's pointer lock following Godot's capture. */
+    protected final void keepUp() {
+        sendPendingPress();
+        if (session.mouseCaptured() != mouseLocked) {
+            lockMouse(session.mouseCaptured());
+        }
+    }
+
+    /** The editor pixel a window pixel shows, or the nearest one when it is off the picture. The Editor Screen draws the picture 1:1. */
+    protected int[] editorPixel(int windowX, int windowY) {
+        return new int[] {windowX, windowY};
+    }
+
+    /** Whether a window pixel shows the editor's picture, so a press there belongs to Godot. */
+    protected boolean onPicture(int windowX, int windowY) {
+        return true;
+    }
+
+    /** The window pixel that shows an editor pixel. */
+    protected int[] windowPixel(int editorX, int editorY) {
+        return new int[] {editorX, editorY};
     }
 
     @Override
@@ -145,8 +166,7 @@ public final class EditorScreen extends Screen {
             session.send(Messages.encodeMouseRelative(new MouseRelative(heldModifiers(), dx, dy)));
             return;
         }
-        pointerX = pixelX(x);
-        pointerY = pixelY(y);
+        movePointer(x, y);
         session.send(Messages.encodeMouseMotion(new MouseMotion(heldModifiers(), pointerX, pointerY)));
     }
 
@@ -175,6 +195,9 @@ public final class EditorScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
         sendPendingPress();
+        if (!mouseLocked && !onPicture(pixelX(x), pixelY(y))) {
+            return true;
+        }
         movePointer(x, y);
         turnWheel(scrollY > 0 ? GodotKeys.WHEEL_UP : GodotKeys.WHEEL_DOWN, scrollY);
         // GLFW turns Windows' horizontal wheel around, so a positive scrollX is a turn to the left.
@@ -210,7 +233,8 @@ public final class EditorScreen extends Screen {
     private void sendButton(double x, double y, int glfwButton, boolean pressed) {
         sendPendingPress();
         int button = GodotKeys.mouseButton(glfwButton);
-        if (button == GodotKeys.NONE || (!pressed && !heldButtons.remove(button))) {
+        if (button == GodotKeys.NONE || (!pressed && !heldButtons.remove(button))
+                || pressed && !mouseLocked && !onPicture(pixelX(x), pixelY(y))) {
             return;
         }
         movePointer(x, y);
@@ -224,8 +248,9 @@ public final class EditorScreen extends Screen {
     /** While the pointer is locked its position runs past the window, so buttons keep the one from before. */
     private void movePointer(double x, double y) {
         if (!mouseLocked) {
-            pointerX = pixelX(x);
-            pointerY = pixelY(y);
+            int[] pixel = editorPixel(pixelX(x), pixelY(y));
+            pointerX = pixel[0];
+            pointerY = pixel[1];
         }
     }
 
@@ -252,7 +277,9 @@ public final class EditorScreen extends Screen {
         int[] pointer = WINDOWS ? WindowStacking.pointer() : null;
         GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
         if (pointer != null) {
-            GLFW.glfwSetCursorPos(handle, pointer[0] - window.getX(), pointer[1] - window.getY());
+            // Godot's window sits exactly behind Minecraft's, so the real pointer's place in the window is an editor pixel.
+            int[] shown = windowPixel(pointer[0] - window.getX(), pointer[1] - window.getY());
+            GLFW.glfwSetCursorPos(handle, shown[0], shown[1]);
         }
     }
 

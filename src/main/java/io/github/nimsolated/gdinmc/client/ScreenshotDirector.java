@@ -1,5 +1,9 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -11,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -39,6 +44,8 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 /**
@@ -54,7 +61,12 @@ import org.slf4j.Logger;
  * <li>pictures of the monitor in first person, third person from behind and from the front, and from above;</li>
  * <li>the monitor stays where it is while the player turns 40 degrees, and swings back in front after a turn of 100;</li>
  * <li>frames stop while the player looks away from the monitor and while it is hidden, and come again when it is back in view;</li>
- * <li>with the monitor hidden, {@code G} opens the Editor Screen.</li>
+ * <li>with the monitor hidden, {@code G} opens the Editor Screen;</li>
+ * <li>with the monitor out, {@code G} gives it Focus: the panel fills nine tenths of the view, in {@code 05_monitor_focus.png}, and
+ * the world keeps running;</li>
+ * <li>in Focus, clicks reach Godot at the editor pixel they point at, typing and Esc reach Godot, and Godot's mouse capture locks
+ * Minecraft's pointer and passes relative motion;</li>
+ * <li>the Release Key ends Focus without reaching Godot, and the monitor stays out.</li>
  * </ol>
  * The run ends by asking the editor to quit. Milestone 1's checks are in the git history of this file.
  */
@@ -83,11 +95,22 @@ public final class ScreenshotDirector {
     private static final float LARGE_TURN = 100f;
     /** How close the swing must bring the monitor back in front, in degrees. */
     private static final double SWUNG_BACK = 2.0;
+    /** Focus looks this far down, so the panel follows the pitch. */
+    private static final float FOCUS_PITCH = 30f;
+    /** The share of the view the panel fills in Focus, as the owner chose it; the test works pixels out from it. */
+    private static final double FOCUS_FILL = 0.9;
+    /** Where the second click lands, from the window's middle, in window pixels. */
+    private static final int CLICK_RIGHT = 200;
+    private static final int CLICK_DOWN = 100;
+    private static final String TYPED_TEXT = "abc";
+    private static final int TICKS_BETWEEN_QUESTIONS = 10;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         SHOWING_FIRST_PERSON, SHOWING_THIRD_PERSON_BACK, SHOWING_THIRD_PERSON_FRONT, SHOWING_FROM_ABOVE, TURNING_A_LITTLE, TURNING_AWAY,
-        LOOKING_UP, LOOKING_AHEAD, HIDING, OPENING_THE_EDITOR_SCREEN, SHOWING_AGAIN, QUITTING, DONE
+        LOOKING_UP, LOOKING_AHEAD, HIDING, OPENING_THE_EDITOR_SCREEN, SHOWING_AGAIN, FOCUSING, SHOWING_FOCUS, FOCUSING_THE_TEXT_FIELD, TYPING_IN_FOCUS,
+        PRESSING_ESCAPE, CLICKING_THE_MIDDLE, CLICKING_OFF_THE_MIDDLE, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RELEASING,
+        QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -99,6 +122,10 @@ public final class ScreenshotDirector {
     private static float yaw = START_YAW;
     private static float pitch;
     private static long framesAtCountStart;
+    private static long gameTimeInFocus;
+    private static int clickX;
+    private static int clickY;
+    private static @Nullable JsonObject lastAnswer;
 
     private ScreenshotDirector() {
     }
@@ -270,6 +297,114 @@ public final class ScreenshotDirector {
             }
             case SHOWING_AGAIN -> {
                 if (framesCame(session, "once H showed the monitor again")) {
+                    pitch = FOCUS_PITCH;
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUSING);
+                }
+            }
+            case FOCUSING -> {
+                if (waitUntil(minecraft.screen instanceof MonitorFocusScreen && EditorMonitor.inFullFocus(),
+                        "G to give the monitor Focus")) {
+                    gameTimeInFocus = minecraft.level.getGameTime();
+                    enter(Phase.SHOWING_FOCUS);
+                }
+            }
+            case SHOWING_FOCUS -> {
+                if (shotSaved("05_monitor_focus.png")) {
+                    long ticks = minecraft.level.getGameTime() - gameTimeInFocus;
+                    if (ticks < TICKS_BEFORE_THE_SHOT) {
+                        throw failed("The world ran %d ticks in Focus while the game ran %d".formatted(ticks, ticksInPhase));
+                    }
+                    enter(Phase.FOCUSING_THE_TEXT_FIELD);
+                }
+            }
+            case FOCUSING_THE_TEXT_FIELD -> {
+                if (ticksInPhase == 1) {
+                    session.sendTestCommand("focus_text_field");
+                } else if (godotReports(session, state -> state.get("text_field_focused").getAsBoolean(), "focus on its text field")) {
+                    type(minecraft, TYPED_TEXT);
+                    enter(Phase.TYPING_IN_FOCUS);
+                }
+            }
+            case TYPING_IN_FOCUS -> {
+                if (godotReports(session, state -> TYPED_TEXT.equals(state.get("text").getAsString()), "the text typed in Focus")) {
+                    enter(Phase.PRESSING_ESCAPE);
+                }
+            }
+            case PRESSING_ESCAPE -> {
+                if (ticksInPhase == 1) {
+                    press(minecraft, GLFW.GLFW_KEY_ESCAPE);
+                } else if (godotReports(session, state -> keys(state).contains("Escape"), "Escape in Focus")) {
+                    if (!(minecraft.screen instanceof MonitorFocusScreen)) {
+                        throw failed("Escape ended Focus");
+                    }
+                    enter(Phase.CLICKING_THE_MIDDLE);
+                }
+            }
+            case CLICKING_THE_MIDDLE -> {
+                // The panel's middle is in the middle of the view in Focus.
+                if (ticksInPhase == 1) {
+                    clickX = minecraft.getWindow().getWidth() / 2;
+                    clickY = minecraft.getWindow().getHeight() / 2;
+                    click(minecraft, clickX, clickY);
+                } else if (godotReports(session, state -> near(state.get("last_click"), editorWidth(session) / 2.0,
+                        editorHeight(session) / 2.0, 1), "a click at the editor's middle")) {
+                    enter(Phase.CLICKING_OFF_THE_MIDDLE);
+                }
+            }
+            case CLICKING_OFF_THE_MIDDLE -> {
+                // Nine tenths of the view show the whole picture, so a window pixel off the middle is that much further on the picture.
+                double expectedX = editorWidth(session) / 2.0 + CLICK_RIGHT / FOCUS_FILL * editorWidth(session) / minecraft.getWindow().getWidth();
+                double expectedY = editorHeight(session) / 2.0 + CLICK_DOWN / FOCUS_FILL * editorHeight(session) / minecraft.getWindow().getHeight();
+                if (ticksInPhase == 1) {
+                    click(minecraft, clickX + CLICK_RIGHT, clickY + CLICK_DOWN);
+                } else if (godotReports(session, state -> near(state.get("last_click"), expectedX, expectedY, 2),
+                        "a click at %.0f,%.0f".formatted(expectedX, expectedY))) {
+                    LOGGER.info("[screenshots] A click {},{} off the window's middle reached Godot at {}", CLICK_RIGHT, CLICK_DOWN,
+                            testState(session).get("last_click"));
+                    enter(Phase.CAPTURING);
+                }
+            }
+            case CAPTURING -> {
+                if (ticksInPhase == 1) {
+                    session.sendTestCommand("capture");
+                } else if (waitUntil(cursorMode(minecraft) == GLFW.GLFW_CURSOR_DISABLED, "Minecraft to lock its pointer for Godot's capture")) {
+                    // The first move goes from wherever the lock found the real pointer.
+                    move(minecraft, clickX + 7, clickY + 7);
+                    enter(Phase.MOVING_WHILE_CAPTURED);
+                }
+            }
+            case MOVING_WHILE_CAPTURED -> {
+                if (ticksInPhase == 5) {
+                    // A tick later, so Godot does not add the two moves up into one event.
+                    move(minecraft, clickX + 47, clickY + 27);
+                } else if (ticksInPhase > 5 && godotReports(session, state -> near(state.get("last_captured_motion"), 40, 20, 0),
+                        "a move of 40,20 while it captures the mouse")) {
+                    session.sendTestCommand("release");
+                    enter(Phase.UNCAPTURING);
+                }
+            }
+            case UNCAPTURING -> {
+                if (waitUntil(cursorMode(minecraft) == GLFW.GLFW_CURSOR_NORMAL, "Minecraft to unlock its pointer")) {
+                    enter(Phase.RELEASING);
+                }
+            }
+            case RELEASING -> {
+                if (ticksInPhase == 1) {
+                    long window = minecraft.getWindow().getWindow();
+                    minecraft.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_RIGHT_CONTROL, 0, GLFW.GLFW_PRESS, GLFW.GLFW_MOD_CONTROL);
+                    if (minecraft.screen != null || !EditorMonitor.isOut()) {
+                        throw failed("The Release Key must end Focus and leave the monitor out: screen %s, out %s"
+                                .formatted(minecraft.screen, EditorMonitor.isOut()));
+                    }
+                    minecraft.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_RIGHT_CONTROL, 0, GLFW.GLFW_RELEASE, 0);
+                } else if (ticksInPhase == TICKS_BETWEEN_QUESTIONS) {
+                    // Asked once Godot has surely handled any key it got, so the answer cannot be from before the press.
+                    session.sendTestCommand("state");
+                } else if (ticksInPhase > TICKS_BETWEEN_QUESTIONS && godotReports(session, state -> true, "its state")) {
+                    if (keys(testState(session)).contains("Ctrl")) {
+                        throw failed("The Release Key reached Godot");
+                    }
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
@@ -340,6 +475,94 @@ public final class ScreenshotDirector {
             framesAtCountStart = session.framesReceived();
         }
         return waitUntil(session.framesReceived() - framesAtCountStart > EditorSession.CREDITS_IN_FLIGHT, "frames " + when);
+    }
+
+    /**
+     * Whether Godot's last answer to the probe's {@code state} passes {@code check}. Asks again every few ticks, since Godot answers with
+     * its next frame, and fails the run if it never does.
+     */
+    private static boolean godotReports(EditorSession session, Predicate<JsonObject> check, String what) {
+        JsonObject state = testState(session);
+        if (state != null) {
+            lastAnswer = state;
+            if (check.test(state)) {
+                return true;
+            }
+        }
+        if (ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
+            throw failed("Godot never reported %s. It last reported %s".formatted(what, lastAnswer));
+        }
+        if (ticksInPhase % TICKS_BETWEEN_QUESTIONS == 0) {
+            session.sendTestCommand("state");
+        }
+        return false;
+    }
+
+    private static @Nullable JsonObject testState(EditorSession session) {
+        String state = session.testState();
+        return state == null ? null : JsonParser.parseString(state).getAsJsonObject();
+    }
+
+    private static List<String> keys(@Nullable JsonObject state) {
+        return state == null ? List.of() : state.getAsJsonArray("keys").asList().stream().map(JsonElement::getAsString).toList();
+    }
+
+    /** Whether the first two numbers of a JSON array are each within {@code within} of x and y. */
+    private static boolean near(@Nullable JsonElement values, double x, double y, double within) {
+        if (values == null || !values.isJsonArray() || values.getAsJsonArray().size() < 2) {
+            return false;
+        }
+        JsonArray pair = values.getAsJsonArray();
+        return Math.abs(pair.get(0).getAsDouble() - x) <= within && Math.abs(pair.get(1).getAsDouble() - y) <= within;
+    }
+
+    private static int editorWidth(EditorSession session) {
+        return session.latestFrameSize().width();
+    }
+
+    private static int editorHeight(EditorSession session) {
+        return session.latestFrameSize().height();
+    }
+
+    /** Through the calls GLFW's callbacks lead to: the key press, then the character, then the release. */
+    private static void type(Minecraft minecraft, String text) {
+        long window = minecraft.getWindow().getWindow();
+        for (char character : text.toCharArray()) {
+            int key = GLFW.GLFW_KEY_A + (character - 'a');
+            minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_PRESS, 0);
+            minecraft.screen.charTyped(character, 0);
+            minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_RELEASE, 0);
+        }
+    }
+
+    private static void press(Minecraft minecraft, int key) {
+        long window = minecraft.getWindow().getWindow();
+        minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_PRESS, 0);
+        minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_RELEASE, 0);
+    }
+
+    /** At a window pixel, given to the screen in GUI coordinates as MouseHandler gives them. */
+    private static void click(Minecraft minecraft, int x, int y) {
+        move(minecraft, x, y);
+        minecraft.screen.mouseClicked(guiX(minecraft, x), guiY(minecraft, y), GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        minecraft.screen.mouseReleased(guiX(minecraft, x), guiY(minecraft, y), GLFW.GLFW_MOUSE_BUTTON_LEFT);
+    }
+
+    private static void move(Minecraft minecraft, int x, int y) {
+        minecraft.screen.mouseMoved(guiX(minecraft, x), guiY(minecraft, y));
+    }
+
+    /** The middle of the pixel, so rounding on the way back lands on it. */
+    private static double guiX(Minecraft minecraft, int x) {
+        return (x + 0.5) * minecraft.getWindow().getGuiScaledWidth() / minecraft.getWindow().getWidth();
+    }
+
+    private static double guiY(Minecraft minecraft, int y) {
+        return (y + 0.5) * minecraft.getWindow().getGuiScaledHeight() / minecraft.getWindow().getHeight();
+    }
+
+    private static int cursorMode(Minecraft minecraft) {
+        return GLFW.glfwGetInputMode(minecraft.getWindow().getWindow(), GLFW.GLFW_CURSOR);
     }
 
     /** Asks for a picture once the phase has settled, and tells when it is saved. */

@@ -104,8 +104,8 @@ public final class EditorSessions {
     }
 
     /**
-     * {@code G}: back into the running editor, or the project picker. With Shift: the picker, to switch projects. {@code H} with no
-     * editor running: the picker, then the editor on the Editor Monitor.
+     * {@code G}: back into the running editor, in Focus when the Editor Monitor is out, or the project picker. With Shift: the picker,
+     * to switch projects. {@code H} with no editor running: the picker, then the editor on the Editor Monitor.
      */
     static void openEditor(Minecraft minecraft, boolean pickProject, boolean toMonitor) {
         openingToMonitor = toMonitor;
@@ -203,12 +203,17 @@ public final class EditorSessions {
         show(minecraft, current);
     }
 
-    /** The Editor Screen on the editor, or, when the player opened it with H, the world with the Editor Monitor out. */
+    /**
+     * The world with the Editor Monitor out when the player opened the editor with H, Focus when the monitor is out, and otherwise the
+     * Editor Screen.
+     */
     private static void show(Minecraft minecraft, EditorSession session) {
         if (openingToMonitor) {
             openingToMonitor = false;
             EditorMonitor.show(minecraft);
             minecraft.setScreen(null);
+        } else if (EditorMonitor.isOut()) {
+            minecraft.setScreen(new MonitorFocusScreen(session, texture(minecraft)));
         } else {
             minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
         }
