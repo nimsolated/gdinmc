@@ -99,12 +99,18 @@ public final class ScreenshotDirector {
     private static final int RESIZED_WIDTH = 1200;
     private static final int RESIZED_HEIGHT = 700;
     private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
+    /** The plan's speed bar is measured at 1080p. */
+    private static final int SPEED_WIDTH = 1920;
+    private static final int SPEED_HEIGHT = 1080;
+    private static final int TICKS_TO_SETTLE_WHEN_IDLE = 20;
+    private static final int TICKS_WHEN_IDLE = 200;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, SHOWING_THE_PICKER, ADDING_THE_BRIDGE,
         SHOWING_THE_PROMPT, WAITING_FOR_THE_PICTURE, CHECKING_THE_SIZE, CHECKING_THE_STACKING,
         COUNTING_FOCUSED_FRAMES, LOSING_FOCUS, COUNTING_UNFOCUSED_FRAMES, FOCUSING_THE_TEXT_FIELD, TYPING, SHOWING_THE_TEXT,
-        PRESSING_MINECRAFT_KEYS, CLICKING, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RESIZING, CHECKING_THE_NEW_SIZE, RELEASING,
+        PRESSING_MINECRAFT_KEYS, CLICKING, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RESIZING, CHECKING_THE_NEW_SIZE,
+        GROWING, STARTING_THE_SPEED_COUNT, COUNTING_FRAMES_AT_SPEED, ENDING_THE_SPEED_COUNT, IDLING, RELEASING,
         SCREEN_CLOSED, QUITTING, FINISHING, DONE
     }
 
@@ -112,6 +118,12 @@ public final class ScreenshotDirector {
     private static long startedAt;
     private static int ticksInPhase;
     private static long framesAtCountStart;
+    private static @Nullable JsonObject speedStart;
+    private static long speedFrames;
+    private static long idleFramesSeen;
+    /** At the speed count's start the totals so far, at its end the time spent during it. */
+    private static long receiveNanosAtStart;
+    private static long uploadNanosAtStart;
     private static long focusedFrames;
     private static int minecraftScreenshotsBefore;
     private static int clickX;
@@ -348,6 +360,59 @@ public final class ScreenshotDirector {
                 JsonArray size = pair(RESIZED_WIDTH, RESIZED_HEIGHT);
                 if (godotReports(session, state -> size.equals(pairOf(state.get("window_size"))) && size.equals(pairOf(state.get("ui_size"))),
                         "its window and UI at the new size " + size)) {
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), SPEED_WIDTH, SPEED_HEIGHT);
+                    enter(Phase.GROWING);
+                }
+            }
+            case GROWING -> {
+                Window window = minecraft.getWindow();
+                if (waitUntil(window.getWidth() == SPEED_WIDTH && window.getHeight() == SPEED_HEIGHT
+                        && fitsTheWindow(minecraft, session.latestFrameSize()), "a picture at the speed check's size")) {
+                    session.sendTestCommand("state");
+                    enter(Phase.STARTING_THE_SPEED_COUNT);
+                }
+            }
+            case STARTING_THE_SPEED_COUNT -> {
+                if (godotReports(session, state -> true, "its frame totals")) {
+                    speedStart = lastAnswer;
+                    framesAtCountStart = session.framesReceived();
+                    receiveNanosAtStart = session.receiveNanos();
+                    uploadNanosAtStart = session.uploadNanos();
+                    enter(Phase.COUNTING_FRAMES_AT_SPEED);
+                }
+            }
+            case COUNTING_FRAMES_AT_SPEED -> {
+                if (ticksInPhase == TICKS_TO_COUNT_FRAMES) {
+                    speedFrames = session.framesReceived() - framesAtCountStart;
+                    receiveNanosAtStart = session.receiveNanos() - receiveNanosAtStart;
+                    uploadNanosAtStart = session.uploadNanos() - uploadNanosAtStart;
+                    session.sendTestCommand("state");
+                    enter(Phase.ENDING_THE_SPEED_COUNT);
+                }
+            }
+            case ENDING_THE_SPEED_COUNT -> {
+                if (godotReports(session, state -> true, "its frame totals")) {
+                    logSpeed(lastAnswer);
+                    session.sendTestCommand("idle");
+                    idleFramesSeen = session.framesReceived();
+                    enter(Phase.IDLING);
+                }
+            }
+            case IDLING -> {
+                long frames = session.framesReceived();
+                if (frames != idleFramesSeen) {
+                    // When they come shows what drew them: a burst right after the resize, or something that keeps redrawing.
+                    LOGGER.info("[screenshots] A frame arrived {} ticks into the idle editor", ticksInPhase);
+                    idleFramesSeen = frames;
+                }
+                if (ticksInPhase == TICKS_TO_SETTLE_WHEN_IDLE) {
+                    framesAtCountStart = session.framesReceived();
+                } else if (ticksInPhase == TICKS_TO_SETTLE_WHEN_IDLE + TICKS_WHEN_IDLE) {
+                    long idleFrames = session.framesReceived() - framesAtCountStart;
+                    LOGGER.info("[screenshots] {} frames arrived in {} ticks from an idle editor", idleFrames, TICKS_WHEN_IDLE);
+                    if (idleFrames > 0) {
+                        throw failed("An idle editor sent %d frames in %d ticks".formatted(idleFrames, TICKS_WHEN_IDLE));
+                    }
                     enter(Phase.RELEASING);
                 }
             }
@@ -373,7 +438,8 @@ public final class ScreenshotDirector {
             case SCREEN_CLOSED -> {
                 if (ticksInPhase == TICKS_WITH_THE_SCREEN_CLOSED) {
                     long extraFrames = session.framesReceived() - framesWhenClosed;
-                    if (extraFrames > 1) {
+                    // Only the credits handed out before the screen closed can still bring a frame.
+                    if (extraFrames > EditorSession.CREDITS_IN_FLIGHT) {
                         throw failed("%d frames arrived while the Editor Screen was closed".formatted(extraFrames));
                     }
                     LOGGER.info("[screenshots] {} frames arrived while the Editor Screen was closed", extraFrames);
@@ -499,6 +565,20 @@ public final class ScreenshotDirector {
 
     private static int cursorMode(Minecraft minecraft) {
         return GLFW.glfwGetInputMode(minecraft.getWindow().getWindow(), GLFW.GLFW_CURSOR);
+    }
+
+    /** Frames a second at the speed check's size, and the time each stage of the frame path took. */
+    private static void logSpeed(JsonObject end) {
+        double seconds = TICKS_TO_COUNT_FRAMES / 20.0;
+        long sent = Math.max(1, end.get("frames_sent").getAsLong() - speedStart.get("frames_sent").getAsLong());
+        long received = Math.max(1, speedFrames);
+        LOGGER.info("[screenshots] At {}x{} on {}: {} frames a second reached Minecraft, the editor drew {}. A frame took {} ms to capture, "
+                        + "{} ms to send, {} ms to receive and {} ms to upload",
+                SPEED_WIDTH, SPEED_HEIGHT, end.get("renderer").getAsString(), "%.1f".formatted(speedFrames / seconds),
+                "%.1f".formatted((end.get("frames_drawn").getAsLong() - speedStart.get("frames_drawn").getAsLong()) / seconds),
+                "%.2f".formatted((end.get("capture_usec").getAsLong() - speedStart.get("capture_usec").getAsLong()) / 1000.0 / sent),
+                "%.2f".formatted((end.get("send_usec").getAsLong() - speedStart.get("send_usec").getAsLong()) / 1000.0 / sent),
+                "%.2f".formatted(receiveNanosAtStart / 1e6 / received), "%.2f".formatted(uploadNanosAtStart / 1e6 / received));
     }
 
     /** Asks for a picture once the phase has settled, and tells when it is saved. */

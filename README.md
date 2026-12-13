@@ -70,7 +70,12 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 - the frame rate after the editor loses focus;
 - typing, clicks, `F2` and `Esc`;
 - Godot's mouse capture and a resize of the game window;
+- the speed at 1920x1080: frames a second and the time each stage of the frame path takes, logged;
+- no frames from an idle editor for 10 seconds;
 - the Release Key, no frames while the Editor Screen is closed, and the editor quitting when asked.
+
+The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
+runs the editor on Forward+ instead, to measure the speed there.
 
 The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
 that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.

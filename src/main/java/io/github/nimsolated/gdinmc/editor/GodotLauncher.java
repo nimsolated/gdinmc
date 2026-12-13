@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.editor;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Starts the Editor Process. The mod never stops it: the player closes Godot, so no unsaved work is lost. */
@@ -21,7 +22,13 @@ public final class GodotLauncher {
 
     static Process launch(Path godotExecutable, Path project, int port, String token, Path logFile, boolean testRun) throws IOException {
         Files.createDirectories(logFile.getParent());
-        ProcessBuilder builder = new ProcessBuilder(command(godotExecutable, project))
+        List<String> command = new ArrayList<>(command(godotExecutable, project));
+        String renderer = System.getProperty("gdinmc.testRenderer", "");
+        if (testRun && !renderer.isEmpty()) {
+            // The test project uses Compatibility, which CI can draw. A local run can measure Forward+ or Mobile.
+            command.addAll(List.of("--rendering-method", renderer));
+        }
+        ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(project.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile());

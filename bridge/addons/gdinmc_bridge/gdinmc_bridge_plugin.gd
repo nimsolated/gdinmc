@@ -41,6 +41,7 @@ func _enter_tree() -> void:
 	_frame_capture.start()
 	if OS.get_environment("GDINMC_TEST") == "1":
 		_test_probe = TestProbe.new()
+		_test_probe.frame_capture = _frame_capture
 		add_child(_test_probe)
 		add_control_to_container(CONTAINER_TOOLBAR, _test_probe.text_field)
 		_test_scene_pending = ResourceLoader.exists(TEST_SCENE)

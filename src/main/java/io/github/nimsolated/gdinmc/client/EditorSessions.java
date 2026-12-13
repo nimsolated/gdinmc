@@ -109,7 +109,9 @@ public final class EditorSessions {
             afterGodotCheck(minecraft, godot, checkedVersion);
         } else {
             // Godot answers --version in a fraction of a second, but a first start of a new download can take longer.
-            CompletableFuture.supplyAsync(() -> version(godot)).thenAcceptAsync(version -> {
+            long started = System.nanoTime();
+            CompletableFuture.supplyAsync(() -> version(godot), Util.ioPool()).thenAcceptAsync(version -> {
+                LOGGER.info("{} reported Godot version {} in {} ms", godot, version, (System.nanoTime() - started) / 1_000_000);
                 checkedGodot = godot;
                 checkedVersion = version;
                 afterGodotCheck(minecraft, godot, version);

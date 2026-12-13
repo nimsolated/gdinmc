@@ -26,7 +26,8 @@ public record GodotVersion(int major, int minor) {
     public static @Nullable GodotVersion of(Path executable) throws IOException {
         Process process = new ProcessBuilder(executable.toString(), "--version").redirectErrorStream(true).start();
         // Read before waiting: Godot flushes its output as it exits, and on Windows a flush waits until the pipe is read.
-        CompletableFuture.delayedExecutor(TIMEOUT_SECONDS, TimeUnit.SECONDS).execute(process::destroy);
+        // Run by the delay's own thread, so a busy shared pool cannot hold it back.
+        CompletableFuture.delayedExecutor(TIMEOUT_SECONDS, TimeUnit.SECONDS, Runnable::run).execute(process::destroy);
         try (InputStream output = process.getInputStream()) {
             return parse(new String(output.readAllBytes(), StandardCharsets.UTF_8));
         }
