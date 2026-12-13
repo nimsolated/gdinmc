@@ -10,6 +10,7 @@ const FrameCapture := preload("frame_capture.gd")
 const InputInjector := preload("input_injector.gd")
 const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
+const WindowPlacement := preload("window_placement.gd")
 
 const FOCUSED_SLEEP_SETTING := &"interface/editor/timers/low_processor_mode_sleep_usec"
 ## The editor's time between frames while Minecraft shows it: 240 frames a second.
@@ -26,6 +27,8 @@ var _test_scene_pending := false
 var _reported_capture := false
 ## The editor window's vsync, put back when the player gets the window back.
 var _vsync_mode := DisplayServer.VSYNC_ENABLED
+## The editor window's placement before it followed Minecraft's.
+var _own_window: WindowPlacement
 
 
 func _enter_tree() -> void:
@@ -41,6 +44,10 @@ func _enter_tree() -> void:
 		return
 	_connection.message_received.connect(_on_message_received)
 	_connection.connection_lost.connect(_on_connection_lost)
+	# Minecraft's first WINDOW_RECT moves the window, so it is still where Godot put it.
+	var layout := ConfigFile.new()
+	layout.load(EditorInterface.get_editor_paths().get_project_settings_dir().path_join("editor_layout.cfg"))
+	_own_window = WindowPlacement.new(get_window(), layout)
 	# Behind Minecraft nobody sees the editor's window, and with vsync each of its frames waits for that
 	# window's refresh: the editor drew 60 frames a second in Minecraft with vsync and 141 without.
 	_vsync_mode = DisplayServer.window_get_vsync_mode()
@@ -133,7 +140,15 @@ func _on_connection_lost() -> void:
 	OS.low_processor_usage_mode_sleep_usec = _focused_sleep_usec()
 	var window := get_window()
 	window.borderless = false
+	_own_window.put_back(window)
 	window.move_to_foreground()
+
+
+## Godot calls this while it saves the project's editor layout, right after it wrote its
+## window's placement, which is Minecraft's while the editor follows it.
+func _get_window_layout(configuration: ConfigFile) -> void:
+	if _connection and not _connection.is_lost():
+		_own_window.write_saved(configuration)
 
 
 ## Godot captures the mouse for freelook and some drags.
