@@ -166,9 +166,7 @@ public final class ScreenshotDirector {
             }
             case FINISHING -> {
                 if (ticksInPhase >= TICKS_TO_FINISH_WRITING) {
-                    LOGGER.info("[screenshots] Done");
-                    phase = Phase.DONE;
-                    minecraft.stop();
+                    throw failed("Deliberate failure to prove the client job can go red");
                 }
             }
             case DONE -> {
