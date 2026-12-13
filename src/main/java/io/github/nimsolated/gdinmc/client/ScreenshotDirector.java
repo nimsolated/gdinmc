@@ -1,5 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -10,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
@@ -35,6 +38,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -66,15 +70,20 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    private static final int TICKS_BETWEEN_QUESTIONS = 10;
+    /** Long enough for the editor to draw its last frame, so it has nothing left to draw. */
+    private static final int TICKS_TO_GO_IDLE = 40;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        QUITTING, DONE
+        GOING_IDLE, CHECKING_THE_CHANGE, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
+    private static long framesBeforeTheChange;
+    private static @Nullable JsonObject lastAnswer;
 
     private ScreenshotDirector() {
     }
@@ -153,8 +162,25 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_PICTURE -> {
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
-                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames; no client check is in progress",
-                            session.latestFrameSize(), session.framesReceived());
+                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
+                            session.framesReceived());
+                    session.sendTestCommand("idle");
+                    enter(Phase.GOING_IDLE);
+                }
+            }
+            case GOING_IDLE -> {
+                if (ticksInPhase == TICKS_TO_GO_IDLE) {
+                    framesBeforeTheChange = session.framesReceived();
+                    session.sendTestCommand("change_text");
+                    enter(Phase.CHECKING_THE_CHANGE);
+                }
+            }
+            case CHECKING_THE_CHANGE -> {
+                // On Forward+ the Bridge reads pictures asynchronously, and a read comes back only after more frames are drawn.
+                if (session.framesReceived() > framesBeforeTheChange && godotReports(session,
+                        state -> "x".equals(state.get("text").getAsString()) && state.get("pending_reads").getAsInt() == 0,
+                        "the changed text with no picture reads left waiting")) {
+                    LOGGER.info("[screenshots] The picture of a change on an idle editor went out within {} ticks", ticksInPhase);
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
@@ -206,6 +232,28 @@ public final class ScreenshotDirector {
     /** The Bridge placed the editor window at Minecraft's size, so the picture covers the window 1:1. */
     private static boolean fitsTheWindow(Minecraft minecraft, FrameSize size) {
         return size != null && size.width() == minecraft.getWindow().getWidth() && size.height() == minecraft.getWindow().getHeight();
+    }
+
+    private static boolean godotReports(EditorSession session, Predicate<JsonObject> check, String what) {
+        JsonObject state = testState(session);
+        if (state != null) {
+            lastAnswer = state;
+            if (check.test(state)) {
+                return true;
+            }
+        }
+        if (ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
+            throw failed("Godot never reported %s. It last reported %s".formatted(what, lastAnswer));
+        }
+        if (ticksInPhase % TICKS_BETWEEN_QUESTIONS == 0) {
+            session.sendTestCommand("state");
+        }
+        return false;
+    }
+
+    private static @Nullable JsonObject testState(EditorSession session) {
+        String state = session.testState();
+        return state == null ? null : JsonParser.parseString(state).getAsJsonObject();
     }
 
     private static void enter(Phase next) {
