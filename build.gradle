@@ -15,12 +15,34 @@ java {
     withSourcesJar()
 }
 
+// The client test run drives a real Godot editor: its own copy, self-contained in runs/godot, so it never touches a Godot the
+// developer uses, on a copy of the Bridge's sample project in runs/shots/project.
+var godotVersion = '4.8-stable'
+var onWindows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+var godotArchive = onWindows ? "Godot_v${godotVersion}_win64.exe.zip" : "Godot_v${godotVersion}_linux.x86_64.zip"
+var godotDir = file("runs/godot/${godotVersion}")
+var godotBinary = new File(godotDir, onWindows ? "Godot_v${godotVersion}_win64.exe" : "Godot_v${godotVersion}_linux.x86_64")
+var testProjectDir = file('runs/shots/project')
+
 neoForge {
     version = project.neo_version
 
     runs {
         client {
             client()
+        }
+        // A dev-only run that opens a test world by itself, drives a real Godot editor, saves screenshots (see ScreenshotDirector)
+        // and closes. It has its own game folder, so the pictures land in runs/shots/screenshots and the normal run is not touched.
+        clientShots {
+            client()
+            gameDirectory = file('runs/shots')
+            systemProperty 'gdinmc.screenshots', 'true'
+            systemProperty 'gdinmc.testGodot', godotBinary.absolutePath
+            systemProperty 'gdinmc.testProject', testProjectDir.absolutePath
+            programArgument '--width'
+            programArgument '1280'
+            programArgument '--height'
+            programArgument '720'
         }
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
@@ -41,6 +63,8 @@ repositories {
 
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
+    // The game puts SLF4J on the classpath; the unit tests run without the game, so they bring their own.
+    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -63,6 +87,48 @@ tasks.named('test', Test) {
 
 tasks.named('jar') {
     from('LICENSE')
+}
+
+// The mod copies the Bridge into a player's project, so it travels inside the jar.
+tasks.named('processResources', ProcessResources) {
+    from('bridge/addons') {
+        include 'gdinmc_bridge/**'
+    }
+}
+
+var downloadGodot = tasks.register('downloadGodot') {
+    description = 'Downloads the Godot editor the client test run drives into runs/godot, set up to keep its settings there.'
+    onlyIf { !godotBinary.exists() }
+    doLast {
+        godotDir.mkdirs()
+        var archive = new File(godotDir, godotArchive)
+        URI.create("https://github.com/godotengine/godot-builds/releases/download/${godotVersion}/${godotArchive}").toURL()
+                .withInputStream { input -> archive.withOutputStream { it << input } }
+        project.copy {
+            from zipTree(archive)
+            into godotDir
+        }
+        archive.delete()
+        godotBinary.setExecutable(true)
+        // Self-contained mode: settings and the project list stay next to the binary.
+        new File(godotDir, '_sc_').createNewFile()
+    }
+}
+
+var prepareTestProject = tasks.register('prepareTestProject', Sync) {
+    description = "Copies the Bridge's sample project, without its tests, for the client test run."
+    from('bridge') {
+        exclude 'test/**', 'reports/**', 'addons/gdUnit4/**', '.godot/**'
+    }
+    into testProjectDir
+    // Godot's import cache, so a run does not import the project again.
+    preserve {
+        include '.godot/**'
+    }
+}
+
+tasks.matching { it.name == 'runClientShots' }.configureEach {
+    dependsOn downloadGodot, prepareTestProject
 }
 
 // Fills the ${...} placeholders in neoforge.mods.toml from gradle.properties.

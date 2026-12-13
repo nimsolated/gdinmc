@@ -9,6 +9,20 @@ your own Godot 4.8 or newer.
 
 The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design decisions are in [docs/adr](docs/adr).
 
+## Setup
+
+1. Copy `bridge/addons/gdinmc_bridge/` into your Godot project's `addons/` folder and enable "GDinMC Bridge" in Project
+   Settings, Plugins. It does nothing when you open the project normally.
+2. In Minecraft, open Mods, GDinMC, Config and set the Godot executable and the project folder.
+3. In a world, press `G` to open the editor. `Esc` closes the Editor Screen; Godot keeps running.
+
+## Layout
+
+- `src/main/`: the mod.
+- `src/test/`: unit tests that run without the game.
+- `bridge/`: the Bridge addon in `addons/gdinmc_bridge/`, its gdUnit4 tests in `test/`, and a sample scene the client test run
+  opens. It is a Godot 4.8 project of its own.
+
 ## Build
 
 ```
@@ -21,7 +35,25 @@ The jar is written to `build/libs/gdinmc-<version>.jar`.
 
 ```
 ./gradlew test
+godot --headless --path bridge --import
+godot --headless --path bridge -s -d --remote-debug tcp://127.0.0.1:0 res://addons/gdUnit4/bin/GdUnitCmdTool.gd --ignoreHeadlessMode -a res://test -c
 ```
+
+The first command runs the mod's unit tests. The other two run the Bridge's gdUnit4 tests with a Godot 4.8 editor binary. Both
+sides read the example messages in `bridge/test/protocol_examples.txt`.
+
+### Client test run (development)
+
+```
+./gradlew runClientShots
+```
+
+Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings there, and copies the Bridge's sample project to
+`runs/shots/project/`. It then starts the client in its own game folder (`runs/shots`), opens a flat test world, presses `G`
+and checks the editor's picture in `ScreenshotDirector`. It saves the pictures to `runs/shots/screenshots/` and closes the
+game and the editor. Godot's output goes to `runs/shots/gdinmc/godot.log`. The run opens a game window and a Godot window for
+about a minute, and it is silent. Nothing in it happens unless the game is started with `-Dgdinmc.screenshots=true`, which only
+this task sets. CI runs it in the `client` job on a virtual display.
 
 ## Run
 

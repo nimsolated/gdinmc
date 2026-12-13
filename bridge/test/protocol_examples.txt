@@ -1,0 +1,12 @@
+# Messages in GDinMC's wire format. The mod's MessagesTest and the Bridge's bridge_protocol_test.gd
+# both read this file, so the Java and GDScript sides cannot drift apart.
+# name = hex of the whole message, length prefix included
+
+# HELLO, protocol 1, token "abc123"
+hello = 0d00000001010000000600616263313233
+# FRAME, 2x1, pixels ff000080 00ff00ff
+frame = 11000000020200000001000000ff00008000ff00ff
+# FRAME_CREDIT
+frame_credit = 0100000065
+# WINDOW_RECT, x -8, y 23, 1920x1080
+window_rect = 1100000066f8ffffff170000008007000038040000

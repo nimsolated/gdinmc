@@ -32,3 +32,6 @@ CURRENT_PLAN.md
 
 # Claude Code worktrees
 .claude/worktrees/
+
+# gdUnit4 reports
+bridge/reports/
