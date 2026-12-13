@@ -10,3 +10,13 @@ frame = 11000000020200000001000000ff00008000ff00ff
 frame_credit = 0100000065
 # WINDOW_RECT, x -8, y 23, 1920x1080
 window_rect = 1100000066f8ffffff170000008007000038040000
+# TEST_STATE, {"text":"abc"}
+test_state = 11000000030e007b2274657874223a22616263227d
+# KEY, keycode A (65), unicode "A" (65), no location, pressed and echo, Shift held
+key = 0c000000674100000041000000000301
+# MOUSE_BUTTON, left (1), pressed and a double click, Ctrl held, at 640,360, factor 1.0
+mouse_button = 100000006801030280020000680100000000803f
+# MOUSE_MOTION, no modifiers, at 1279,-3
+mouse_motion = 0a0000006900ff040000fdffffff
+# TEST_COMMAND, "state"
+test_command = 080000006a05007374617465

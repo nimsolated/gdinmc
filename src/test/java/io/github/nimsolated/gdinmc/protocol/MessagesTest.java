@@ -66,6 +66,22 @@ class MessagesTest {
     }
 
     @Test
+    void inputMatchesTheExamples() {
+        assertArrayEquals(examples.get("key"), bytes(Messages.encodeKey(new Messages.Key(65, 65, 0, true, true, 1))));
+        assertArrayEquals(examples.get("mouse_button"),
+                bytes(Messages.encodeMouseButton(new Messages.MouseButton(1, true, true, 2, 640, 360, 1f))));
+        assertArrayEquals(examples.get("mouse_motion"), bytes(Messages.encodeMouseMotion(new Messages.MouseMotion(0, 1279, -3))));
+    }
+
+    @Test
+    void testMessagesMatchTheExamples() throws ProtocolException {
+        assertArrayEquals(examples.get("test_command"), bytes(Messages.encodeTestCommand("state")));
+        assertEquals("{\"text\":\"abc\"}", Messages.decodeTestState(payload("test_state")));
+        ByteBuffer cut = payload("test_state");
+        assertThrows(ProtocolException.class, () -> Messages.decodeTestState(cut.slice(0, cut.remaining() - 1)));
+    }
+
+    @Test
     void aFrameWhoseLengthDoesNotMatchItsSizeIsRefused() {
         ByteBuffer payload = payload("frame");
         assertThrows(ProtocolException.class, () -> Messages.decodeFrameSize(payload.slice(0, 8), payload.remaining() - 1));

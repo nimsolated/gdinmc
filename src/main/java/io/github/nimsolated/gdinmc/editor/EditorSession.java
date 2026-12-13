@@ -58,6 +58,7 @@ public final class EditorSession implements AutoCloseable {
     private volatile State state = State.STARTING;
     private volatile String endReason = "";
     private volatile @Nullable SocketChannel channel;
+    private volatile @Nullable String testState;
     private @Nullable Process process;
 
     /** Only the reader thread touches this. */
@@ -150,6 +151,34 @@ public final class EditorSession implements AutoCloseable {
         }
     }
 
+    /** Sends a message to the Bridge, or drops it while the Bridge is not connected. */
+    public void send(ByteBuffer message) {
+        SocketChannel bridge = channel;
+        if (bridge == null) {
+            return;
+        }
+        synchronized (writeLock) {
+            try {
+                while (message.hasRemaining()) {
+                    bridge.write(message);
+                }
+            } catch (IOException e) {
+                end("Lost the connection to the editor: " + e.getMessage());
+            }
+        }
+    }
+
+    /** For the client test run: asks the Bridge's test probe to act and report. {@link #testState()} holds the answer once it is in. */
+    public void sendTestCommand(String command) {
+        testState = null;
+        send(Messages.encodeTestCommand(command));
+    }
+
+    /** The answer to the last test command as JSON, or null while it has not arrived. */
+    public @Nullable String testState() {
+        return testState;
+    }
+
     public @Nullable FrameSize latestFrameSize() {
         synchronized (frameLock) {
             return frontSize;
@@ -197,10 +226,15 @@ public final class EditorSession implements AutoCloseable {
                 readFully(bridge, header.clear());
                 int payloadLength = header.flip().getInt() - 1;
                 byte type = header.get();
-                if (type != Messages.FRAME) {
-                    throw new ProtocolException("Unexpected message type " + type);
+                if (type == Messages.FRAME) {
+                    receiveFrame(bridge, payloadLength, frameSizeBytes);
+                } else if (type == Messages.TEST_STATE && payloadLength >= 0 && payloadLength <= Messages.MAX_TEST_STATE_BYTES) {
+                    ByteBuffer payload = ByteBuffer.allocate(payloadLength);
+                    readFully(bridge, payload);
+                    testState = Messages.decodeTestState(payload.flip());
+                } else {
+                    throw new ProtocolException("Unexpected message type %d of %d bytes".formatted(type, payloadLength));
                 }
-                receiveFrame(bridge, payloadLength, frameSizeBytes);
             }
         } catch (IOException e) {
             end(e instanceof EOFException ? "The editor closed" : Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
@@ -279,22 +313,6 @@ public final class EditorSession implements AutoCloseable {
             frontReady = true;
         }
         framesReceived.incrementAndGet();
-    }
-
-    private void send(ByteBuffer message) {
-        SocketChannel bridge = channel;
-        if (bridge == null) {
-            return;
-        }
-        synchronized (writeLock) {
-            try {
-                while (message.hasRemaining()) {
-                    bridge.write(message);
-                }
-            } catch (IOException e) {
-                end("Lost the connection to the editor: " + e.getMessage());
-            }
-        }
     }
 
     private static void readFully(SocketChannel from, ByteBuffer into) throws IOException {
