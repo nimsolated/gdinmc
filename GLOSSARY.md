@@ -25,8 +25,8 @@ The one key that Godot never receives while the Editor Screen is open. Pressing 
 _Avoid_: host key, exit key, escape key
 
 **Editor Monitor**:
-An in-world view of the Editor Process that the player uses by looking at it and clicking.
-_Avoid_: screen block, display, TV
+A view of the Editor Process that floats in the world in front of the player and moves with them.
+_Avoid_: screen block, display, TV, hologram
 
 ### Players
 
