@@ -16,6 +16,7 @@ enum MessageType {
 	FRAME = 2,
 	TEST_STATE = 3,
 	MOUSE_MODE = 4,
+	CURSOR_SHAPE = 5,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -39,6 +40,10 @@ static func encode_hello(token: String, editor_window: int) -> PackedByteArray:
 
 static func encode_mouse_mode(captured: bool) -> PackedByteArray:
 	return _message(MessageType.MOUSE_MODE, PackedByteArray([1 if captured else 0]))
+
+
+static func encode_cursor_shape(shape: DisplayServer.CursorShape) -> PackedByteArray:
+	return _message(MessageType.CURSOR_SHAPE, PackedByteArray([shape]))
 
 
 ## Only the header: the pixels follow it on the wire, so they are never copied into a bigger array.

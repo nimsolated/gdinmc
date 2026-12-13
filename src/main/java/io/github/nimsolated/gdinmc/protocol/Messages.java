@@ -25,6 +25,8 @@ public final class Messages {
     public static final byte TEST_STATE = 3;
     /** Whether Godot captures the mouse, as its freelook does. */
     public static final byte MOUSE_MODE = 4;
+    /** The shape Godot gives its pointer, numbered as DisplayServer.CursorShape numbers it. */
+    public static final byte CURSOR_SHAPE = 5;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -36,6 +38,8 @@ public final class Messages {
     /** Asks the editor to quit as its own window's close button would, save prompt included. */
     public static final byte QUIT_REQUEST = 108;
 
+    /** Godot's last DisplayServer.CursorShape, CURSOR_HELP. */
+    public static final int MAX_CURSOR_SHAPE = 16;
     /** A side of a frame larger than this is a broken stream, not a picture. */
     public static final int MAX_FRAME_SIDE = 16_384;
     /** The longest HELLO payload accepted, so a stranger on the port cannot make the mod allocate much. */
@@ -196,6 +200,18 @@ public final class Messages {
             throw new ProtocolException("MOUSE_MODE has the wrong length");
         }
         return payload.get() != 0;
+    }
+
+    /** Reads a CURSOR_SHAPE payload: one of Godot's DisplayServer.CursorShape numbers. */
+    public static int decodeCursorShape(ByteBuffer payload) throws ProtocolException {
+        if (payload.remaining() != 1) {
+            throw new ProtocolException("CURSOR_SHAPE has the wrong length");
+        }
+        int shape = Byte.toUnsignedInt(payload.get());
+        if (shape > MAX_CURSOR_SHAPE) {
+            throw new ProtocolException("CURSOR_SHAPE %d is not one of Godot's".formatted(shape));
+        }
+        return shape;
     }
 
     /** Reads a TEST_STATE payload. */

@@ -43,6 +43,9 @@ the editor, Godot draws up to 240 frames a second, without vsync. Minecraft's ow
 default, so raise it to see more. When Minecraft closes, Godot's window comes to the front with its border back and its own
 vsync and frame rate, so no unsaved work is lost.
 
+Over the editor's picture, Minecraft's pointer takes the shape Godot gives its own: a text beam over text, a hand over links and
+resize arrows over splitters. Godot's wait and help pointers show as the arrow.
+
 Godot's shortcuts follow a key's position on a US keyboard, so on other layouts a shortcut may sit on a different letter.
 
 ## Layout
@@ -82,13 +85,15 @@ project, without the Bridge, to `runs/shots/project/`. Then it starts the client
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Its one check now lets the editor go
-idle and then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the
-Bridge. Compatibility reads each picture at once, so the check matters on Forward+. The checks of milestones 1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the
-picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
-at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
-Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and
-Godot's vsync turned off and its pacing at 240 frames a second.
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. One check lets the editor go idle and
+then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the Bridge.
+Compatibility reads each picture at once, so that check matters on Forward+. Another moves Godot's pointer over the probe's text
+field and then over the 3D view, and Minecraft's pointer must take Godot's text beam and then its arrow. The checks of milestones
+1 and 2 are in the file's git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the
+window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames
+from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor Monitor from four views, its
+swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and Godot's vsync turned off and
+its pacing at 240 frames a second.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
