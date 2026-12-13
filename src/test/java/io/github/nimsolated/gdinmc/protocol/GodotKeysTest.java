@@ -18,6 +18,17 @@ class GodotKeysTest {
     }
 
     @Test
+    void theLabelIsTheLayoutsCharacterInUpperCase() {
+        assertEquals('Z', GodotKeys.label("z"));
+        assertEquals('&', GodotKeys.label("&"));
+        assertEquals('\u042F', GodotKeys.label("\u044F")); // Cyrillic ya
+        assertEquals(0x1F600, GodotKeys.label("\uD83D\uDE00"));
+        assertEquals(GodotKeys.NONE, GodotKeys.label(null));
+        assertEquals(GodotKeys.NONE, GodotKeys.label(""));
+        assertEquals(GodotKeys.NONE, GodotKeys.label("\u007F"));
+    }
+
+    @Test
     void otherKeysGetGodotsSpecialValues() {
         assertEquals(4194305, GodotKeys.key(GLFW_KEY_ESCAPE)); // KEY_ESCAPE
         assertEquals(4194309, GodotKeys.key(GLFW_KEY_ENTER)); // KEY_ENTER
