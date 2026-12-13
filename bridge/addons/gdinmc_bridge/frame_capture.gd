@@ -20,10 +20,6 @@ var _credits := 0
 var _unsent_picture := true
 var _stopped := false
 var _logged_format := false
-## Totals for the client test run's speed check.
-var frames_sent := 0
-var capture_usec := 0
-var send_usec := 0
 
 
 func _init(viewport: Viewport, connection: BridgeConnection) -> void:
@@ -64,7 +60,6 @@ func _capture() -> void:
 		var size := _device_texture_size
 		_device.texture_get_data_async(_device_texture, 0, func(pixels: PackedByteArray) -> void: _send(size, pixels))
 		return
-	var started := Time.get_ticks_usec()
 	var image := _viewport.get_texture().get_image()
 	if image == null:
 		return
@@ -73,7 +68,6 @@ func _capture() -> void:
 		print_verbose("GDinMC Bridge: the viewport's picture is %s in format %d" % [image.get_size(), image.get_format()])
 	if image.get_format() != Image.FORMAT_RGBA8:
 		image.convert(Image.FORMAT_RGBA8)
-	capture_usec += Time.get_ticks_usec() - started
 	_send(image.get_size(), image.get_data())
 
 
@@ -94,8 +88,5 @@ func _send(size: Vector2i, pixels: PackedByteArray) -> void:
 	# A read that comes back after the connection ended has nowhere to go.
 	if _stopped or pixels.size() != size.x * size.y * 4:
 		return
-	var started := Time.get_ticks_usec()
 	_connection.send(BridgeProtocol.encode_frame_header(size))
 	_connection.send(pixels)
-	frames_sent += 1
-	send_usec += Time.get_ticks_usec() - started
