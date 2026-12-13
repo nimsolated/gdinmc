@@ -38,8 +38,10 @@ switched project in Focus, so Godot's prompt about unsaved work shows on the pan
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
-freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. When Minecraft closes,
-Godot's window comes to the front with its border back, so no unsaved work is lost.
+freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. While Minecraft shows
+the editor, Godot draws up to 240 frames a second, without vsync. Minecraft's own Max Framerate, in Video Settings, is 120 by
+default, so raise it to see more. When Minecraft closes, Godot's window comes to the front with its border back and its own
+vsync and frame rate, so no unsaved work is lost.
 
 Godot's shortcuts follow a key's position on a US keyboard, so on other layouts a shortcut may sit on a different letter.
 
@@ -85,7 +87,7 @@ now. The checks of milestones 1 and 2 are in the file's git history and come bac
 picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed
 at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor, pictures of the Editor
 Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing and mouse capture, and
-Godot's vsync turned off.
+Godot's vsync turned off and its pacing at 240 frames a second.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.

@@ -12,6 +12,8 @@ const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
 
 const FOCUSED_SLEEP_SETTING := &"interface/editor/timers/low_processor_mode_sleep_usec"
+## The editor's time between frames while Minecraft shows it: 240 frames a second.
+const FRAME_USEC := 4166
 ## Opened when GDINMC_TEST is set, which only GDinMC's client test run does.
 const TEST_SCENE := "res://sample/main.tscn"
 
@@ -43,6 +45,7 @@ func _enter_tree() -> void:
 	# window's refresh: the editor drew 60 frames a second in Minecraft with vsync and 141 without.
 	_vsync_mode = DisplayServer.window_get_vsync_mode()
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	_pace()
 	_frame_capture = FrameCapture.new(get_viewport(), _connection)
 	_frame_capture.start()
 	if OS.get_environment("GDINMC_TEST") == "1":
@@ -77,10 +80,20 @@ func _process(_delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	# The editor drops to its unfocused rate, 10 fps by default, whenever it loses focus, and
-	# behind Minecraft it never has focus. Plugins are children of the editor, so this runs after it.
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _connection and not _connection.is_lost():
-		OS.low_processor_usage_mode_sleep_usec = EditorInterface.get_editor_settings().get_setting(FOCUSED_SLEEP_SETTING)
+	# The editor sets its own time between frames whenever it gains or loses focus: 6.9 ms, at most 145
+	# frames a second, with focus and 100 ms without, which behind Minecraft is always. Plugins are
+	# children of the editor, so this runs after it.
+	if what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_OUT] and _connection and not _connection.is_lost():
+		_pace()
+
+
+## Paces the editor at 240 frames a second, or faster if the player set a shorter time between frames.
+func _pace() -> void:
+	OS.low_processor_usage_mode_sleep_usec = mini(_focused_sleep_usec(), FRAME_USEC)
+
+
+func _focused_sleep_usec() -> int:
+	return EditorInterface.get_editor_settings().get_setting(FOCUSED_SLEEP_SETTING)
 
 
 func _on_message_received(message: Dictionary) -> void:
@@ -115,6 +128,7 @@ func _on_connection_lost() -> void:
 	# Minecraft can no longer finish a freelook or a drag, and the player needs the window back.
 	_input_injector.release_buttons()
 	DisplayServer.window_set_vsync_mode(_vsync_mode)
+	OS.low_processor_usage_mode_sleep_usec = _focused_sleep_usec()
 	var window := get_window()
 	window.borderless = false
 	window.move_to_foreground()
