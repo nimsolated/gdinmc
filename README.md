@@ -38,8 +38,10 @@ switched project in Focus, so Godot's prompt about unsaved work shows on the pan
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
-freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. When Minecraft closes,
-Godot's window comes to the front with its border back, so no unsaved work is lost.
+freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. While Minecraft shows
+the editor, Godot draws up to 240 frames a second, without vsync. Minecraft's own Max Framerate, in Video Settings, is 120 by
+default, so raise it to see more. When Minecraft closes, Godot's window comes to the front with its border back and its own
+vsync and frame rate, so no unsaved work is lost.
 
 Godot's shortcuts follow a key's position on a US keyboard, so on other layouts a shortcut may sit on a different letter.
 
@@ -80,7 +82,7 @@ project, without the Bridge, to `runs/shots/project/`. Then it starts the client
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `H` and check the Editor Monitor:
 
 - `H` with no editor opens the project list, and after the Bridge prompt the world runs with the monitor out and no screen open;
-- Godot draws its window, hidden behind Minecraft, without vsync;
+- Godot draws its window, hidden behind Minecraft, without vsync and at up to 240 frames a second;
 - pictures of the monitor in first person, third person from behind and from the front, and from above;
 - the monitor stays put after a turn of 40 degrees and swings back in front after a turn of 100;
 - frames stop while you look away from the monitor or hide it, and come again when it is back in view;
