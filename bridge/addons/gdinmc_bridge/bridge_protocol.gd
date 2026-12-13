@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -15,20 +15,29 @@ enum MessageType {
 	HELLO = 1,
 	FRAME = 2,
 	TEST_STATE = 3,
+	MOUSE_MODE = 4,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
 	MOUSE_BUTTON = 104,
 	MOUSE_MOTION = 105,
 	TEST_COMMAND = 106,
+	MOUSE_RELATIVE = 107,
 }
 
 
-static func encode_hello(token: String) -> PackedByteArray:
+## [param editor_window] is the editor window's native handle, which the mod uses to keep
+## the window behind Minecraft's.
+static func encode_hello(token: String, editor_window: int) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
 	payload.put_u32(PROTOCOL_VERSION)
 	_put_string(payload, token)
+	payload.put_u64(editor_window)
 	return _message(MessageType.HELLO, payload.data_array)
+
+
+static func encode_mouse_mode(captured: bool) -> PackedByteArray:
+	return _message(MessageType.MOUSE_MODE, PackedByteArray([1 if captured else 0]))
 
 
 ## Only the header: the pixels follow it on the wire, so they are never copied into a bigger array.
@@ -86,7 +95,7 @@ static func decode(message: PackedByteArray) -> Dictionary:
 		MessageType.HELLO:
 			var version := reader.get_u32()
 			var token := _get_string(reader)
-			return {&"type": type, &"version": version, &"token": token}
+			return {&"type": type, &"version": version, &"token": token, &"editor_window": reader.get_u64()}
 		MessageType.FRAME:
 			var width := reader.get_u32()
 			var height := reader.get_u32()
@@ -135,6 +144,13 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var x := reader.get_32()
 			var y := reader.get_32()
 			return {&"type": type, &"modifiers": modifiers, &"position": Vector2i(x, y)}
+		MessageType.MOUSE_RELATIVE:
+			if message.size() != HEADER_BYTES + 9:
+				return {}
+			var modifiers := reader.get_u8()
+			var dx := reader.get_32()
+			var dy := reader.get_32()
+			return {&"type": type, &"modifiers": modifiers, &"relative": Vector2i(dx, dy)}
 		MessageType.TEST_COMMAND:
 			if message.size() < HEADER_BYTES + 2 or message.size() != HEADER_BYTES + 2 + message.decode_u16(HEADER_BYTES):
 				return {}

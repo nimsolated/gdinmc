@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -23,12 +23,16 @@ public final class Messages {
     public static final byte FRAME = 2;
     /** The Bridge's answer to a TEST_COMMAND, as JSON. Only the client test run sends those. */
     public static final byte TEST_STATE = 3;
+    /** Whether Godot captures the mouse, as its freelook does. */
+    public static final byte MOUSE_MODE = 4;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
     public static final byte MOUSE_BUTTON = 104;
     public static final byte MOUSE_MOTION = 105;
     public static final byte TEST_COMMAND = 106;
+    /** How far the mouse moved while Godot captures it. */
+    public static final byte MOUSE_RELATIVE = 107;
 
     /** A side of a frame larger than this is a broken stream, not a picture. */
     public static final int MAX_FRAME_SIDE = 16_384;
@@ -47,7 +51,8 @@ public final class Messages {
         }
     }
 
-    public record Hello(int protocolVersion, String token) {
+    /** {@code editorWindow} is the editor window's native handle, an HWND on Windows, or 0 when the Bridge has none. */
+    public record Hello(int protocolVersion, String token, long editorWindow) {
     }
 
     public record FrameSize(int width, int height) {
@@ -74,13 +79,16 @@ public final class Messages {
     public record MouseMotion(int modifiers, int x, int y) {
     }
 
+    public record MouseRelative(int modifiers, int dx, int dy) {
+    }
+
     private Messages() {
     }
 
     public static ByteBuffer encodeHello(Hello hello) {
         byte[] token = hello.token().getBytes(StandardCharsets.UTF_8);
-        ByteBuffer message = message(HELLO, 4 + 2 + token.length);
-        message.putInt(hello.protocolVersion()).putShort((short) token.length).put(token);
+        ByteBuffer message = message(HELLO, 4 + 2 + token.length + 8);
+        message.putInt(hello.protocolVersion()).putShort((short) token.length).put(token).putLong(hello.editorWindow());
         return message.flip();
     }
 
@@ -101,6 +109,12 @@ public final class Messages {
     public static ByteBuffer encodeMouseMotion(MouseMotion motion) {
         ByteBuffer message = message(MOUSE_MOTION, 9);
         message.put((byte) motion.modifiers()).putInt(motion.x()).putInt(motion.y());
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeMouseRelative(MouseRelative motion) {
+        ByteBuffer message = message(MOUSE_RELATIVE, 9);
+        message.put((byte) motion.modifiers()).putInt(motion.dx()).putInt(motion.dy());
         return message.flip();
     }
 
@@ -136,12 +150,14 @@ public final class Messages {
         }
         int version = payload.getInt();
         int tokenBytes = Short.toUnsignedInt(payload.getShort());
-        if (payload.remaining() != tokenBytes) {
+        // Protocol 1 had no window handle. Reading it anyway lets the version check name the mismatch.
+        if (payload.remaining() != tokenBytes && payload.remaining() != tokenBytes + 8) {
             throw new ProtocolException("HELLO's token length does not match the message");
         }
         byte[] token = new byte[tokenBytes];
         payload.get(token);
-        return new Hello(version, new String(token, StandardCharsets.UTF_8));
+        long editorWindow = payload.hasRemaining() ? payload.getLong() : 0;
+        return new Hello(version, new String(token, StandardCharsets.UTF_8), editorWindow);
     }
 
     /** Reads the width and height that open a FRAME payload and checks they account for the rest of it. */
@@ -166,6 +182,14 @@ public final class Messages {
             throw new ProtocolException("WINDOW_RECT has the wrong length");
         }
         return new WindowRect(payload.getInt(), payload.getInt(), payload.getInt(), payload.getInt());
+    }
+
+    /** Reads a MOUSE_MODE payload: whether Godot captures the mouse. */
+    public static boolean decodeMouseMode(ByteBuffer payload) throws ProtocolException {
+        if (payload.remaining() != 1) {
+            throw new ProtocolException("MOUSE_MODE has the wrong length");
+        }
+        return payload.get() != 0;
     }
 
     /** Reads a TEST_STATE payload. */

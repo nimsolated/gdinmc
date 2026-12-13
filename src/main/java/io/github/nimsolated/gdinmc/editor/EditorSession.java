@@ -59,6 +59,8 @@ public final class EditorSession implements AutoCloseable {
     private volatile String endReason = "";
     private volatile @Nullable SocketChannel channel;
     private volatile @Nullable String testState;
+    private volatile boolean mouseCaptured;
+    private volatile long editorWindow;
     private @Nullable Process process;
 
     /** Only the reader thread touches this. */
@@ -116,6 +118,16 @@ public final class EditorSession implements AutoCloseable {
 
     public String endReason() {
         return endReason;
+    }
+
+    /** Whether Godot captures the mouse, as its freelook does. */
+    public boolean mouseCaptured() {
+        return mouseCaptured;
+    }
+
+    /** The editor window's native handle, an HWND on Windows; 0 until the Bridge connects or when it has none. */
+    public long editorWindow() {
+        return editorWindow;
     }
 
     public long framesReceived() {
@@ -228,6 +240,10 @@ public final class EditorSession implements AutoCloseable {
                 byte type = header.get();
                 if (type == Messages.FRAME) {
                     receiveFrame(bridge, payloadLength, frameSizeBytes);
+                } else if (type == Messages.MOUSE_MODE && payloadLength == 1) {
+                    ByteBuffer payload = ByteBuffer.allocate(1);
+                    readFully(bridge, payload);
+                    mouseCaptured = Messages.decodeMouseMode(payload.flip());
                 } else if (type == Messages.TEST_STATE && payloadLength >= 0 && payloadLength <= Messages.MAX_TEST_STATE_BYTES) {
                     ByteBuffer payload = ByteBuffer.allocate(payloadLength);
                     readFully(bridge, payload);
@@ -273,6 +289,7 @@ public final class EditorSession implements AutoCloseable {
                             .formatted(hello.protocolVersion(), Messages.PROTOCOL_VERSION));
                 }
                 candidate.socket().setTcpNoDelay(true);
+                editorWindow = hello.editorWindow();
                 return candidate;
             }
             LOGGER.warn("Refused a connection to the GDinMC port that did not carry the session token");

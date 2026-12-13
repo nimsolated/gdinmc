@@ -9,7 +9,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.Key;
 import io.github.nimsolated.gdinmc.protocol.Messages.MouseButton;
 import io.github.nimsolated.gdinmc.protocol.Messages.MouseMotion;
-import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
+import io.github.nimsolated.gdinmc.protocol.Messages.MouseRelative;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.Util;
@@ -29,6 +29,7 @@ public final class EditorScreen extends Screen {
     private static final int WHITE = 0xFFFFFFFF;
     /** GLFW's modifier bits, which the wire format uses too: Shift, Ctrl, Alt and Meta. */
     private static final int MODIFIER_BITS = 0xF;
+    private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private final EditorSession session;
     private final EditorTexture texture;
@@ -44,6 +45,10 @@ public final class EditorScreen extends Screen {
     private char pendingHighSurrogate;
     private int pointerX;
     private int pointerY;
+    /** Whether Minecraft's pointer is locked because Godot captures the mouse, and where it was last, in window pixels. */
+    private boolean mouseLocked;
+    private int lockedX;
+    private int lockedY;
 
     EditorScreen(EditorSession session, EditorTexture texture) {
         super(Component.translatable("gdinmc.editor_screen.title"));
@@ -54,8 +59,10 @@ public final class EditorScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         sendPendingPress();
+        if (session.mouseCaptured() != mouseLocked) {
+            lockMouse(session.mouseCaptured());
+        }
         Window window = minecraft.getWindow();
-        session.followWindow(new WindowRect(window.getX(), window.getY(), window.getWidth(), window.getHeight()));
         session.uploadLatestFrame(texture::upload);
         session.requestFrame();
 
@@ -128,6 +135,15 @@ public final class EditorScreen extends Screen {
     @Override
     public void mouseMoved(double x, double y) {
         sendPendingPress();
+        if (mouseLocked) {
+            // Godot wants how far the mouse moved. The pointer it knows stays where its capture began.
+            int dx = pixelX(x) - lockedX;
+            int dy = pixelY(y) - lockedY;
+            lockedX += dx;
+            lockedY += dy;
+            session.send(Messages.encodeMouseRelative(new MouseRelative(heldModifiers(), dx, dy)));
+            return;
+        }
         pointerX = pixelX(x);
         pointerY = pixelY(y);
         session.send(Messages.encodeMouseMotion(new MouseMotion(heldModifiers(), pointerX, pointerY)));
@@ -158,8 +174,7 @@ public final class EditorScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
         sendPendingPress();
-        pointerX = pixelX(x);
-        pointerY = pixelY(y);
+        movePointer(x, y);
         turnWheel(scrollY > 0 ? GodotKeys.WHEEL_UP : GodotKeys.WHEEL_DOWN, scrollY);
         // GLFW turns Windows' horizontal wheel around, so a positive scrollX is a turn to the left.
         turnWheel(scrollX > 0 ? GodotKeys.WHEEL_LEFT : GodotKeys.WHEEL_RIGHT, scrollX);
@@ -169,6 +184,9 @@ public final class EditorScreen extends Screen {
     /** Godot would otherwise think these stay down while the player is back in the game. */
     @Override
     public void removed() {
+        if (mouseLocked) {
+            lockMouse(false);
+        }
         sendPendingPress();
         for (int glfwKey : heldKeys) {
             session.send(Messages.encodeKey(new Key(GodotKeys.key(glfwKey), 0, GodotKeys.location(glfwKey), false, false, 0)));
@@ -193,13 +211,47 @@ public final class EditorScreen extends Screen {
         if (button == GodotKeys.NONE || (!pressed && !heldButtons.remove(button))) {
             return;
         }
-        pointerX = pixelX(x);
-        pointerY = pixelY(y);
+        movePointer(x, y);
         boolean doubleClick = pressed && doubleClicks.press(button, pointerX, pointerY, Util.getMillis());
         if (pressed) {
             heldButtons.add(button);
         }
         session.send(Messages.encodeMouseButton(new MouseButton(button, pressed, doubleClick, heldModifiers(), pointerX, pointerY, 1f)));
+    }
+
+    /** While the pointer is locked its position runs past the window, so buttons keep the one from before. */
+    private void movePointer(double x, double y) {
+        if (!mouseLocked) {
+            pointerX = pixelX(x);
+            pointerY = pixelY(y);
+        }
+    }
+
+    /**
+     * Godot captures the mouse for freelook and some drags (ADR 0005). Minecraft then locks its own pointer, which hides it and keeps
+     * it moving past the window's edges, and sends how far it moves.
+     */
+    private void lockMouse(boolean lock) {
+        Window window = minecraft.getWindow();
+        long handle = window.getWindow();
+        mouseLocked = lock;
+        if (lock) {
+            GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_DISABLED);
+            double[] x = new double[1];
+            double[] y = new double[1];
+            GLFW.glfwGetCursorPos(handle, x, y);
+            lockedX = (int) Math.floor(x[0] * window.getWidth() / window.getScreenWidth());
+            lockedY = (int) Math.floor(y[0] * window.getHeight() / window.getScreenHeight());
+            return;
+        }
+        // GLFW would put the pointer back where the lock began. Godot already moved the real one where it wants it, such as back to
+        // where freelook began.
+        // shortcut: other systems get GLFW's spot; read the real pointer there too when they are supported.
+        int[] pointer = WINDOWS ? WindowStacking.pointer() : null;
+        GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
+        if (pointer != null) {
+            GLFW.glfwSetCursorPos(handle, pointer[0] - window.getX(), pointer[1] - window.getY());
+        }
     }
 
     /** Godot takes a wheel turn as a press and a release of a wheel button, with the turn's size as the factor. */

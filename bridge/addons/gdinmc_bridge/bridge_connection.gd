@@ -13,12 +13,14 @@ const MAX_INCOMING_MESSAGE_BYTES := 1 << 16
 var _peer := StreamPeerTCP.new()
 var _incoming := PackedByteArray()
 var _token := ""
+var _editor_window := 0
 var _hello_sent := false
 var _lost := false
 
 
-func connect_to_mod(port: int, token: String) -> Error:
+func connect_to_mod(port: int, token: String, editor_window: int) -> Error:
 	_token = token
+	_editor_window = editor_window
 	return _peer.connect_to_host("127.0.0.1", port)
 
 
@@ -39,7 +41,7 @@ func poll() -> void:
 	if not _hello_sent:
 		_hello_sent = true
 		_peer.set_no_delay(true)
-		send(BridgeProtocol.encode_hello(_token))
+		send(BridgeProtocol.encode_hello(_token, _editor_window))
 	var available := _peer.get_available_bytes()
 	if available > 0:
 		var received: Array = _peer.get_partial_data(available)
