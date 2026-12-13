@@ -18,6 +18,7 @@ public final class EditorTexture extends AbstractTexture {
 
     private int width;
     private int height;
+    private boolean linear;
 
     @Override
     public void load(ResourceManager resourceManager) {
@@ -32,13 +33,20 @@ public final class EditorTexture extends AbstractTexture {
         return height;
     }
 
+    /** Nearest for the Editor Screen, which draws the picture 1:1 so text stays sharp; linear for the smaller Editor Monitor. */
+    public void filter(boolean linear) {
+        if (linear != this.linear) {
+            this.linear = linear;
+            setFilter(linear, false);
+        }
+    }
+
     /** Copies a top-row-first RGBA8 picture in. Reallocates only when the editor's size changed. */
     public void upload(ByteBuffer rgba, int width, int height) {
         RenderSystem.assertOnRenderThread();
         if (width != this.width || height != this.height) {
             TextureUtil.prepareImage(getId(), 0, width, height);
-            // Drawn 1:1, so nearest keeps the editor's text sharp.
-            setFilter(false, false);
+            setFilter(linear, false);
             this.width = width;
             this.height = height;
         } else {

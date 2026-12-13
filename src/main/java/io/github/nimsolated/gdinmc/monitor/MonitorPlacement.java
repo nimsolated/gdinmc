@@ -1,0 +1,73 @@
+package io.github.nimsolated.gdinmc.monitor;
+
+/**
+ * Where the Editor Monitor floats around the player: a fixed distance away at eye height, in the direction of its anchor yaw. The
+ * anchor stays put while the player looks around it, and swings back in front once the player turns too far away (ADR 0004).
+ *
+ * <p>Yaw is in degrees, as Minecraft gives it: 0 faces south (+Z), 90 faces west (-X), and it is not wrapped, so a player who spun
+ * twice has a yaw past 720.
+ */
+public final class MonitorPlacement {
+
+    /** From the player's eyes to the panel's centre, in blocks. */
+    public static final double DISTANCE = 2.0;
+    /** The panel's width in blocks. At {@link #DISTANCE}, about half the view's width at Minecraft's default field of view. */
+    public static final double WIDTH = 2.5;
+    /** How far the player may look away, in degrees, before the panel swings back in front. */
+    public static final double FOLLOW_ANGLE = 60.0;
+    /** The share of the remaining angle the swing covers each tick, so it ends in about a third of a second. */
+    public static final double SWING_RATE = 0.45;
+    /** Closer than this, in degrees, the swing snaps to the player's yaw and ends. */
+    public static final double SWING_END = 1.0;
+
+    private double anchorYaw;
+    private double previousAnchorYaw;
+    private boolean swinging;
+
+    /** Puts the panel straight in front of a player looking at {@code yaw}. */
+    public void reset(double yaw) {
+        anchorYaw = yaw;
+        previousAnchorYaw = yaw;
+        swinging = false;
+    }
+
+    /** Once a game tick. */
+    public void tick(double playerYaw) {
+        previousAnchorYaw = anchorYaw;
+        double away = wrapDegrees(playerYaw - anchorYaw);
+        if (!swinging && Math.abs(away) <= FOLLOW_ANGLE) {
+            return;
+        }
+        swinging = true;
+        if (Math.abs(away) < SWING_END) {
+            anchorYaw = playerYaw;
+            swinging = false;
+        } else {
+            anchorYaw += away * SWING_RATE;
+        }
+    }
+
+    public double anchorYaw() {
+        return anchorYaw;
+    }
+
+    /** The anchor yaw between the last two ticks, for drawing. */
+    public double anchorYaw(float partialTick) {
+        return previousAnchorYaw + (anchorYaw - previousAnchorYaw) * partialTick;
+    }
+
+    public boolean swinging() {
+        return swinging;
+    }
+
+    /** An angle in degrees, brought into [-180, 180). */
+    public static double wrapDegrees(double degrees) {
+        double wrapped = degrees % 360.0;
+        if (wrapped >= 180.0) {
+            wrapped -= 360.0;
+        } else if (wrapped < -180.0) {
+            wrapped += 360.0;
+        }
+        return wrapped;
+    }
+}
