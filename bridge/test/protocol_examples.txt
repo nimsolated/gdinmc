@@ -24,3 +24,5 @@ test_command = 080000006a05007374617465
 mouse_mode = 020000000401
 # MOUSE_RELATIVE, Shift held, moved 40,-3
 mouse_relative = 0a0000006b0128000000fdffffff
+# QUIT_REQUEST
+quit_request = 010000006c

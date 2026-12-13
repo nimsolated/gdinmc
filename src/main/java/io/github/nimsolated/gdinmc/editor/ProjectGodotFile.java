@@ -1,0 +1,82 @@
+package io.github.nimsolated.gdinmc.editor;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.jetbrains.annotations.Nullable;
+
+/** Reads and edits a project.godot as text. Edits change only the lines they must, so the player's file stays as Godot wrote it. */
+public final class ProjectGodotFile {
+
+    public static final String BRIDGE_PLUGIN = "res://addons/gdinmc_bridge/plugin.cfg";
+    private static final String PLUGINS_SECTION = "[editor_plugins]";
+    private static final String ENABLED = "enabled=";
+    private static final String NAME = "config/name=";
+
+    private ProjectGodotFile() {
+    }
+
+    /** The project's name from its [application] section, or null. */
+    static @Nullable String name(String text) {
+        String section = "";
+        for (String line : text.split("\\R")) {
+            String trimmed = line.strip();
+            if (trimmed.startsWith("[")) {
+                section = trimmed;
+            } else if (section.equals("[application]") && trimmed.startsWith(NAME)) {
+                return unquote(trimmed.substring(NAME.length()));
+            }
+        }
+        return null;
+    }
+
+    /** The text with {@code plugin} enabled in [editor_plugins], or the same text when it already is. */
+    public static String withPluginEnabled(String text, String plugin) {
+        String newline = text.contains("\r\n") ? "\r\n" : "\n";
+        String quoted = "\"" + plugin + "\"";
+        List<String> lines = new ArrayList<>(Arrays.asList(text.split("\\R", -1)));
+        int header = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            String trimmed = lines.get(i).strip();
+            if (trimmed.equals(PLUGINS_SECTION)) {
+                header = i;
+            } else if (header >= 0 && trimmed.startsWith("[")) {
+                break;
+            } else if (header >= 0 && trimmed.startsWith(ENABLED)) {
+                if (trimmed.contains(quoted)) {
+                    return text;
+                }
+                int close = trimmed.lastIndexOf(')');
+                if (close < 0) {
+                    throw new IllegalArgumentException("project.godot has an [editor_plugins] list GDinMC cannot read: " + trimmed);
+                }
+                boolean empty = trimmed.charAt(close - 1) == '(';
+                lines.set(i, trimmed.substring(0, close) + (empty ? "" : ", ") + quoted + trimmed.substring(close));
+                return String.join(newline, lines);
+            }
+        }
+        String enabled = ENABLED + "PackedStringArray(" + quoted + ")";
+        if (header >= 0) {
+            lines.add(header + 1, enabled);
+            return String.join(newline, lines);
+        }
+        String ending = text.isEmpty() || text.endsWith("\n") ? "" : newline;
+        return text + ending + newline + PLUGINS_SECTION + newline + newline + enabled + newline;
+    }
+
+    /** A Godot string value: quoted, with \" and \\ escaped. */
+    private static String unquote(String value) {
+        if (value.length() < 2 || !value.startsWith("\"") || !value.endsWith("\"")) {
+            return value;
+        }
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i < value.length() - 1; i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length() - 1) {
+                c = value.charAt(++i);
+            }
+            text.append(c);
+        }
+        return text.toString();
+    }
+}

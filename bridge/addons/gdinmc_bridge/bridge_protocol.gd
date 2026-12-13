@@ -23,6 +23,7 @@ enum MessageType {
 	MOUSE_MOTION = 105,
 	TEST_COMMAND = 106,
 	MOUSE_RELATIVE = 107,
+	QUIT_REQUEST = 108,
 }
 
 
@@ -102,7 +103,7 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != FRAME_HEADER_BYTES + width * height * 4:
 				return {}
 			return {&"type": type, &"size": Vector2i(width, height), &"pixels": message.slice(FRAME_HEADER_BYTES)}
-		MessageType.FRAME_CREDIT:
+		MessageType.FRAME_CREDIT, MessageType.QUIT_REQUEST:
 			if message.size() != HEADER_BYTES:
 				return {}
 			return {&"type": type}

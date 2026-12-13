@@ -80,6 +80,7 @@ class MessagesTest {
                 bytes(Messages.encodeMouseButton(new Messages.MouseButton(1, true, true, 2, 640, 360, 1f))));
         assertArrayEquals(examples.get("mouse_motion"), bytes(Messages.encodeMouseMotion(new Messages.MouseMotion(0, 1279, -3))));
         assertArrayEquals(examples.get("mouse_relative"), bytes(Messages.encodeMouseRelative(new Messages.MouseRelative(1, 40, -3))));
+        assertArrayEquals(examples.get("quit_request"), bytes(Messages.encodeQuitRequest()));
     }
 
     @Test

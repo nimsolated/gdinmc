@@ -95,6 +95,10 @@ func _on_message_received(message: Dictionary) -> void:
 			_input_injector.mouse_motion(message, _mouse_captured())
 		BridgeProtocol.MessageType.MOUSE_RELATIVE:
 			_input_injector.mouse_relative(message, _mouse_captured())
+		BridgeProtocol.MessageType.QUIT_REQUEST:
+			# The editor quits as if its window's close button was pressed, so it asks about unsaved work.
+			# Deferred, because a quit frees this plugin at once and the message arrives inside _process.
+			get_parent().notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
 		BridgeProtocol.MessageType.TEST_COMMAND:
 			if _test_probe:
 				_connection.send(_test_probe.run(message[&"command"]))

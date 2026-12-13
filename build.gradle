@@ -118,15 +118,21 @@ var downloadGodot = tasks.register('downloadGodot') {
 }
 
 var prepareTestProject = tasks.register('prepareTestProject', Sync) {
-    description = "Copies the Bridge's sample project, without its tests, for the client test run."
+    description = "Copies the Bridge's sample project, without its tests or the Bridge, for the client test run."
     from('bridge') {
-        exclude 'test/**', 'reports/**', 'addons/gdUnit4/**', '.godot/**'
+        // The run adds the Bridge the way a player does, through GDinMC's prompt.
+        exclude 'test/**', 'reports/**', 'addons/gdUnit4/**', 'addons/gdinmc_bridge/**', '.godot/**'
+        filesMatching('project.godot') {
+            filter { String line -> line.contains('gdinmc_bridge') ? null : line }
+        }
     }
     into testProjectDir
     // Godot's import cache, so a run does not import the project again.
     preserve {
         include '.godot/**'
     }
+    // Every run installs the Bridge into the copy, and Gradle does not count that as a change to the copy.
+    outputs.upToDateWhen { false }
 }
 
 tasks.matching { it.name == 'runClientShots' }.configureEach {

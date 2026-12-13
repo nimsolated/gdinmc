@@ -64,6 +64,10 @@ func test_input_matches_the_examples() -> void:
 	})
 
 
+func test_quit_request_matches_the_example() -> void:
+	assert_dict(BridgeProtocol.decode(_examples["quit_request"])).is_equal({&"type": BridgeProtocol.MessageType.QUIT_REQUEST})
+
+
 func test_mouse_mode_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_mouse_mode(true)).is_equal(_examples["mouse_mode"])
 

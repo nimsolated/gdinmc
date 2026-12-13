@@ -184,6 +184,7 @@ public final class EditorScreen extends Screen {
     /** Godot would otherwise think these stay down while the player is back in the game. */
     @Override
     public void removed() {
+        EditorSessions.editorScreenClosed(session);
         if (mouseLocked) {
             lockMouse(false);
         }
