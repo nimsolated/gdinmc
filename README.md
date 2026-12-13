@@ -23,7 +23,8 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
    picking another project quits the editor first, with Godot's own prompt about unsaved work. Both keys can be changed in
    Controls, GDinMC.
 
-Godot's window sits behind Minecraft's, at the same place and size, and follows it. When Godot captures the mouse, as its 3D
+Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
+smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
 freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. When Minecraft closes,
 Godot's window comes to the front with its border back, so no unsaved work is lost.
 

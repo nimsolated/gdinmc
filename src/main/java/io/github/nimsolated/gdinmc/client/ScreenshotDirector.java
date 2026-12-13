@@ -95,9 +95,9 @@ public final class ScreenshotDirector {
     private static final int TICKS_WITH_THE_SCREEN_CLOSED = 100;
     private static final int TICKS_TO_FINISH_WRITING = 40;
     private static final String TYPED_TEXT = "abc";
-    /** Larger than the editor's smallest window, 1024x600. */
-    private static final int RESIZED_WIDTH = 1200;
-    private static final int RESIZED_HEIGHT = 700;
+    /** Smaller than Godot's own smallest editor window, 1024x600, as Minecraft's default window is. */
+    private static final int RESIZED_WIDTH = 900;
+    private static final int RESIZED_HEIGHT = 500;
     private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private enum Phase {
