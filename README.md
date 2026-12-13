@@ -64,25 +64,22 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
-flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G` and check:
+flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
 
-- the project list and the prompt to add the Bridge;
-- the picture's size, and the editor window behind the game's;
-- the frame rate after the editor loses focus;
-- typing, clicks, `F2` and `Esc`;
-- Godot's mouse capture and a resize of the game window;
-- the speed at 1920x1080: frames a second and the time each stage of the frame path takes, logged;
-- no frames from an idle editor for 10 seconds;
-- the Release Key, no frames while the Editor Screen is closed, and the editor quitting when asked.
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
+now. Milestone 1's checks are in the file's git history and come back when that work changes: the picker, typing and clicks, the
+window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames
+from an idle editor or a closed screen.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
-runs the editor on Forward+ instead, to measure the speed there.
+runs the editor on Forward+ instead.
 
 The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
 that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.
 
 The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/gdinmc/godot.log`. The run opens a game window
-and a Godot window for about a minute and a half, and it is silent. Nothing in it happens unless the game is started with
+and a Godot window for well under a minute, and it is silent. Nothing in it happens unless the game is started with
 `-Dgdinmc.screenshots=true`, which only this task sets. CI runs it in the `client` job on a virtual display.
 
 ## Run
