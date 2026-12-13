@@ -43,7 +43,7 @@ the editor, Godot draws up to 240 frames a second, without vsync. Minecraft's ow
 default, so raise it to see more. When Minecraft closes, Godot's window comes to the front with its border back and its own
 vsync and frame rate, so no unsaved work is lost.
 
-Godot's shortcuts follow a key's position on a US keyboard, so on other layouts a shortcut may sit on a different letter.
+Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZERTY, `Ctrl+Z` is the key labelled Z.
 
 ## Layout
 

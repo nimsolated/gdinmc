@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -116,14 +116,15 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var height := reader.get_u32()
 			return {&"type": type, &"rect": Rect2i(x, y, width, height)}
 		MessageType.KEY:
-			if message.size() != HEADER_BYTES + 11:
+			if message.size() != HEADER_BYTES + 15:
 				return {}
 			var keycode := reader.get_u32()
+			var label := reader.get_u32()
 			var unicode := reader.get_u32()
 			var location := reader.get_u8()
 			var flags := reader.get_u8()
 			return {
-				&"type": type, &"keycode": keycode, &"unicode": unicode, &"location": location,
+				&"type": type, &"keycode": keycode, &"label": label, &"unicode": unicode, &"location": location,
 				&"pressed": (flags & 1) != 0, &"echo": (flags & 2) != 0, &"modifiers": reader.get_u8(),
 			}
 		MessageType.MOUSE_BUTTON:
