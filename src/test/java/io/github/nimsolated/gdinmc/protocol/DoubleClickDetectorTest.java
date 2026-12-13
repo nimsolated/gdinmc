@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 class DoubleClickDetectorTest {
 
-    private final DoubleClickDetector detector = new DoubleClickDetector();
+    private final DoubleClickDetector detector = new DoubleClickDetector(DoubleClickDetector.GODOT_MILLIS);
 
     @Test
     void theSameButtonSoonAndCloseIsADoubleClick() {
@@ -21,6 +21,13 @@ class DoubleClickDetectorTest {
         detector.press(GodotKeys.MOUSE_LEFT, 100, 100, 1_100);
         assertFalse(detector.press(GodotKeys.MOUSE_LEFT, 100, 100, 1_200));
         assertTrue(detector.press(GodotKeys.MOUSE_LEFT, 100, 100, 1_300));
+    }
+
+    @Test
+    void aSlowerSystemSettingMakesALaterPressADoubleClick() {
+        DoubleClickDetector slower = new DoubleClickDetector(900);
+        slower.press(GodotKeys.MOUSE_LEFT, 100, 100, 1_000);
+        assertTrue(slower.press(GodotKeys.MOUSE_LEFT, 100, 100, 1_850));
     }
 
     @Test
