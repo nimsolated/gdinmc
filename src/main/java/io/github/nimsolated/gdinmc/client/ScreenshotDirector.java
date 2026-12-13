@@ -179,11 +179,15 @@ public final class ScreenshotDirector {
                 }
             }
             case WAITING_FOR_THE_PICTURE -> {
-                if (minecraft.screen != null || minecraft.isPaused() || !EditorMonitor.isOut()) {
-                    throw failed("While the editor starts from H the world must run with the monitor out: screen %s, paused %s, out %s"
-                            .formatted(minecraft.screen, minecraft.isPaused(), EditorMonitor.isOut()));
+                if (minecraft.screen != null || !EditorMonitor.isOut()) {
+                    throw failed("While the editor starts from H no screen may open and the monitor must be out: screen %s, out %s"
+                            .formatted(minecraft.screen, EditorMonitor.isOut()));
                 }
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
+                    // Checked only now: Minecraft sets its pause after drawing a frame, and a slow frame runs several ticks first.
+                    if (minecraft.isPaused()) {
+                        throw failed("The world is paused while the editor started from H shows on the monitor");
+                    }
                     LOGGER.info("[screenshots] The monitor's picture arrived at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
                     enter(Phase.SHOWING_FIRST_PERSON);
