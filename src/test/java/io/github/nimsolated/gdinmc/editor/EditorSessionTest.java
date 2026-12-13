@@ -122,6 +122,21 @@ class EditorSessionTest {
     }
 
     @Test
+    void aSilentConnectionHoldsUpNeitherTheBridgeNorItself() throws Exception {
+        try (EditorSession session = listening(); SocketChannel silent = connect(session)) {
+            // Half a header, then nothing, as a program that connects and stays silent.
+            silent.write(ByteBuffer.wrap(new byte[] {9, 0}));
+            // The port's backlog holds one connection, so the session takes the silent one first.
+            Thread.sleep(200);
+            try (SocketChannel bridge = connect(session)) {
+                bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
+                waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+            }
+            assertEquals(-1, silent.read(ByteBuffer.allocate(1)), "the silent connection is closed once the Bridge is in");
+        }
+    }
+
+    @Test
     void aBridgeOfAnotherProtocolVersionEndsTheSession() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
             bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION + 1, TOKEN, 0)));

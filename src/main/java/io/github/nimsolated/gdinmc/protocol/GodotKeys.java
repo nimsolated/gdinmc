@@ -5,9 +5,8 @@ import static org.lwjgl.glfw.GLFW.*;
 /**
  * GLFW's keys and mouse buttons as Godot's {@code Key}, {@code KeyLocation} and {@code MouseButton} values.
  *
- * <p>GLFW names a key by where it sits on a US keyboard, so the Bridge gives Godot the same value as the keycode and the physical
- * keycode. shortcut: on other keyboard layouts a shortcut follows the key's position, not its letter; translate the keycode through
- * {@code glfwGetKeyName} when players with those layouts ask.
+ * <p>GLFW names a key by where it sits on a US keyboard. The key's character on the player's layout goes with it as a label, and
+ * the Bridge works Godot's keycode out of both.
  */
 public final class GodotKeys {
 
@@ -77,6 +76,18 @@ public final class GodotKeys {
             case GLFW_KEY_KP_ADD -> SPECIAL | 0x85;
             default -> NONE;
         };
+    }
+
+    /**
+     * Godot's {@code key_label} from the key's character on the player's layout, as {@code glfwGetKeyName} gives it: the first
+     * character in upper case, as Godot's own {@code fix_key_label} makes it, or {@link #NONE} for a key without one.
+     */
+    public static int label(String keyName) {
+        if (keyName == null || keyName.isEmpty()) {
+            return NONE;
+        }
+        int character = keyName.codePointAt(0);
+        return character >= ' ' && character != 0x7F ? Character.toUpperCase(character) : NONE;
     }
 
     public static int location(int glfwKey) {

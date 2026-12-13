@@ -1,24 +1,30 @@
 package io.github.nimsolated.gdinmc.protocol;
 
 /**
- * Marks double clicks for Godot, which takes them from the system and so never sees them in injected input. The rule is Godot's own
- * from Linux, where it decides them itself: the same button pressed again within 400 ms, less than 5 pixels away. A third click starts
+ * Marks double clicks for Godot, which takes them from the system and so never sees them in injected input: the same button pressed
+ * again within the system's double-click time, less than 5 pixels away, as Godot decides them itself on Linux. A third click starts
  * over.
- * shortcut: the player's Windows double-click time is ignored; read it with GetDoubleClickTime if that is ever missed.
  */
 public final class DoubleClickDetector {
 
-    private static final long MAX_MILLIS = 400;
+    /** Godot's own double-click time on Linux, for a system the mod cannot ask. */
+    public static final long GODOT_MILLIS = 400;
     private static final double MAX_DISTANCE = 5;
+
+    private final long maxMillis;
 
     private int lastButton = GodotKeys.NONE;
     private long lastMillis;
     private int lastX;
     private int lastY;
 
+    public DoubleClickDetector(long maxMillis) {
+        this.maxMillis = maxMillis;
+    }
+
     /** Call on every button press; true when this press makes a double click. */
     public boolean press(int button, int x, int y, long nowMillis) {
-        boolean doubleClick = button == lastButton && nowMillis - lastMillis < MAX_MILLIS
+        boolean doubleClick = button == lastButton && nowMillis - lastMillis < maxMillis
                 && Math.hypot(x - lastX, y - lastY) < MAX_DISTANCE;
         if (doubleClick) {
             lastButton = GodotKeys.NONE;
