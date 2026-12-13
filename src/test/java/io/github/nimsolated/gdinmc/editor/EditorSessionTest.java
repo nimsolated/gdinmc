@@ -9,12 +9,17 @@ import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
@@ -137,6 +142,62 @@ class EditorSessionTest {
             bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION + 1, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.ENDED);
             assertTrue(session.endReason().contains("protocol"), session.endReason());
+        }
+    }
+
+    @Test
+    void aResetIsANormalCloseOnlyWhenTheEditorExitsWithCodeZero() {
+        SocketException reset = new SocketException("Connection reset");
+        assertEquals("The editor closed", EditorSession.endReason(new EOFException(), null));
+        assertEquals("The editor closed", EditorSession.endReason(reset, new ExitedEditor(0)));
+        assertEquals("Connection reset", EditorSession.endReason(reset, new ExitedEditor(-1073741819)), "a crash keeps its reason");
+        assertEquals("Connection reset", EditorSession.endReason(reset, new ExitedEditor(null)), "an editor still running");
+        assertEquals("Connection reset", EditorSession.endReason(reset, null));
+    }
+
+    /** An editor process that has exited with the code, or is still running when the code is null. */
+    private static final class ExitedEditor extends Process {
+        private final Integer exitCode;
+
+        ExitedEditor(Integer exitCode) {
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) {
+            return exitCode != null;
+        }
+
+        @Override
+        public int waitFor() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int exitValue() {
+            if (exitCode == null) {
+                throw new IllegalThreadStateException();
+            }
+            return exitCode;
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return OutputStream.nullOutputStream();
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public void destroy() {
         }
     }
 

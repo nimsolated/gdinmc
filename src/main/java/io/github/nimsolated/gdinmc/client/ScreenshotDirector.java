@@ -193,6 +193,10 @@ public final class ScreenshotDirector {
             }
             case QUITTING -> {
                 if (session.state() == EditorSession.State.ENDED) {
+                    // The Editor Screen is open, so the mod's frame credits may be unread when Godot exits.
+                    if (!"The editor closed".equals(session.endReason())) {
+                        throw failed("The editor quit when asked, but the connection ended with: " + session.endReason());
+                    }
                     List<String> saved = editorWindowSection();
                     if (!Set.copyOf(saved).equals(Set.copyOf(OWN_EDITOR_WINDOW))) {
                         throw failed("Godot saved its window as %s, not its own placement %s".formatted(saved, OWN_EDITOR_WINDOW));
