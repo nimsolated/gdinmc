@@ -12,6 +12,7 @@ import io.github.nimsolated.gdinmc.editor.GodotVersion;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.neoforged.fml.ModList;
@@ -28,6 +29,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -43,6 +45,8 @@ public final class EditorSessions {
     private static @Nullable EditorTexture texture;
     /** The session whose editor window Minecraft already took focus back from. */
     private static @Nullable EditorSession focusTakenBackFrom;
+    /** Whether the editor being opened shows on the Editor Monitor instead of the Editor Screen: the player pressed H, not G. */
+    private static boolean openingToMonitor;
     /** The project to open once the current editor has quit. */
     private static @Nullable Project pendingProject;
     /** The Godot executable checked last and its version, so --version runs once per executable. */
@@ -56,12 +60,17 @@ public final class EditorSessions {
         return current;
     }
 
+    /** Whether an editor is starting or connected. */
+    static boolean running() {
+        return current != null && current.state() != EditorSession.State.ENDED;
+    }
+
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
         while (KeyMappings.OPEN_EDITOR.consumeClick()) {
             if (minecraft.screen == null && minecraft.level != null) {
-                openEditor(minecraft, Screen.hasShiftDown());
+                openEditor(minecraft, Screen.hasShiftDown(), false);
             }
         }
         EditorSession session = current;
@@ -94,11 +103,15 @@ public final class EditorSessions {
         }
     }
 
-    /** {@code G}: back into the running editor, or the project picker. With Shift: the picker, to switch projects. */
-    static void openEditor(Minecraft minecraft, boolean pickProject) {
+    /**
+     * {@code G}: back into the running editor, or the project picker. With Shift: the picker, to switch projects. {@code H} with no
+     * editor running: the picker, then the editor on the Editor Monitor.
+     */
+    static void openEditor(Minecraft minecraft, boolean pickProject, boolean toMonitor) {
+        openingToMonitor = toMonitor;
         EditorSession session = current;
         if (!pickProject && session != null && session.state() != EditorSession.State.ENDED) {
-            minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+            show(minecraft, session);
             return;
         }
         Path godot = godotExecutable();
@@ -150,7 +163,7 @@ public final class EditorSessions {
             pendingProject = project;
             session.requestQuit();
         }
-        minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+        show(minecraft, session);
     }
 
     /** The only change GDinMC makes to a project, so the player agrees to it once per project. */
@@ -187,7 +200,30 @@ public final class EditorSessions {
             minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.start_failed", e.getMessage()));
             return;
         }
-        minecraft.setScreen(new EditorScreen(current, texture(minecraft)));
+        show(minecraft, current);
+    }
+
+    /** The Editor Screen on the editor, or, when the player opened it with H, the world with the Editor Monitor out. */
+    private static void show(Minecraft minecraft, EditorSession session) {
+        if (openingToMonitor) {
+            openingToMonitor = false;
+            EditorMonitor.show(minecraft);
+            minecraft.setScreen(null);
+        } else {
+            minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+        }
+    }
+
+    /**
+     * A new editor's window takes focus while it starts, and Minecraft pauses when it loses focus with no screen open. The Editor
+     * Screen keeps that pause away; the Editor Monitor opens no screen, so the pause waits until Minecraft has taken focus back.
+     */
+    @SubscribeEvent
+    public static void onScreenOpening(ScreenEvent.Opening event) {
+        if (WINDOWS && event.getNewScreen() instanceof PauseScreen && !Minecraft.getInstance().isWindowActive() && running()
+                && focusTakenBackFrom != current) {
+            event.setCanceled(true);
+        }
     }
 
     private static void showSetup(Minecraft minecraft, Component reason) {
@@ -237,7 +273,7 @@ public final class EditorSessions {
         return ModList.get().getModFileById(ModIdentity.MOD_ID).getFile().findResource(BridgeInstaller.BRIDGE_FOLDER);
     }
 
-    private static EditorTexture texture(Minecraft minecraft) {
+    static EditorTexture texture(Minecraft minecraft) {
         if (texture == null) {
             texture = new EditorTexture();
             minecraft.getTextureManager().register(EditorTexture.ID, texture);

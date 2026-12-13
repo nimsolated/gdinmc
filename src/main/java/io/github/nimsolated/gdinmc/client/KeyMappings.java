@@ -18,6 +18,9 @@ public final class KeyMappings {
     /** G is unbound in vanilla 1.21.1, and NeoForge binds no keys. */
     public static final KeyMapping OPEN_EDITOR = new KeyMapping("key.gdinmc.open_editor", KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, CATEGORY);
+    /** H is unbound in vanilla 1.21.1. */
+    public static final KeyMapping TOGGLE_MONITOR = new KeyMapping("key.gdinmc.toggle_monitor", KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, CATEGORY);
     /** The Release Key. Right Ctrl is unbound in vanilla 1.21.1, and Godot's shortcuts use Ctrl from either side. */
     public static final KeyMapping RELEASE_EDITOR = new KeyMapping("key.gdinmc.release_editor", KeyConflictContext.GUI,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_CONTROL, CATEGORY);
@@ -37,6 +40,7 @@ public final class KeyMappings {
     @SubscribeEvent
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(OPEN_EDITOR);
+        event.register(TOGGLE_MONITOR);
         event.register(RELEASE_EDITOR);
     }
 }

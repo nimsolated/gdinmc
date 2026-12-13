@@ -72,10 +72,11 @@ public final class EditorScreen extends Screen {
             float toPixels = (float) (1.0 / window.getGuiScale());
             graphics.pose().pushPose();
             graphics.pose().scale(toPixels, toPixels, 1f);
+            texture.filter(false);
             graphics.blit(EditorTexture.ID, 0, 0, 0f, 0f, texture.width(), texture.height(), texture.width(), texture.height());
             graphics.pose().popPose();
         } else {
-            graphics.drawCenteredString(font, status(), width / 2, height / 2, WHITE);
+            graphics.drawCenteredString(font, status(session), width / 2, height / 2, WHITE);
         }
     }
 
@@ -284,7 +285,8 @@ public final class EditorScreen extends Screen {
                 | (hasAltDown() ? GLFW.GLFW_MOD_ALT : 0);
     }
 
-    private Component status() {
+    /** What the editor is doing while there is no picture, for the Editor Screen and the Editor Monitor. */
+    static Component status(EditorSession session) {
         return switch (session.state()) {
             case STARTING, CONNECTED -> Component.translatable("gdinmc.editor_screen.starting");
             case ENDED -> Component.translatable("gdinmc.editor_screen.ended", session.endReason());

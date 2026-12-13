@@ -2,6 +2,7 @@
   "key.categories.gdinmc": "GDinMC",
   "key.gdinmc.open_editor": "Open the Godot editor",
   "key.gdinmc.release_editor": "Leave the Godot editor",
+  "key.gdinmc.toggle_monitor": "Show or hide the Editor Monitor",
   "gdinmc.editor_screen.title": "Godot editor",
   "gdinmc.editor_screen.starting": "Starting Godot...",
   "gdinmc.editor_screen.ended": "The editor connection ended: %s",

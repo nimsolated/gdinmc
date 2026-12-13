@@ -20,8 +20,15 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
    when you open the project in Godot yourself. Later opens update the Bridge's files when GDinMC has newer ones.
 4. Every key and mouse button goes to Godot, `Esc` and the F keys included, except the Release Key, Right Ctrl by default,
    which leaves the Editor Screen. Godot keeps running, and `G` goes back into it. `Shift+G` opens the project list again:
-   picking another project quits the editor first, with Godot's own prompt about unsaved work. Both keys can be changed in
+   picking another project quits the editor first, with Godot's own prompt about unsaved work. The keys can be changed in
    Controls, GDinMC.
+
+## Editor Monitor
+
+`H` shows or hides the Editor Monitor: the editor's picture on a panel that floats in front of you at eye height, about half
+the view wide, while you play. It moves with you, stays put while you look around it, and swings back in front once you turn
+more than 60 degrees away. Blocks never hide it. Pressed with no editor running, `H` opens the project list, and the monitor
+comes out once the editor starts. A hidden monitor, or one you look away from, asks the editor for nothing.
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
@@ -64,13 +71,19 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
-flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit and closes the game.
+flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `H` and check the Editor Monitor:
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
-now. Milestone 1's checks are in the file's git history and come back when that work changes: the picker, typing and clicks, the
-window placement and mouse capture, a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames
-from an idle editor or a closed screen.
+- `H` with no editor opens the project list, and after the Bridge prompt the world runs with the monitor out and no screen open;
+- pictures of the monitor in first person, third person from behind and from the front, and from above;
+- the monitor stays put after a turn of 40 degrees and swings back in front after a turn of 100;
+- frames stop while you look away from the monitor or hide it, and come again when it is back in view;
+- with the monitor hidden, `G` opens the Editor Screen.
+
+Then it asks the editor to quit and closes the game.
+
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. Milestone 1's checks are in the file's
+git history and come back when that work changes: the picker, typing and clicks, the window placement and mouse capture, a game
+window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
