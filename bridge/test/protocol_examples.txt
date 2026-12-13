@@ -2,8 +2,8 @@
 # both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, protocol 1, token "abc123"
-hello = 0d00000001010000000600616263313233
+# HELLO, protocol 2, token "abc123", editor window 0x000a0b2c
+hello = 15000000010200000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
@@ -20,3 +20,7 @@ mouse_button = 100000006801030280020000680100000000803f
 mouse_motion = 0a0000006900ff040000fdffffff
 # TEST_COMMAND, "state"
 test_command = 080000006a05007374617465
+# MOUSE_MODE, captured
+mouse_mode = 020000000401
+# MOUSE_RELATIVE, Shift held, moved 40,-3
+mouse_relative = 0a0000006b0128000000fdffffff

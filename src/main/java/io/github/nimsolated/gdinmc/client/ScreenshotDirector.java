@@ -13,6 +13,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.File;
 import java.util.List;
 import java.util.function.Predicate;
+import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
@@ -81,11 +82,16 @@ public final class ScreenshotDirector {
     private static final int TICKS_WITH_THE_SCREEN_CLOSED = 100;
     private static final int TICKS_TO_FINISH_WRITING = 40;
     private static final String TYPED_TEXT = "abc";
+    /** Larger than the editor's smallest window, 1024x600. */
+    private static final int RESIZED_WIDTH = 1200;
+    private static final int RESIZED_HEIGHT = 700;
+    private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private enum Phase {
-        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, WAITING_FOR_THE_PICTURE, CHECKING_THE_SIZE, COUNTING_FOCUSED_FRAMES,
-        LOSING_FOCUS, COUNTING_UNFOCUSED_FRAMES, FOCUSING_THE_TEXT_FIELD, TYPING, SHOWING_THE_TEXT, PRESSING_MINECRAFT_KEYS, CLICKING,
-        RELEASING, SCREEN_CLOSED, FINISHING, DONE
+        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, WAITING_FOR_THE_PICTURE, CHECKING_THE_SIZE, CHECKING_THE_STACKING,
+        COUNTING_FOCUSED_FRAMES, LOSING_FOCUS, COUNTING_UNFOCUSED_FRAMES, FOCUSING_THE_TEXT_FIELD, TYPING, SHOWING_THE_TEXT,
+        PRESSING_MINECRAFT_KEYS, CLICKING, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RESIZING, CHECKING_THE_NEW_SIZE, RELEASING,
+        SCREEN_CLOSED, FINISHING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -178,6 +184,21 @@ public final class ScreenshotDirector {
                 JsonArray windowSize = pair(window.getWidth(), window.getHeight());
                 if (godotReports(session, state -> windowSize.equals(pairOf(state.get("window_size")))
                         && windowSize.equals(pairOf(state.get("ui_size"))), "its window and UI at Minecraft's size " + windowSize)) {
+                    enter(Phase.CHECKING_THE_STACKING);
+                }
+            }
+            case CHECKING_THE_STACKING -> {
+                long editorWindow = session.editorWindow();
+                if (editorWindow == 0) {
+                    throw failed("The Bridge sent no window handle");
+                }
+                // On Windows the editor window sits behind Minecraft's while Minecraft's is active (ADR 0005). Whether Minecraft gets
+                // focus back is up to Windows: it allows that after real input to Minecraft, which this run has none of.
+                long minecraftWindow = minecraft.getWindow().getWindow();
+                if (!WINDOWS || waitUntil(!minecraft.isWindowActive() || WindowStacking.isBehind(minecraftWindow, editorWindow),
+                        "the editor window to sit behind Minecraft's")) {
+                    LOGGER.info("[screenshots] Minecraft's window is {}active, the editor's {}", minecraft.isWindowActive() ? "" : "not ",
+                            WINDOWS ? (WindowStacking.editorHasFocus(editorWindow) ? "has focus" : "has no focus") : "is not checked");
                     framesAtCountStart = session.framesReceived();
                     enter(Phase.COUNTING_FOCUSED_FRAMES);
                 }
@@ -250,6 +271,45 @@ public final class ScreenshotDirector {
                     click(minecraft, clickX, clickY);
                 } else if (godotReports(session, state -> pair(clickX, clickY).equals(pairOf(state.get("last_click"))),
                         "a click at " + clickX + "," + clickY)) {
+                    enter(Phase.CAPTURING);
+                }
+            }
+            case CAPTURING -> {
+                if (ticksInPhase == 1) {
+                    session.sendTestCommand("capture");
+                } else if (waitUntil(cursorMode(minecraft) == GLFW.GLFW_CURSOR_DISABLED, "Minecraft to lock its pointer for Godot's capture")) {
+                    // The first move goes from wherever the lock found the real pointer.
+                    move(minecraft, clickX + 7, clickY + 7);
+                    enter(Phase.MOVING_WHILE_CAPTURED);
+                }
+            }
+            case MOVING_WHILE_CAPTURED -> {
+                if (ticksInPhase == 5) {
+                    // A tick later, so Godot does not add the two moves up into one event.
+                    move(minecraft, clickX + 47, clickY + 27);
+                } else if (ticksInPhase > 5 && godotReports(session, state -> pair(40, 20).equals(pairOf(state.get("last_captured_motion"))),
+                        "a move of 40,20 while it captures the mouse")) {
+                    session.sendTestCommand("release");
+                    enter(Phase.UNCAPTURING);
+                }
+            }
+            case UNCAPTURING -> {
+                if (waitUntil(cursorMode(minecraft) == GLFW.GLFW_CURSOR_NORMAL, "Minecraft to unlock its pointer")) {
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), RESIZED_WIDTH, RESIZED_HEIGHT);
+                    enter(Phase.RESIZING);
+                }
+            }
+            case RESIZING -> {
+                Window window = minecraft.getWindow();
+                if (waitUntil(window.getWidth() == RESIZED_WIDTH && window.getHeight() == RESIZED_HEIGHT
+                        && fitsTheWindow(minecraft, session.latestFrameSize()), "a picture at the new window size")) {
+                    enter(Phase.CHECKING_THE_NEW_SIZE);
+                }
+            }
+            case CHECKING_THE_NEW_SIZE -> {
+                JsonArray size = pair(RESIZED_WIDTH, RESIZED_HEIGHT);
+                if (godotReports(session, state -> size.equals(pairOf(state.get("window_size"))) && size.equals(pairOf(state.get("ui_size"))),
+                        "its window and UI at the new size " + size)) {
                     enter(Phase.RELEASING);
                 }
             }
@@ -371,13 +431,34 @@ public final class ScreenshotDirector {
 
     /** At a window pixel, given to the screen in GUI coordinates as MouseHandler gives them. */
     private static void click(Minecraft minecraft, int x, int y) {
-        Window window = minecraft.getWindow();
-        // The middle of the pixel, so rounding on the way back lands on it.
-        double guiX = (x + 0.5) * window.getGuiScaledWidth() / window.getWidth();
-        double guiY = (y + 0.5) * window.getGuiScaledHeight() / window.getHeight();
-        minecraft.screen.mouseMoved(guiX, guiY);
-        minecraft.screen.mouseClicked(guiX, guiY, GLFW.GLFW_MOUSE_BUTTON_LEFT);
-        minecraft.screen.mouseReleased(guiX, guiY, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        move(minecraft, x, y);
+        minecraft.screen.mouseClicked(guiX(minecraft, x), guiY(minecraft, y), GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        minecraft.screen.mouseReleased(guiX(minecraft, x), guiY(minecraft, y), GLFW.GLFW_MOUSE_BUTTON_LEFT);
+    }
+
+    private static void move(Minecraft minecraft, int x, int y) {
+        minecraft.screen.mouseMoved(guiX(minecraft, x), guiY(minecraft, y));
+    }
+
+    /** The middle of the pixel, so rounding on the way back lands on it. */
+    private static double guiX(Minecraft minecraft, int x) {
+        return (x + 0.5) * minecraft.getWindow().getGuiScaledWidth() / minecraft.getWindow().getWidth();
+    }
+
+    private static double guiY(Minecraft minecraft, int y) {
+        return (y + 0.5) * minecraft.getWindow().getGuiScaledHeight() / minecraft.getWindow().getHeight();
+    }
+
+    private static int cursorMode(Minecraft minecraft) {
+        return GLFW.glfwGetInputMode(minecraft.getWindow().getWindow(), GLFW.GLFW_CURSOR);
+    }
+
+    /** Whether {@code condition} holds yet, failing the run once Godot has had its time. */
+    private static boolean waitUntil(boolean condition, String what) {
+        if (!condition && ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
+            throw failed("Waited in vain for " + what);
+        }
+        return condition;
     }
 
     /** Minecraft names its own screenshots by date; the run's shots start with their number. */

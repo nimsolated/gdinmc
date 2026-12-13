@@ -9,8 +9,12 @@ const BridgeProtocol := preload("bridge_protocol.gd")
 const FOCUSED_SLEEP_SETTING := &"interface/editor/timers/low_processor_mode_sleep_usec"
 
 var text_field := LineEdit.new()
+## On Windows a real capture would take the player's pointer during a local test run, so
+## the probe only tells the Bridge the mouse is captured. CI captures for real.
+var fakes_capture := false
 var _keys := PackedStringArray()
 var _last_click := []
+var _last_captured_motion := []
 
 
 func _init() -> void:
@@ -25,6 +29,9 @@ func _input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button and button.pressed:
 		_last_click = [button.position.x, button.position.y, button.button_index]
+	var motion := event as InputEventMouseMotion
+	if motion and (fakes_capture or DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED):
+		_last_captured_motion = [motion.relative.x, motion.relative.y]
 
 
 func _process(_delta: float) -> void:
@@ -40,6 +47,15 @@ func run(command: String) -> PackedByteArray:
 		"lose_focus":
 			# What the editor gets when its window loses focus.
 			get_tree().notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+		"capture":
+			_last_captured_motion = []
+			if OS.get_name() == "Windows":
+				fakes_capture = true
+			else:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		"release":
+			fakes_capture = false
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		"state":
 			pass
 		_:
@@ -51,6 +67,7 @@ func run(command: String) -> PackedByteArray:
 		"text_field_focused": text_field.has_focus(),
 		"keys": _keys,
 		"last_click": _last_click,
+		"last_captured_motion": _last_captured_motion,
 		"window_size": [window_size.x, window_size.y],
 		"ui_size": [ui_size.x, ui_size.y],
 		"sleep_usec": OS.low_processor_usage_mode_sleep_usec,

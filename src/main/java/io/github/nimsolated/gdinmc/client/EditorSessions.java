@@ -3,11 +3,14 @@ package io.github.nimsolated.gdinmc.client;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
+import com.mojang.blaze3d.platform.Window;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -23,9 +26,12 @@ public final class EditorSessions {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final boolean TEST_RUN = Boolean.getBoolean("gdinmc.screenshots");
+    private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private static @Nullable EditorSession current;
     private static @Nullable EditorTexture texture;
+    /** The session whose editor window Minecraft already took focus back from. */
+    private static @Nullable EditorSession focusTakenBackFrom;
 
     private EditorSessions() {
     }
@@ -41,6 +47,27 @@ public final class EditorSessions {
             if (minecraft.screen == null && minecraft.level != null) {
                 openEditor(minecraft);
             }
+        }
+        EditorSession session = current;
+        if (session != null && session.state() == EditorSession.State.CONNECTED) {
+            followMinecraftsWindow(minecraft, session);
+        }
+    }
+
+    /** The editor window sits exactly behind Minecraft's and follows it, also while the player plays (ADR 0005). */
+    private static void followMinecraftsWindow(Minecraft minecraft, EditorSession session) {
+        Window window = minecraft.getWindow();
+        session.followWindow(new WindowRect(window.getX(), window.getY(), window.getWidth(), window.getHeight()));
+        long editorWindow = session.editorWindow();
+        if (!WINDOWS || editorWindow == 0) {
+            return;
+        }
+        if (focusTakenBackFrom != session) {
+            focusTakenBackFrom = session;
+            WindowStacking.takeFocusBack(window.getWindow(), editorWindow);
+        }
+        if (minecraft.isWindowActive()) {
+            WindowStacking.keepBehind(window.getWindow(), editorWindow);
         }
     }
 

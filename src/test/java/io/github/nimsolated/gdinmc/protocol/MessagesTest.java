@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.protocol;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
@@ -10,6 +11,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -38,8 +40,14 @@ class MessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(1, "abc123"))));
-        assertEquals(new Hello(1, "abc123"), Messages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(2, "abc123", 0x000a0b2cL))));
+        assertEquals(new Hello(2, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
+    }
+
+    @Test
+    void aProtocolOneHelloIsReadSoItsVersionCanBeNamed() throws ProtocolException {
+        ByteBuffer withoutWindow = ByteBuffer.wrap(bytes(payload("hello"))).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1);
+        assertEquals(new Hello(1, "abc123", 0), Messages.decodeHello(withoutWindow.slice(0, withoutWindow.remaining() - 8)));
     }
 
     @Test
@@ -71,6 +79,13 @@ class MessagesTest {
         assertArrayEquals(examples.get("mouse_button"),
                 bytes(Messages.encodeMouseButton(new Messages.MouseButton(1, true, true, 2, 640, 360, 1f))));
         assertArrayEquals(examples.get("mouse_motion"), bytes(Messages.encodeMouseMotion(new Messages.MouseMotion(0, 1279, -3))));
+        assertArrayEquals(examples.get("mouse_relative"), bytes(Messages.encodeMouseRelative(new Messages.MouseRelative(1, 40, -3))));
+    }
+
+    @Test
+    void mouseModeMatchesTheExample() throws ProtocolException {
+        assertTrue(Messages.decodeMouseMode(payload("mouse_mode")));
+        assertThrows(ProtocolException.class, () -> Messages.decodeMouseMode(ByteBuffer.allocate(2)));
     }
 
     @Test

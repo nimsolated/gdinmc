@@ -20,6 +20,8 @@ var _frame_capture: FrameCapture
 var _input_injector := InputInjector.new()
 var _test_probe: TestProbe
 var _test_scene_pending := false
+## What the mod last heard about Godot's mouse capture.
+var _reported_capture := false
 
 
 func _enter_tree() -> void:
@@ -27,7 +29,8 @@ func _enter_tree() -> void:
 	if port <= 0:
 		return
 	_connection = BridgeConnection.new()
-	var error := _connection.connect_to_mod(port, OS.get_environment("GDINMC_TOKEN"))
+	var editor_window := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE)
+	var error := _connection.connect_to_mod(port, OS.get_environment("GDINMC_TOKEN"), editor_window)
 	if error != OK:
 		push_warning("GDinMC Bridge: could not connect to Minecraft on port %d (error %d)" % [port, error])
 		_connection = null
@@ -58,8 +61,13 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
-	if _connection:
-		_connection.poll()
+	if not _connection:
+		return
+	_connection.poll()
+	var captured := _mouse_captured()
+	if captured != _reported_capture:
+		_reported_capture = captured
+		_connection.send(BridgeProtocol.encode_mouse_mode(captured))
 
 
 func _notification(what: int) -> void:
@@ -84,7 +92,9 @@ func _on_message_received(message: Dictionary) -> void:
 		BridgeProtocol.MessageType.MOUSE_BUTTON:
 			_input_injector.mouse_button(message)
 		BridgeProtocol.MessageType.MOUSE_MOTION:
-			_input_injector.mouse_motion(message)
+			_input_injector.mouse_motion(message, _mouse_captured())
+		BridgeProtocol.MessageType.MOUSE_RELATIVE:
+			_input_injector.mouse_relative(message, _mouse_captured())
 		BridgeProtocol.MessageType.TEST_COMMAND:
 			if _test_probe:
 				_connection.send(_test_probe.run(message[&"command"]))
@@ -92,3 +102,13 @@ func _on_message_received(message: Dictionary) -> void:
 
 func _on_connection_lost() -> void:
 	_frame_capture.stop()
+	# Minecraft can no longer finish a freelook or a drag, and the player needs the window back.
+	_input_injector.release_buttons()
+	var window := get_window()
+	window.borderless = false
+	window.move_to_foreground()
+
+
+## Godot captures the mouse for freelook and some drags.
+func _mouse_captured() -> bool:
+	return DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED or (_test_probe and _test_probe.fakes_capture)

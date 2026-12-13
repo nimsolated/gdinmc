@@ -27,7 +27,7 @@ class EditorSessionTest {
     @Test
     void aBridgeWithTheTokenConnectsAndItsFrameReachesTheRenderThread() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
-            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN)));
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.CONNECTED);
 
             byte[] pixels = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -51,7 +51,7 @@ class EditorSessionTest {
     @Test
     void creditsGoOutOneAtATimeAndTheWindowOnlyWhenItChanges() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
-            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN)));
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.CONNECTED);
 
             session.requestFrame();
@@ -75,7 +75,7 @@ class EditorSessionTest {
     @Test
     void theBridgesTestStateIsKeptForTheTestRun() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
-            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN)));
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.CONNECTED);
 
             String state = "{\"text\":\"abc\"}";
@@ -88,9 +88,24 @@ class EditorSessionTest {
     }
 
     @Test
+    void theEditorsWindowAndMouseCaptureAreKept() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0x000a0b2cL)));
+            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+            assertEquals(0x000a0b2cL, session.editorWindow());
+
+            bridge.write(mouseMode(true));
+            waitFor(session::mouseCaptured);
+            bridge.write(mouseMode(false));
+            waitFor(() -> !session.mouseCaptured());
+            assertEquals(EditorSession.State.CONNECTED, session.state());
+        }
+    }
+
+    @Test
     void aConnectionWithoutTheTokenIsRefused() throws Exception {
         try (EditorSession session = listening(); SocketChannel stranger = connect(session)) {
-            stranger.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, "fedcba9876543210")));
+            stranger.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, "fedcba9876543210", 0)));
             assertEquals(-1, stranger.read(ByteBuffer.allocate(1)), "the stranger's connection is closed");
             assertEquals(EditorSession.State.STARTING, session.state());
         }
@@ -99,10 +114,15 @@ class EditorSessionTest {
     @Test
     void aBridgeOfAnotherProtocolVersionEndsTheSession() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
-            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION + 1, TOKEN)));
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION + 1, TOKEN, 0)));
             waitFor(() -> session.state() == EditorSession.State.ENDED);
             assertTrue(session.endReason().contains("protocol"), session.endReason());
         }
+    }
+
+    private static ByteBuffer mouseMode(boolean captured) {
+        return ByteBuffer.allocate(Messages.HEADER_BYTES + 1).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(2).put(Messages.MOUSE_MODE).put((byte) (captured ? 1 : 0)).flip();
     }
 
     private static EditorSession listening() throws IOException {

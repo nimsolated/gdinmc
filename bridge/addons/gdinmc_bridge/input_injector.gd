@@ -1,7 +1,7 @@
 extends RefCounted
 
-## Turns the mod's KEY, MOUSE_BUTTON and MOUSE_MOTION messages into input events for
-## the editor window, as if the player used the editor's own window.
+## Turns the mod's KEY, MOUSE_BUTTON, MOUSE_MOTION and MOUSE_RELATIVE messages into input
+## events for the editor window, as if the player used the editor's own window.
 
 const WHEEL_BUTTONS: Array[MouseButton] = [
 	MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT,
@@ -43,18 +43,46 @@ func mouse_button(message: Dictionary) -> void:
 	Input.parse_input_event(event)
 
 
-func mouse_motion(message: Dictionary) -> void:
-	var event := InputEventMouseMotion.new()
+func mouse_motion(message: Dictionary, captured: bool) -> void:
 	var position := Vector2(message[&"position"])
-	event.position = position
-	event.global_position = position
-	event.relative = position - _position
-	event.screen_relative = event.relative
+	var relative := position - _position
+	_position = position
+	# While Godot captures the mouse it takes only MOUSE_RELATIVE. Positions sent before the mod
+	# locked its pointer include the jump of Godot's own capture to the window's centre.
+	if not captured:
+		_parse_motion(relative, message[&"modifiers"])
+
+
+func mouse_relative(message: Dictionary, captured: bool) -> void:
+	# Sent until the mod hears that the capture ended.
+	if captured:
+		_parse_motion(Vector2(message[&"relative"]), message[&"modifiers"])
+
+
+## Releases every button the mod pressed, for when the mod can no longer.
+func release_buttons() -> void:
+	for button in range(MOUSE_BUTTON_LEFT, MOUSE_BUTTON_XBUTTON2 + 1):
+		var bit := 1 << (button - 1)
+		if _button_mask & bit:
+			_button_mask &= ~bit
+			var event := InputEventMouseButton.new()
+			event.button_index = button as MouseButton
+			event.position = _position
+			event.global_position = _position
+			event.button_mask = _button_mask
+			Input.parse_input_event(event)
+
+
+func _parse_motion(relative: Vector2, modifiers: int) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = _position
+	event.global_position = _position
+	event.relative = relative
+	event.screen_relative = relative
 	event.velocity = Input.get_last_mouse_velocity()
 	event.screen_velocity = event.velocity
 	event.button_mask = _button_mask
-	_position = position
-	_set_modifiers(event, message[&"modifiers"])
+	_set_modifiers(event, modifiers)
 	Input.parse_input_event(event)
 
 
