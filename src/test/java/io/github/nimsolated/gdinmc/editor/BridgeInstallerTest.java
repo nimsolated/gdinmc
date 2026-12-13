@@ -1,0 +1,70 @@
+package io.github.nimsolated.gdinmc.editor;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class BridgeInstallerTest {
+
+    private static final String PROJECT_FILE = "config_version=5\n\n[application]\n\nconfig/name=\"Game\"\n";
+
+    @TempDir
+    Path folder;
+
+    @Test
+    void installsTheBridgeAndEnablesIt() throws IOException {
+        Path source = bridge("plugin.cfg", "[plugin]\n", "bridge.gd", "extends EditorPlugin\n");
+        Path project = project();
+        assertFalse(BridgeInstaller.isInstalled(project));
+
+        BridgeInstaller.install(source, project);
+
+        assertTrue(BridgeInstaller.isInstalled(project));
+        assertEquals("extends EditorPlugin\n", Files.readString(project.resolve("addons/gdinmc_bridge/bridge.gd")));
+        assertEquals(PROJECT_FILE + "\n[editor_plugins]\n\nenabled=PackedStringArray(\"" + ProjectGodotFile.BRIDGE_PLUGIN + "\")\n",
+                Files.readString(project.resolve("project.godot")));
+        assertFalse(Files.exists(project.resolve("project.godot.gdinmc")));
+    }
+
+    @Test
+    void aLaterInstallReplacesOnlyWhatChangedAndRemovesWhatTheModDropped() throws IOException {
+        Path project = project();
+        BridgeInstaller.install(bridge("plugin.cfg", "[plugin]\n", "old.gd", "old\n"), project);
+        Path pluginCfg = project.resolve("addons/gdinmc_bridge/plugin.cfg");
+        FileTime untouched = FileTime.fromMillis(1_000_000);
+        Files.setLastModifiedTime(pluginCfg, untouched);
+        Files.setLastModifiedTime(project.resolve("project.godot"), untouched);
+
+        Path newer = Files.createDirectories(folder.resolve("newer"));
+        Files.writeString(newer.resolve("plugin.cfg"), "[plugin]\n");
+        Files.createDirectories(newer.resolve("sub"));
+        Files.writeString(newer.resolve("sub/new.gd"), "new\n");
+        BridgeInstaller.install(newer, project);
+
+        assertEquals(untouched, Files.getLastModifiedTime(pluginCfg), "an unchanged file is not written");
+        assertEquals(untouched, Files.getLastModifiedTime(project.resolve("project.godot")), "an enabled Bridge leaves project.godot alone");
+        assertEquals("new\n", Files.readString(project.resolve("addons/gdinmc_bridge/sub/new.gd")));
+        assertFalse(Files.exists(project.resolve("addons/gdinmc_bridge/old.gd")));
+    }
+
+    private Path bridge(String... namesAndTexts) throws IOException {
+        Path source = Files.createDirectories(folder.resolve("mod").resolve(BridgeInstaller.BRIDGE_FOLDER));
+        for (int i = 0; i < namesAndTexts.length; i += 2) {
+            Files.writeString(source.resolve(namesAndTexts[i]), namesAndTexts[i + 1]);
+        }
+        return source;
+    }
+
+    private Path project() throws IOException {
+        Path project = Files.createDirectories(folder.resolve("project"));
+        Files.writeString(project.resolve("project.godot"), PROJECT_FILE);
+        return project;
+    }
+}

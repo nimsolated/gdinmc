@@ -33,6 +33,8 @@ public final class Messages {
     public static final byte TEST_COMMAND = 106;
     /** How far the mouse moved while Godot captures it. */
     public static final byte MOUSE_RELATIVE = 107;
+    /** Asks the editor to quit as its own window's close button would, save prompt included. */
+    public static final byte QUIT_REQUEST = 108;
 
     /** A side of a frame larger than this is a broken stream, not a picture. */
     public static final int MAX_FRAME_SIDE = 16_384;
@@ -110,6 +112,10 @@ public final class Messages {
         ByteBuffer message = message(MOUSE_MOTION, 9);
         message.put((byte) motion.modifiers()).putInt(motion.x()).putInt(motion.y());
         return message.flip();
+    }
+
+    public static ByteBuffer encodeQuitRequest() {
+        return message(QUIT_REQUEST, 0).flip();
     }
 
     public static ByteBuffer encodeMouseRelative(MouseRelative motion) {

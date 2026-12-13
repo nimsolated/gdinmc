@@ -9,8 +9,12 @@ import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.Util;
@@ -18,11 +22,15 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
@@ -46,15 +54,20 @@ import org.slf4j.Logger;
  * Gradle task). It opens a flat test world by itself, runs the checks of the work in progress against a real Godot editor and closes the
  * game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
- * <p>The open key starts Godot on the sample project (the test run's own Godot from {@code gdinmc.testGodot}, on
- * {@code gdinmc.testProject}). The checks then ask the Bridge's test probe what reached the editor:
+ * <p>The run gives the test Godot ({@code gdinmc.testGodot}) a project list with the sample project ({@code gdinmc.testProject})
+ * and one whose folder is gone, then presses the open key. The checks then ask the Bridge's test probe what reached the editor:
  * <ol>
- * <li>the editor's picture and its UI are the size of Minecraft's window, and the screen pauses the world;</li>
+ * <li>the project list shows both projects ({@code 01_project_picker.png}), and opening the sample project asks to add the Bridge
+ * ({@code 02_bridge_prompt.png});</li>
+ * <li>the editor's picture and its UI are the size of Minecraft's window, the editor's window sits behind Minecraft's, and the
+ * screen pauses the world;</li>
  * <li>frames arrive as fast after the editor loses focus as before;</li>
- * <li>typed keys and characters fill the probe's text field ({@code 01_editor_input.png});</li>
+ * <li>typed keys and characters fill the probe's text field ({@code 03_editor_input.png});</li>
  * <li>F2 and Esc reach Godot instead of taking a Minecraft screenshot or closing the screen;</li>
  * <li>a click reaches Godot at the window pixel it was made at;</li>
- * <li>the Release Key closes the screen without reaching Godot, and the frames stop.</li>
+ * <li>Godot's mouse capture locks Minecraft's pointer and passes relative motion, and a resized game window resizes the editor;</li>
+ * <li>the Release Key closes the screen without reaching Godot, and the frames stop;</li>
+ * <li>the editor quits when asked, as picking another project asks it to.</li>
  * </ol>
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
@@ -88,10 +101,11 @@ public final class ScreenshotDirector {
     private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private enum Phase {
-        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, WAITING_FOR_THE_PICTURE, CHECKING_THE_SIZE, CHECKING_THE_STACKING,
+        WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, SHOWING_THE_PICKER, ADDING_THE_BRIDGE,
+        SHOWING_THE_PROMPT, WAITING_FOR_THE_PICTURE, CHECKING_THE_SIZE, CHECKING_THE_STACKING,
         COUNTING_FOCUSED_FRAMES, LOSING_FOCUS, COUNTING_UNFOCUSED_FRAMES, FOCUSING_THE_TEXT_FIELD, TYPING, SHOWING_THE_TEXT,
         PRESSING_MINECRAFT_KEYS, CLICKING, CAPTURING, MOVING_WHILE_CAPTURED, UNCAPTURING, RESIZING, CHECKING_THE_NEW_SIZE, RELEASING,
-        SCREEN_CLOSED, FINISHING, DONE
+        SCREEN_CLOSED, QUITTING, FINISHING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -141,7 +155,7 @@ public final class ScreenshotDirector {
         }
         ticksInPhase++;
         EditorSession session = EditorSessions.current();
-        if (session != null && session.state() == EditorSession.State.ENDED && phase.compareTo(Phase.FINISHING) < 0) {
+        if (session != null && session.state() == EditorSession.State.ENDED && phase.compareTo(Phase.QUITTING) < 0) {
             throw failed("The editor connection ended: " + session.endReason());
         }
         switch (phase) {
@@ -160,9 +174,35 @@ public final class ScreenshotDirector {
                 if (ticksInPhase == 1) {
                     setUpTheScene(minecraft);
                 } else if (ticksInPhase >= TICKS_TO_SETTLE_IN_THE_WORLD) {
-                    ClientConfig.GODOT_EXECUTABLE.set(System.getProperty("gdinmc.testGodot"));
-                    ClientConfig.PROJECT_PATH.set(System.getProperty("gdinmc.testProject"));
+                    Path godot = Path.of(System.getProperty("gdinmc.testGodot"));
+                    ClientConfig.GODOT_EXECUTABLE.set(godot.toString());
+                    writeProjectList(godot);
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.PICKING_THE_PROJECT);
+                }
+            }
+            case PICKING_THE_PROJECT -> {
+                if (waitUntil(minecraft.screen instanceof ProjectPickerScreen, "the project picker")) {
+                    enter(Phase.SHOWING_THE_PICKER);
+                }
+            }
+            case SHOWING_THE_PICKER -> {
+                if (shotSaved("01_project_picker.png")) {
+                    ((ProjectPickerScreen) minecraft.screen).open(testProject());
+                    enter(Phase.ADDING_THE_BRIDGE);
+                }
+            }
+            case ADDING_THE_BRIDGE -> {
+                // The test project is copied without the Bridge, so GDinMC asks before adding it.
+                if (waitUntil(minecraft.screen instanceof ConfirmScreen, "the prompt to add the Bridge")) {
+                    enter(Phase.SHOWING_THE_PROMPT);
+                }
+            }
+            case SHOWING_THE_PROMPT -> {
+                if (shotSaved("02_bridge_prompt.png")) {
+                    Component yes = Component.translatable("gdinmc.install.yes");
+                    minecraft.screen.children().stream().filter(child -> child instanceof Button button && button.getMessage().equals(yes))
+                            .findFirst().map(Button.class::cast).orElseThrow(() -> failed("The prompt has no button to add the Bridge")).onPress();
                     enter(Phase.WAITING_FOR_THE_PICTURE);
                 }
             }
@@ -243,9 +283,7 @@ public final class ScreenshotDirector {
                 }
             }
             case SHOWING_THE_TEXT -> {
-                if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
-                    pendingShot = "01_editor_input.png";
-                } else if (ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null) {
+                if (shotSaved("03_editor_input.png")) {
                     enter(Phase.PRESSING_MINECRAFT_KEYS);
                 }
             }
@@ -339,8 +377,18 @@ public final class ScreenshotDirector {
                         throw failed("%d frames arrived while the Editor Screen was closed".formatted(extraFrames));
                     }
                     LOGGER.info("[screenshots] {} frames arrived while the Editor Screen was closed", extraFrames);
-                    session.stopEditorForTestRun();
+                    // What picking another project does: the editor quits as if its close button was pressed.
+                    session.requestQuit();
+                    enter(Phase.QUITTING);
+                }
+            }
+            case QUITTING -> {
+                if (session.state() == EditorSession.State.ENDED) {
+                    LOGGER.info("[screenshots] The editor quit when asked: {}", session.endReason());
                     enter(Phase.FINISHING);
+                } else if (ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
+                    session.stopEditorForTestRun();
+                    throw failed("The editor did not quit when asked");
                 }
             }
             case FINISHING -> {
@@ -453,10 +501,42 @@ public final class ScreenshotDirector {
         return GLFW.glfwGetInputMode(minecraft.getWindow().getWindow(), GLFW.GLFW_CURSOR);
     }
 
+    /** Asks for a picture once the phase has settled, and tells when it is saved. */
+    private static boolean shotSaved(String name) {
+        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
+            pendingShot = name;
+        }
+        return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
+    }
+
+    private static Path testProject() {
+        return Path.of(System.getProperty("gdinmc.testProject"));
+    }
+
+    /** The test Godot's own project list, as its Project Manager writes it: the test project and one whose folder is gone. */
+    private static void writeProjectList(Path godot) {
+        Path list = GodotProjects.listFile(godot, Path.of(System.getProperty("user.home")));
+        // Never the player's own list: the test Godot keeps its list next to it.
+        if (!list.startsWith(godot.toAbsolutePath().getParent())) {
+            throw failed("The test Godot is not self-contained, so its project list would be " + list);
+        }
+        StringBuilder text = new StringBuilder();
+        for (Path project : List.of(testProject(), testProject().resolveSibling("gone-project"))) {
+            text.append('[').append(project.toAbsolutePath().toString().replace('\\', '/')).append("]\n\nfavorite=false\n\n");
+        }
+        try {
+            Files.createDirectories(list.getParent());
+            Files.writeString(list, text);
+        } catch (IOException e) {
+            throw failed("Could not write the test Godot's project list: " + e);
+        }
+    }
+
     /** Whether {@code condition} holds yet, failing the run once Godot has had its time. */
     private static boolean waitUntil(boolean condition, String what) {
         if (!condition && ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
-            throw failed("Waited in vain for " + what);
+            Screen screen = Minecraft.getInstance().screen;
+            throw failed("Waited in vain for " + what + ", the screen is " + (screen == null ? "none" : screen.getClass().getSimpleName()));
         }
         return condition;
     }

@@ -11,13 +11,17 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
 
 ## Setup
 
-1. Copy `bridge/addons/gdinmc_bridge/` into your Godot project's `addons/` folder and enable "GDinMC Bridge" in Project
-   Settings, Plugins. It does nothing when you open the project normally. Copy it again after you update GDinMC: the mod
-   refuses an older Bridge and names both protocol versions.
-2. In Minecraft, open Mods, GDinMC, Config and set the Godot executable and the project folder.
-3. In a world, press `G` to open the editor. Every key and mouse button goes to Godot, `Esc` and the F keys included, except the
-   Release Key, Right Ctrl by default, which leaves the Editor Screen. Godot keeps running. Both keys can be changed in Controls,
-   GDinMC.
+1. In Minecraft, open Mods, GDinMC, Config and set the Godot executable. If it is missing or older than 4.8, `G` says so and
+   offers to open the config.
+2. In a world, press `G`. GDinMC lists the projects in Godot's own project list, the one its Project Manager shows. Add a
+   project there first if it is missing.
+3. Pick a project and press Open. The first time, GDinMC asks to add its Bridge: it copies `addons/gdinmc_bridge/` into the
+   project and enables it in `project.godot`. That is the only change GDinMC makes to a project, and the Bridge does nothing
+   when you open the project in Godot yourself. Later opens update the Bridge's files when GDinMC has newer ones.
+4. Every key and mouse button goes to Godot, `Esc` and the F keys included, except the Release Key, Right Ctrl by default,
+   which leaves the Editor Screen. Godot keeps running, and `G` goes back into it. `Shift+G` opens the project list again:
+   picking another project quits the editor first, with Godot's own prompt about unsaved work. Both keys can be changed in
+   Controls, GDinMC.
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. When Godot captures the mouse, as its 3D
 freelook does while you hold the right button, Minecraft hides its pointer and passes the movement on. When Minecraft closes,
@@ -57,15 +61,23 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 ./gradlew runClientShots
 ```
 
-Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings there, and copies the Bridge's sample project to
-`runs/shots/project/`. It then starts the client in its own game folder (`runs/shots`), opens a flat test world, presses `G`
-and runs the checks in `ScreenshotDirector`: the picture's size, the editor window behind the game's, the frame rate after the
-editor loses focus, typing, clicks, Godot's mouse capture, a resize of the game window and the Release Key. The Bridge's test
-probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge that Godot captures
-the mouse, because a real capture would take your pointer; CI captures for real. It saves the pictures to `runs/shots/screenshots/` and closes the
-game and the editor. Godot's output goes to `runs/shots/gdinmc/godot.log`. The run opens a game window and a Godot window for
-about a minute, and it is silent. Nothing in it happens unless the game is started with `-Dgdinmc.screenshots=true`, which only
-this task sets. CI runs it in the `client` job on a virtual display.
+Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
+project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
+flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G` and check:
+
+- the project list and the prompt to add the Bridge;
+- the picture's size, and the editor window behind the game's;
+- the frame rate after the editor loses focus;
+- typing, clicks, `F2` and `Esc`;
+- Godot's mouse capture and a resize of the game window;
+- the Release Key, no frames while the Editor Screen is closed, and the editor quitting when asked.
+
+The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
+that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.
+
+The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/gdinmc/godot.log`. The run opens a game window
+and a Godot window for about a minute and a half, and it is silent. Nothing in it happens unless the game is started with
+`-Dgdinmc.screenshots=true`, which only this task sets. CI runs it in the `client` job on a virtual display.
 
 ## Run
 

@@ -62,6 +62,7 @@ public final class EditorSession implements AutoCloseable {
     private volatile boolean mouseCaptured;
     private volatile long editorWindow;
     private @Nullable Process process;
+    private @Nullable Path project;
 
     /** Only the reader thread touches this. */
     private @Nullable ByteBuffer backBuffer;
@@ -92,6 +93,7 @@ public final class EditorSession implements AutoCloseable {
         new SecureRandom().nextBytes(secret);
         EditorSession session = new EditorSession(HexFormat.of().formatHex(secret));
         try {
+            session.project = project;
             session.process = GodotLauncher.launch(godotExecutable, project, session.port(), session.token, logFile, testRun);
         } catch (IOException e) {
             session.close();
@@ -110,6 +112,16 @@ public final class EditorSession implements AutoCloseable {
         // A connection to a Godot that outlives Minecraft must not keep the game's process alive.
         reader.setDaemon(true);
         reader.start();
+    }
+
+    /** The project folder the editor opened. */
+    public @Nullable Path project() {
+        return project;
+    }
+
+    /** Asks the editor to quit. It asks the player about unsaved work first, and the player may say no. */
+    public void requestQuit() {
+        send(Messages.encodeQuitRequest());
     }
 
     public State state() {

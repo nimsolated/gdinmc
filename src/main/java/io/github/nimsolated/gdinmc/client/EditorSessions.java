@@ -5,6 +5,17 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import com.mojang.blaze3d.platform.Window;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.editor.BridgeInstaller;
+import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.editor.GodotProjects.Project;
+import io.github.nimsolated.gdinmc.editor.GodotVersion;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,7 +31,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-/** Holds the client's one Editor Process and opens the Editor Screen on it when the open key is pressed. */
+/** Holds the client's one Editor Process, opens the Editor Screen on it and switches projects. */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class EditorSessions {
 
@@ -32,6 +43,11 @@ public final class EditorSessions {
     private static @Nullable EditorTexture texture;
     /** The session whose editor window Minecraft already took focus back from. */
     private static @Nullable EditorSession focusTakenBackFrom;
+    /** The project to open once the current editor has quit. */
+    private static @Nullable Project pendingProject;
+    /** The Godot executable checked last and its version, so --version runs once per executable. */
+    private static @Nullable Path checkedGodot;
+    private static @Nullable GodotVersion checkedVersion;
 
     private EditorSessions() {
     }
@@ -45,12 +61,19 @@ public final class EditorSessions {
         Minecraft minecraft = Minecraft.getInstance();
         while (KeyMappings.OPEN_EDITOR.consumeClick()) {
             if (minecraft.screen == null && minecraft.level != null) {
-                openEditor(minecraft);
+                openEditor(minecraft, Screen.hasShiftDown());
             }
         }
         EditorSession session = current;
         if (session != null && session.state() == EditorSession.State.CONNECTED) {
             followMinecraftsWindow(minecraft, session);
+        } else if (session != null && session.state() == EditorSession.State.ENDED && pendingProject != null) {
+            Project project = pendingProject;
+            pendingProject = null;
+            Path godot = godotExecutable();
+            if (godot != null) {
+                startWithBridge(minecraft, godot, project);
+            }
         }
     }
 
@@ -71,37 +94,145 @@ public final class EditorSessions {
         }
     }
 
-    static void openEditor(Minecraft minecraft) {
-        if (current == null || current.state() == EditorSession.State.ENDED) {
-            current = startSession(minecraft);
-            if (current == null) {
-                return;
+    /** {@code G}: back into the running editor, or the project picker. With Shift: the picker, to switch projects. */
+    static void openEditor(Minecraft minecraft, boolean pickProject) {
+        EditorSession session = current;
+        if (!pickProject && session != null && session.state() != EditorSession.State.ENDED) {
+            minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+            return;
+        }
+        Path godot = godotExecutable();
+        if (godot == null || !Files.isRegularFile(godot)) {
+            showSetup(minecraft, godot == null ? Component.translatable("gdinmc.setup.no_godot")
+                    : Component.translatable("gdinmc.setup.not_found", godot.toString()));
+        } else if (godot.equals(checkedGodot)) {
+            afterGodotCheck(minecraft, godot, checkedVersion);
+        } else {
+            // Godot answers --version in a fraction of a second, but a first start of a new download can take longer.
+            CompletableFuture.supplyAsync(() -> version(godot)).thenAcceptAsync(version -> {
+                checkedGodot = godot;
+                checkedVersion = version;
+                afterGodotCheck(minecraft, godot, version);
+            }, minecraft).exceptionally(e -> {
+                LOGGER.error("Could not open the project list", e);
+                return null;
+            });
+        }
+    }
+
+    /** The Editor Screen closed. Unless its editor is quitting for the switch, the player turned the switch down, for example at Godot's save prompt. */
+    static void editorScreenClosed(EditorSession session) {
+        if (session == current && session.state() != EditorSession.State.ENDED) {
+            pendingProject = null;
+        }
+    }
+
+    private static void afterGodotCheck(Minecraft minecraft, Path godot, @Nullable GodotVersion version) {
+        if (version == null) {
+            showSetup(minecraft, Component.translatable("gdinmc.setup.not_godot", godot.toString()));
+        } else if (!version.isSupported()) {
+            showSetup(minecraft, Component.translatable("gdinmc.setup.too_old", version.toString()));
+        } else {
+            minecraft.setScreen(new ProjectPickerScreen(projects(godot), project -> openProject(minecraft, godot, project)));
+        }
+    }
+
+    private static void openProject(Minecraft minecraft, Path godot, Project project) {
+        EditorSession session = current;
+        if (session == null || session.state() == EditorSession.State.ENDED) {
+            startWithBridge(minecraft, godot, project);
+            return;
+        }
+        if (!project.path().equals(session.project())) {
+            // The next project starts once this editor has quit. The Editor Screen shows Godot's save prompt meanwhile.
+            pendingProject = project;
+            session.requestQuit();
+        }
+        minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+    }
+
+    /** The only change GDinMC makes to a project, so the player agrees to it once per project. */
+    private static void startWithBridge(Minecraft minecraft, Path godot, Project project) {
+        if (BridgeInstaller.isInstalled(project.path())) {
+            start(minecraft, godot, project.path());
+            return;
+        }
+        minecraft.setScreen(new ConfirmScreen(yes -> {
+            if (yes) {
+                start(minecraft, godot, project.path());
+            } else {
+                minecraft.setScreen(null);
             }
+        }, Component.translatable("gdinmc.install.title", project.name()), Component.translatable("gdinmc.install.message"),
+                Component.translatable("gdinmc.install.yes"), CommonComponents.GUI_CANCEL));
+    }
+
+    private static void start(Minecraft minecraft, Path godot, Path project) {
+        try {
+            // Also brings an older copy up to date, so the two sides speak the same protocol.
+            BridgeInstaller.install(bridgeSource(), project);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("The GDinMC Bridge could not be added to {}", project, e);
+            minecraft.setScreen(null);
+            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.install_failed", String.valueOf(e.getMessage())));
+            return;
+        }
+        try {
+            current = EditorSession.start(godot, project, minecraft.gameDirectory.toPath().resolve("gdinmc").resolve("godot.log"), TEST_RUN);
+        } catch (IOException e) {
+            LOGGER.error("Godot could not start", e);
+            minecraft.setScreen(null);
+            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.start_failed", e.getMessage()));
+            return;
         }
         minecraft.setScreen(new EditorScreen(current, texture(minecraft)));
     }
 
-    private static @Nullable EditorSession startSession(Minecraft minecraft) {
-        Path godot;
-        Path project;
+    private static void showSetup(Minecraft minecraft, Component reason) {
+        minecraft.setScreen(new ConfirmScreen(openConfig -> {
+            minecraft.setScreen(null);
+            if (openConfig) {
+                ModList.get().getModContainerById(ModIdentity.MOD_ID).ifPresent(container -> container
+                        .getCustomExtension(IConfigScreenFactory.class)
+                        .ifPresent(factory -> minecraft.setScreen(factory.createScreen(container, null))));
+            }
+        }, Component.translatable("gdinmc.setup.title"), reason, Component.translatable("gdinmc.setup.open_config"),
+                CommonComponents.GUI_CANCEL));
+    }
+
+    private static @Nullable Path godotExecutable() {
+        String configured = ClientConfig.GODOT_EXECUTABLE.get();
         try {
-            godot = Path.of(ClientConfig.GODOT_EXECUTABLE.get());
-            project = Path.of(ClientConfig.PROJECT_PATH.get());
+            return configured.isBlank() ? null : Path.of(configured);
         } catch (InvalidPathException e) {
-            godot = null;
-            project = null;
-        }
-        if (godot == null || project == null || !Files.isRegularFile(godot) || !Files.isRegularFile(project.resolve("project.godot"))) {
-            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.not_configured"));
             return null;
         }
+    }
+
+    private static @Nullable GodotVersion version(Path godot) {
         try {
-            return EditorSession.start(godot, project, minecraft.gameDirectory.toPath().resolve("gdinmc").resolve("godot.log"), TEST_RUN);
+            return GodotVersion.of(godot);
         } catch (IOException e) {
-            LOGGER.error("Godot could not start", e);
-            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.start_failed", e.getMessage()));
+            LOGGER.warn("Could not run {} --version", godot, e);
             return null;
         }
+    }
+
+    private static List<Project> projects(Path godot) {
+        // shortcut: other systems keep the list elsewhere (~/.local/share/godot on Linux); add them when GDinMC supports them.
+        String appData = System.getenv("APPDATA");
+        Path listFile = GodotProjects.listFile(godot, Path.of(appData == null ? System.getProperty("user.home") : appData));
+        try {
+            return GodotProjects.read(listFile);
+        } catch (IOException e) {
+            LOGGER.warn("Could not read Godot's project list {}", listFile, e);
+            return List.of();
+        }
+    }
+
+    /** The mod's own copy of the Bridge, inside its jar. */
+    private static Path bridgeSource() {
+        return ModList.get().getModFileById(ModIdentity.MOD_ID).getFile().findResource(BridgeInstaller.BRIDGE_FOLDER);
     }
 
     private static EditorTexture texture(Minecraft minecraft) {
