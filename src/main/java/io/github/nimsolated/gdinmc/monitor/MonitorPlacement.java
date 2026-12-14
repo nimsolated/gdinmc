@@ -16,6 +16,12 @@ public final class MonitorPlacement {
      * view's width at Minecraft's default field of view.
      */
     public static final double DEFAULT_WIDTH = 2.5;
+    /** The widths and distances GDinMC's config allows, and the server holds other players' monitors to. */
+    public static final double MIN_WIDTH = 0.5;
+    public static final double MAX_WIDTH = 8.0;
+    /** Closer than a block, the panel would sit inside the player in third person. */
+    public static final double MIN_DISTANCE = 1.0;
+    public static final double MAX_DISTANCE = 8.0;
     /** How far the player may look away, in degrees, before the panel swings back in front. */
     public static final double FOLLOW_ANGLE = 60.0;
     /** The share of the remaining angle the swing covers each tick, so it ends in about a third of a second. */

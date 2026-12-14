@@ -56,6 +56,17 @@ resize arrows over splitters. Godot's wait and help pointers show as the arrow.
 
 Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZERTY, `Ctrl+Z` is the key labelled Z.
 
+## Watching
+
+`J`, Watch Other Player's Editor Monitor in Controls, lets the players near you see your Editor Monitor. It is off each time you
+join a world or a server, and the action bar says when it turns on or off. The server needs GDinMC too. On a server without it,
+`J` says so and nothing is sent.
+
+Players with GDinMC within 16 blocks of you, in the same dimension, see your monitor where it floats in front of you, also while
+you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a spectator or invisible.
+Blocks hide other players' monitors. Viewers cannot control your editor. In this version a Viewer sees a dark panel without the
+editor's picture.
+
 ## Layout
 
 - `src/main/`: the mod.
@@ -91,11 +102,17 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
-and closes the game.
+until the editor's picture fills the Editor Screen. Then it checks Watching:
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
-now. The checks of milestones 1 and 2 and of the work merged after them are in the file's git history and come back when that work
+- With the monitor out, `J` turns Watching on, and the integrated server gets the monitor's direction through the real payload.
+- The server's direction follows the monitor's swing. It is gone while `H` hides the monitor, it stays in Focus, and `J` takes
+  it away again.
+- A second player, added on the client with their monitor fed in by hand, shows a dark panel in the middle of
+  `01_watched_panel.png`. A stone block between the camera and the panel hides it in `02_watched_panel_behind_block.png`.
+
+Last it opens the Editor Screen, asks the editor to quit, checks that the screen reports a normal close, and closes the game.
+
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 and 2 and of the work merged after them are in the file's git history and come back when that work
 changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
