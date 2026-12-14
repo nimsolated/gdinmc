@@ -35,7 +35,6 @@ public final class Watching {
     /** The server asked for a picture: a Viewer is near. */
     private static boolean credit;
     private static PictureEncoder encoder = new PictureEncoder();
-    private static int picturesSent;
     /** The server forgets the list at logout, so it goes again after each join. */
     private static List<? extends String> allowedSent = List.of();
     /** The server's count of Viewers, as the sign draws it. */
@@ -58,11 +57,6 @@ public final class Watching {
     /** The server's count of the Viewers who see the monitor, on the client thread. */
     public static void watchers(int count) {
         watchers = Integer.toString(count);
-    }
-
-    /** Pictures sent since the game started. For the client test run. */
-    static int picturesSent() {
-        return picturesSent;
     }
 
     @SubscribeEvent
@@ -152,7 +146,6 @@ public final class Watching {
                 if (credit && lastSent.visible() && current == encoder) {
                     PacketDistributor.sendToServer(new MonitorPicturePayload(picture.jpeg()));
                     credit = false;
-                    picturesSent++;
                 }
             });
         }
