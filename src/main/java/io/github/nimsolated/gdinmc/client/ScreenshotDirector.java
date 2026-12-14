@@ -520,7 +520,7 @@ public final class ScreenshotDirector {
         WatchedMonitors.picture(WATCHED_OWNER, PictureEncoder.writeJpeg(copy[0], new PictureSize(size[0], size[1]), PictureQuality.FLOOR));
     }
 
-    /** The integrated server passes payloads as objects, so only this runs the codecs a real server uses. */
+    /** The run sends no picture, credit or confirmation, and feeds the second player's payloads in by hand, so this runs their codecs. */
     private static void checkTheCodecs(Minecraft minecraft) {
         UUID owner = WATCHED_OWNER;
         byte[] jpeg = encoded.jpeg();

@@ -119,8 +119,8 @@ until the editor's picture fills the Editor Screen. Then it checks Watching:
 - That JPEG, fed in as the second player's picture, shows on the front of their panel, seen over their shoulder, at its size in
   `03_watched_picture.png`. Junk behind
   a JPEG marker, a cut-off JPEG and a JPEG larger than 640x360 leave that size as it is.
-- Every Watching payload comes back unchanged through its codec, which neither writes nor reads a JPEG over 32 KB. The
-  integrated server passes payloads as objects, so the run calls the codecs itself.
+- Every Watching payload comes back unchanged through its codec, which neither writes nor reads a JPEG over 32 KB. The run
+  sends no picture, credit or confirmation, and feeds the second player's payloads in by hand, so it calls the codecs itself.
 
 Last it opens the Editor Screen, asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 
