@@ -1,16 +1,23 @@
 package io.github.nimsolated.gdinmc.client;
 
-import com.mojang.blaze3d.platform.Window;
+import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
@@ -19,13 +26,17 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -38,6 +49,8 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.network.connection.ConnectionType;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -47,12 +60,11 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture fills the window. Then it checks the smaller picture at rest: with the Editor Monitor out and at rest the editor sends
- * half-size pictures, the pointer maps onto the editor's full-size window, and with Focus the pictures are full size again. It takes a
- * picture of each, logs the frames a second at rest with Minecraft's frame limit and vsync off, asks the editor to quit and checks that
- * the connection ends with a normal close. The checks of milestone 1, and the input calls they use, are in the git history of this file
- * and come back with the next check, as do the questions they asked the Bridge's test probe, in the history of the mod and the Bridge.
- * They are the project picker and Bridge prompt pictures, the picture's
+ * editor's picture fills the window. Then it shows a second player's panel as the server would, in Focus and out of it, and checks that
+ * the window's middle row crosses the panel's Focus frame only in Focus, and it puts the two state payloads through their codecs. Last it
+ * opens the Editor Screen again, asks the editor to quit and checks that the connection ends with a normal close. The checks of
+ * milestone 1, and the questions to the Bridge's test probe and the input calls they use, are in the git history of this file and come
+ * back with the next check that needs them: the project picker and Bridge prompt pictures, the picture's
  * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
  * Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed. The
  * checks of the work merged after milestone 2 are there too: the picture of a change on an idle editor, Godot's pointer shapes on
@@ -77,26 +89,33 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    /** The picture waits until the view has surely been drawn with this phase's camera. */
     private static final int TICKS_BEFORE_THE_SHOT = 20;
-    /** Minecraft's frame limit that means none. */
-    private static final int NO_FRAME_LIMIT = 260;
-    private static final int TICKS_BEFORE_THE_COUNT = 20;
-    private static final int TICKS_TO_COUNT_FRAMES = 100;
-    /** How far, in window pixels, the editor pixel under the middle of the panel may be from the middle of the editor's window. */
-    private static final int MIDDLE_TOLERANCE = 4;
+    /** North, toward negative z. */
+    private static final float YAW = 180f;
+    /** The second player stands this many blocks ahead, with their monitor floating toward the camera. */
+    private static final double WATCHED_OWNER_AHEAD = 5.0;
+    private static final UUID WATCHED_OWNER = new UUID(0x6764696e6d63L, 1L);
+    /** A yaw of 0 faces south, back toward the camera, which sees the panel's dark back. */
+    private static final MonitorState WATCHED_STATE = new MonitorState(0, MonitorPlacement.DEFAULT_WIDTH,
+            MonitorPlacement.DEFAULT_DISTANCE);
+    /** How far a pixel's channel may be from the colour looked for. */
+    private static final int COLOUR_TOLERANCE = 8;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        RESTING, SHOWING_REST, COUNTING_AT_REST, FOCUSING, SHOWING_FOCUS, QUITTING, DONE
+        SHOWING_A_PANEL_IN_FOCUS, SHOWING_A_PANEL_OUT_OF_FOCUS, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
-    /** The picture to save after this frame, if any. */
-    private static String pendingShot;
-    private static long framesAtCountStart;
-    private static long countStartedAt;
+    private static @Nullable String pendingShot;
+    /** The window's centre pixel in the last picture, as {@link NativeImage} gives it: alpha, blue, green, red. */
+    private static int centrePixel;
+    /** The pixels of the Focus frame's colour in the last picture's middle row. */
+    private static int framePixels;
+    private static @Nullable RemotePlayer watchedOwner;
 
     private ScreenshotDirector() {
     }
@@ -177,64 +196,48 @@ public final class ScreenshotDirector {
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    // The Editor Screen would cover the world, and the crosshair the window's middle.
                     minecraft.setScreen(null);
-                    // Level, so the middle of the view meets the middle of the panel.
-                    minecraft.player.setXRot(0f);
-                    minecraft.player.xRotO = 0f;
-                    EditorMonitor.show(minecraft);
-                    enter(Phase.RESTING);
+                    minecraft.options.hideGui = true;
+                    addWatchedOwner(minecraft);
+                    enter(Phase.SHOWING_A_PANEL_IN_FOCUS);
                 }
             }
-            case RESTING -> {
-                if (waitUntil(minecraft.screen == null && halfOfTheWindow(minecraft, session.latestFrameSize())
-                        && session.latestFrameHasMoreThanOneColour(), "a half-size picture on the monitor at rest")) {
-                    checkTheMiddleMapsToTheMiddle(minecraft);
-                    enter(Phase.SHOWING_REST);
-                }
-            }
-            case SHOWING_REST -> {
-                if (shotSaved("01_monitor_at_rest.png")) {
-                    // The count is of the editor's pace, so Minecraft's must not hold it down.
-                    minecraft.options.enableVsync().set(false);
-                    minecraft.options.framerateLimit().set(NO_FRAME_LIMIT);
-                    enter(Phase.COUNTING_AT_REST);
-                }
-            }
-            case COUNTING_AT_REST -> {
-                if (ticksInPhase == TICKS_BEFORE_THE_COUNT) {
-                    framesAtCountStart = session.framesReceived();
-                    countStartedAt = System.nanoTime();
-                } else if (ticksInPhase == TICKS_BEFORE_THE_COUNT + TICKS_TO_COUNT_FRAMES) {
-                    double seconds = (System.nanoTime() - countStartedAt) / 1e9;
-                    Window window = minecraft.getWindow();
-                    LOGGER.info("[screenshots] At rest at {}x{}, {} frames a second came at {}", window.getWidth(), window.getHeight(),
-                            "%.1f".formatted((session.framesReceived() - framesAtCountStart) / seconds), session.latestFrameSize());
-                    if (!halfOfTheWindow(minecraft, session.latestFrameSize())) {
-                        throw failed("The monitor at rest got a picture at " + session.latestFrameSize());
+            case SHOWING_A_PANEL_IN_FOCUS -> {
+                if (shotSaved("01_watched_panel_in_focus.png")) {
+                    if (EditorMonitor.isOut() || !isColour(centrePixel, EditorMonitor.FACE_COLOUR) || framePixels == 0) {
+                        throw failed("The window's middle row must cross the second player's dark panel and its Focus frame: own monitor "
+                                + "out %s, centre pixel %08x, %d frame pixels".formatted(EditorMonitor.isOut(), centrePixel, framePixels));
                     }
-                    // G with the monitor out gives it Focus.
+                    LOGGER.info("[screenshots] In Focus, the window's middle row crosses {} pixels of the panel's frame", framePixels);
+                    WatchedMonitors.shown(WATCHED_OWNER, WATCHED_STATE);
+                    enter(Phase.SHOWING_A_PANEL_OUT_OF_FOCUS);
+                }
+            }
+            case SHOWING_A_PANEL_OUT_OF_FOCUS -> {
+                if (shotSaved("02_watched_panel_out_of_focus.png")) {
+                    if (!isColour(centrePixel, EditorMonitor.FACE_COLOUR) || framePixels != 0) {
+                        throw failed("Out of Focus the panel must have no frame: centre pixel %08x, %d frame pixels".formatted(centrePixel,
+                                framePixels));
+                    }
+                    LOGGER.info("[screenshots] Out of Focus, the panel has no frame");
+                    checkTheCodecs(minecraft);
+                    WatchedMonitors.hidden(WATCHED_OWNER);
+                    minecraft.level.removeEntity(watchedOwner.getId(), Entity.RemovalReason.DISCARDED);
+                    minecraft.options.hideGui = false;
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUSING);
+                    enter(Phase.OPENING_THE_EDITOR_SCREEN);
                 }
             }
-            case FOCUSING -> {
-                if (waitUntil(minecraft.screen instanceof MonitorFocusScreen && fitsTheWindow(minecraft, session.latestFrameSize()),
-                        "a full-size picture in Focus")) {
-                    enter(Phase.SHOWING_FOCUS);
-                }
-            }
-            case SHOWING_FOCUS -> {
-                if (shotSaved("02_monitor_focus.png")) {
-                    if (!fitsTheWindow(minecraft, session.latestFrameSize())) {
-                        throw failed("Focus got a picture at " + session.latestFrameSize());
-                    }
+            case OPENING_THE_EDITOR_SCREEN -> {
+                if (waitUntil(minecraft.screen != null && minecraft.screen.getClass() == EditorScreen.class, "G to open the Editor Screen")) {
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
             }
             case QUITTING -> {
                 if (session.state() == EditorSession.State.ENDED) {
-                    // Focus is open, so the mod's frame credits may be unread when Godot exits.
+                    // The Editor Screen is open, so the mod's frame credits may be unread when Godot exits.
                     if (!"The editor closed".equals(session.endReason())) {
                         throw failed("The editor quit when asked, but the connection ended with: " + session.endReason());
                     }
@@ -248,6 +251,94 @@ public final class ScreenshotDirector {
             }
             case DONE -> {
             }
+        }
+    }
+
+    /** Before each frame the camera is set again, so the real mouse cannot turn the player during the checks. */
+    @SubscribeEvent
+    public static void onRenderFramePre(RenderFrameEvent.Pre event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!ENABLED || minecraft.player == null || phase.compareTo(Phase.SETTLING_IN_THE_WORLD) < 0 || phase == Phase.DONE) {
+            return;
+        }
+        minecraft.player.setYRot(YAW);
+        minecraft.player.setXRot(0f);
+        minecraft.player.yRotO = YAW;
+        minecraft.player.xRotO = 0f;
+        minecraft.player.yHeadRot = YAW;
+        minecraft.player.yHeadRotO = YAW;
+        minecraft.player.yBodyRot = YAW;
+        minecraft.player.yBodyRotO = YAW;
+    }
+
+    /** Saves the asked-for picture and keeps its centre pixel and the frame pixels in its middle row. */
+    @SubscribeEvent
+    public static void onRenderFrame(RenderFrameEvent.Post event) {
+        if (!ENABLED || pendingShot == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        try (NativeImage image = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+            int middle = image.getHeight() / 2;
+            centrePixel = image.getPixelRGBA(image.getWidth() / 2, middle);
+            framePixels = 0;
+            for (int x = 0; x < image.getWidth(); x++) {
+                if (isColour(image.getPixelRGBA(x, middle), WatchedMonitors.FOCUS_FRAME_COLOUR)) {
+                    framePixels++;
+                }
+            }
+            Path file = minecraft.gameDirectory.toPath().resolve("screenshots").resolve(pendingShot);
+            Files.createDirectories(file.getParent());
+            image.writeToFile(file);
+            LOGGER.info("[screenshots] Saved {}", file.getFileName());
+        } catch (IOException e) {
+            throw failed("Could not save " + pendingShot + ": " + e);
+        }
+        pendingShot = null;
+    }
+
+    /** Asks for a picture once the phase has settled, and tells when it is saved. */
+    private static boolean shotSaved(String name) {
+        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
+            pendingShot = name;
+        }
+        return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
+    }
+
+    /** Whether a pixel as {@link NativeImage} gives it, alpha, blue, green, red, is near an ARGB colour. */
+    private static boolean isColour(int abgr, int argb) {
+        return Math.abs((abgr & 0xFF) - (argb >> 16 & 0xFF)) <= COLOUR_TOLERANCE
+                && Math.abs((abgr >> 8 & 0xFF) - (argb >> 8 & 0xFF)) <= COLOUR_TOLERANCE
+                && Math.abs((abgr >> 16 & 0xFF) - (argb & 0xFF)) <= COLOUR_TOLERANCE;
+    }
+
+    /** A second player ahead, whose monitor floats toward the camera in Focus, as the server would announce it. */
+    private static void addWatchedOwner(Minecraft minecraft) {
+        RemotePlayer owner = new RemotePlayer(minecraft.level, new GameProfile(WATCHED_OWNER, "Owner"));
+        owner.moveTo(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ() - WATCHED_OWNER_AHEAD, 0f, 0f);
+        minecraft.level.addEntity(owner);
+        watchedOwner = owner;
+        WatchedMonitors.shown(WATCHED_OWNER, new MonitorState(WATCHED_STATE.anchorYaw(), WATCHED_STATE.width(), WATCHED_STATE.distance(),
+                true));
+    }
+
+    private static void checkTheCodecs(Minecraft minecraft) {
+        roundTrip(minecraft, MonitorStatePayload.CODEC, new MonitorStatePayload(true, 12.5, 2.5, 2.0, true));
+        roundTrip(minecraft, WatchedMonitorPayload.CODEC, WatchedMonitorPayload.shown(WATCHED_OWNER, new MonitorState(-30, 3, 4, true)));
+        LOGGER.info("[screenshots] Both state payloads came back through their codecs with Focus");
+    }
+
+    private static <T> void roundTrip(Minecraft minecraft, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, T payload) {
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), minecraft.level.registryAccess(),
+                ConnectionType.NEOFORGE);
+        try {
+            codec.encode(buffer, payload);
+            T back = codec.decode(buffer);
+            if (!payload.equals(back) || buffer.readableBytes() != 0) {
+                throw failed("%s changed through its codec into %s".formatted(payload, back));
+            }
+        } finally {
+            buffer.release();
         }
     }
 
@@ -283,44 +374,6 @@ public final class ScreenshotDirector {
     /** The Bridge placed the editor window at Minecraft's size, so the picture covers the window 1:1. */
     private static boolean fitsTheWindow(Minecraft minecraft, FrameSize size) {
         return size != null && size.width() == minecraft.getWindow().getWidth() && size.height() == minecraft.getWindow().getHeight();
-    }
-
-    private static boolean halfOfTheWindow(Minecraft minecraft, FrameSize size) {
-        return size != null && size.width() == minecraft.getWindow().getWidth() / 2
-                && size.height() == minecraft.getWindow().getHeight() / 2;
-    }
-
-    /** The pointer goes to the editor's full-size window, whatever size the picture on the panel is. */
-    private static void checkTheMiddleMapsToTheMiddle(Minecraft minecraft) {
-        Window window = minecraft.getWindow();
-        int middleX = window.getWidth() / 2;
-        int middleY = window.getHeight() / 2;
-        int[] editor = EditorMonitor.editorPixel(middleX, middleY);
-        int[] back = EditorMonitor.windowPixel(middleX, middleY);
-        if (Math.abs(editor[0] - middleX) > MIDDLE_TOLERANCE || Math.abs(editor[1] - middleY) > MIDDLE_TOLERANCE
-                || Math.abs(back[0] - middleX) > MIDDLE_TOLERANCE || Math.abs(back[1] - middleY) > MIDDLE_TOLERANCE) {
-            throw failed("With a picture at %s, the middle of the window went to editor pixel %d,%d and back from window pixel %d,%d"
-                    .formatted(EditorSessions.current().latestFrameSize(), editor[0], editor[1], back[0], back[1]));
-        }
-    }
-
-    @SubscribeEvent
-    public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || pendingShot == null) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
-                message -> LOGGER.info("[screenshots] {}", message.getString()));
-        pendingShot = null;
-    }
-
-    /** Asks for a picture once the phase has settled, and tells when it is saved. */
-    private static boolean shotSaved(String name) {
-        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
-            pendingShot = name;
-        }
-        return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
     }
 
     private static void enter(Phase next) {

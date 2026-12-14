@@ -38,10 +38,6 @@ comes out once the editor starts. A hidden monitor, or one you look away from, a
 The monitor is 2.5 blocks wide and floats 2 blocks from your eyes. Mods, GDinMC, Config sets both: Editor Monitor width, from
 0.5 to 8 blocks, and Editor Monitor distance, from 1 to 8 blocks. Its height follows the editor's picture.
 
-While the monitor floats at rest and covers at most a little over half the view's width, as it does at the default size, Godot
-shrinks the picture to half its width and height on the GPU before it sends it, so each frame is a quarter of the bytes. On the
-Editor Screen and in Focus the picture is full size.
-
 With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
 tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
 keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
@@ -68,7 +64,8 @@ join a world or a server, and the action bar says when it turns on or off. The s
 
 Players with GDinMC within 16 blocks of you, in the same dimension, see your monitor where it floats in front of you, also while
 you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a spectator or invisible.
-Blocks hide other players' monitors. Viewers cannot control your editor.
+Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers see a blue frame round
+your monitor.
 
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor. The picture is on the side of the panel that faces you, so Viewers see it from behind or beside you. From in front of you
@@ -111,14 +108,13 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it closes the screen and takes the Editor Monitor out. At rest the monitor
-must get half-size pictures, and the middle of the panel must map to the middle of the editor's full-size window. It takes
-`01_monitor_at_rest.png`, turns off Minecraft's frame limit and vsync, and logs the frames a second that came at rest over five
-seconds. Then `G` gives the monitor Focus, which must bring full-size pictures back, and it takes `02_monitor_focus.png`. Last, it
-asks the editor to quit, checks that the connection ends with a normal close, and closes the game.
+until the editor's picture fills the Editor Screen. Then it shows a second player's monitor as the server would, in Focus and out
+of it, saves a picture of each to `runs/shots/screenshots/` and checks that the frame is there only in Focus. It puts both state
+payloads through their codecs, opens the Editor Screen again, asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and
-of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The Focus frame is the check in progress
+now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
@@ -132,9 +128,8 @@ payload through its codec. The stacking and pointer checks need a window manager
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
 
-The Bridge's test probe, loaded only in this run, puts a text field in the editor's toolbar and keeps the editor drawing. The
-questions it answered about what reached the editor, and the test hooks in the mod that the cleared checks used, are in the git
-history and come back with those checks.
+The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
+that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.
 
 The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/gdinmc/godot.log`. The run opens a game window
 and a Godot window for well under a minute, and it is silent. Nothing in it happens unless the game is started with

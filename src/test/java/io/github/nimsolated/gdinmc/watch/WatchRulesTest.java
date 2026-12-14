@@ -27,7 +27,7 @@ class WatchRulesTest {
     private final WatchRules.Out out = new WatchRules.Out() {
         @Override
         public void show(UUID viewer, UUID owner, MonitorState state) {
-            sent.add("show %s %s %s".formatted(name(viewer), name(owner), state.anchorYaw()));
+            sent.add("show %s %s %s%s".formatted(name(viewer), name(owner), state.anchorYaw(), state.focused() ? " focused" : ""));
         }
 
         @Override
@@ -104,6 +104,17 @@ class WatchRulesTest {
         tick();
         tick();
         assertEquals(List.of("show viewer owner 30.0", "show viewer owner 50.0"), panels());
+    }
+
+    @Test
+    void goingIntoFocusAndOutAgainGoesOutEachTime() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.state(OWNER, new MonitorState(30, 2.5, 2, true));
+        tick();
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "show viewer owner 30.0 focused", "show viewer owner 30.0"), panels());
     }
 
     @Test

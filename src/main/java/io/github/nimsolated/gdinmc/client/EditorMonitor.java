@@ -43,12 +43,15 @@ import org.lwjgl.opengl.GL11;
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class EditorMonitor {
 
-    private static final int FACE_COLOUR = 0xFF141414;
+    /** The dark face, which the client test run looks for. */
+    static final int FACE_COLOUR = 0xFF141414;
     private static final int TEXT_COLOUR = 0xFFFFFFFF;
     /** Blocks per font unit for the status text, unless the text is too long for the panel. */
     private static final float TEXT_SCALE = 0.01f;
     /** The share of the panel's width that status text may take. */
     private static final float TEXT_WIDTH_SHARE = 0.9f;
+    /** A frame round the panel is this share of its width on each side. */
+    private static final float FRAME_WIDTH_SHARE = 1f / 32;
     /** Height over width before the first picture, as in a 16:9 window. */
     private static final double DEFAULT_ASPECT = 9.0 / 16.0;
     /** The share of the view the panel fills in Focus, and the ticks it takes to get there or back. */
@@ -163,7 +166,7 @@ public final class EditorMonitor {
             boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
                     && texture.width() > 0;
             draw(minecraft, event, lastPanel, showsPicture ? texture : null,
-                    showsPicture || session == null ? null : EditorScreen.status(session), false);
+                    showsPicture || session == null ? null : EditorScreen.status(session), false, 0);
         }
     }
 
@@ -303,10 +306,11 @@ public final class EditorMonitor {
     /**
      * After the entities, where nothing nearer was drawn. The hand and, outside Focus, the HUD draw over it. The back is a dark face;
      * the front is {@code picture}, or without one a dark face with {@code status} on it, if any. The Owner's own panel put its depth
-     * in earlier; another player's panel writes it here, so whatever is drawn later in front of it covers it.
+     * in earlier; another player's panel writes it here, so whatever is drawn later in front of it covers it. A {@code frameColour}
+     * other than 0 puts a frame of that colour round the panel, seen from both sides.
      */
     static void draw(Minecraft minecraft, RenderLevelStageEvent event, MonitorPanel panel, @Nullable EditorTexture picture,
-            @Nullable Component status, boolean writeDepth) {
+            @Nullable Component status, boolean writeDepth, int frameColour) {
         Matrix4f toView = toView(event, panel);
         float right = (float) panel.width() / 2;
         float top = (float) panel.height() / 2;
@@ -330,6 +334,14 @@ public final class EditorMonitor {
             faces.addVertex(toView, right, -top, 0).setColor(FACE_COLOUR);
             faces.addVertex(toView, right, top, 0).setColor(FACE_COLOUR);
         }
+        if (frameColour != 0) {
+            // Outside the panel's edge, so it covers none of the picture.
+            float border = (float) panel.width() * FRAME_WIDTH_SHARE;
+            addStrip(faces, toView, -right - border, top, right + border, top + border, frameColour);
+            addStrip(faces, toView, -right - border, -top - border, right + border, -top, frameColour);
+            addStrip(faces, toView, -right - border, -top, -right, top, frameColour);
+            addStrip(faces, toView, right, -top, right + border, top, frameColour);
+        }
         BufferUploader.drawWithShader(faces.buildOrThrow());
 
         if (picture != null) {
@@ -349,6 +361,18 @@ public final class EditorMonitor {
 
         RenderSystem.depthMask(true);
         leavePanelSpace(modelView);
+    }
+
+    /** A rectangle in the panel's plane, wound both ways so culling keeps it from either side. */
+    private static void addStrip(BufferBuilder faces, Matrix4f toView, float left, float bottom, float right, float top, int colour) {
+        faces.addVertex(toView, left, top, 0).setColor(colour);
+        faces.addVertex(toView, left, bottom, 0).setColor(colour);
+        faces.addVertex(toView, right, bottom, 0).setColor(colour);
+        faces.addVertex(toView, right, top, 0).setColor(colour);
+        faces.addVertex(toView, left, top, 0).setColor(colour);
+        faces.addVertex(toView, right, top, 0).setColor(colour);
+        faces.addVertex(toView, right, bottom, 0).setColor(colour);
+        faces.addVertex(toView, left, bottom, 0).setColor(colour);
     }
 
     /** Panel space, x to the viewer's right, y up and z toward the viewer in blocks from the panel's centre, to view space. */

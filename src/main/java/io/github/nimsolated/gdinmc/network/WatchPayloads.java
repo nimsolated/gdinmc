@@ -35,16 +35,21 @@ public final class WatchPayloads {
     private WatchPayloads() {
     }
 
-    /** From an Owner: where their monitor floats, or {@code visible} false when Viewers must not see it. The server knows the sender. */
-    public record MonitorStatePayload(boolean visible, double anchorYaw, double width, double distance) implements CustomPacketPayload {
-        public static final Type<MonitorStatePayload> TYPE = new Type<>(id("monitor_state"));
+    /**
+     * From an Owner: where their monitor floats and whether it is in Focus, or {@code visible} false when Viewers must not see it. The
+     * server knows the sender.
+     */
+    public record MonitorStatePayload(boolean visible, double anchorYaw, double width, double distance, boolean focused)
+            implements CustomPacketPayload {
+        public static final Type<MonitorStatePayload> TYPE = new Type<>(id("monitor_state_focus"));
         public static final StreamCodec<RegistryFriendlyByteBuf, MonitorStatePayload> CODEC = StreamCodec.composite(ByteBufCodecs.BOOL,
                 MonitorStatePayload::visible, ByteBufCodecs.DOUBLE, MonitorStatePayload::anchorYaw, ByteBufCodecs.DOUBLE,
-                MonitorStatePayload::width, ByteBufCodecs.DOUBLE, MonitorStatePayload::distance, MonitorStatePayload::new);
-        public static final MonitorStatePayload HIDDEN = new MonitorStatePayload(false, 0, 0, 0);
+                MonitorStatePayload::width, ByteBufCodecs.DOUBLE, MonitorStatePayload::distance, ByteBufCodecs.BOOL,
+                MonitorStatePayload::focused, MonitorStatePayload::new);
+        public static final MonitorStatePayload HIDDEN = new MonitorStatePayload(false, 0, 0, 0, false);
 
         public MonitorState state() {
-            return new MonitorState(anchorYaw, width, distance);
+            return new MonitorState(anchorYaw, width, distance, focused);
         }
 
         @Override
@@ -54,24 +59,24 @@ public final class WatchPayloads {
     }
 
     /** To a Viewer: show an Owner's monitor with this state, or hide it when {@code visible} is false. */
-    public record WatchedMonitorPayload(UUID owner, boolean visible, double anchorYaw, double width, double distance)
+    public record WatchedMonitorPayload(UUID owner, boolean visible, double anchorYaw, double width, double distance, boolean focused)
             implements CustomPacketPayload {
-        public static final Type<WatchedMonitorPayload> TYPE = new Type<>(id("watched_monitor"));
+        public static final Type<WatchedMonitorPayload> TYPE = new Type<>(id("watched_monitor_focus"));
         public static final StreamCodec<RegistryFriendlyByteBuf, WatchedMonitorPayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
                 WatchedMonitorPayload::owner, ByteBufCodecs.BOOL, WatchedMonitorPayload::visible, ByteBufCodecs.DOUBLE,
                 WatchedMonitorPayload::anchorYaw, ByteBufCodecs.DOUBLE, WatchedMonitorPayload::width, ByteBufCodecs.DOUBLE,
-                WatchedMonitorPayload::distance, WatchedMonitorPayload::new);
+                WatchedMonitorPayload::distance, ByteBufCodecs.BOOL, WatchedMonitorPayload::focused, WatchedMonitorPayload::new);
 
         public static WatchedMonitorPayload shown(UUID owner, MonitorState state) {
-            return new WatchedMonitorPayload(owner, true, state.anchorYaw(), state.width(), state.distance());
+            return new WatchedMonitorPayload(owner, true, state.anchorYaw(), state.width(), state.distance(), state.focused());
         }
 
         public static WatchedMonitorPayload hidden(UUID owner) {
-            return new WatchedMonitorPayload(owner, false, 0, 0, 0);
+            return new WatchedMonitorPayload(owner, false, 0, 0, 0, false);
         }
 
         public MonitorState state() {
-            return new MonitorState(anchorYaw, width, distance);
+            return new MonitorState(anchorYaw, width, distance, focused);
         }
 
         @Override
