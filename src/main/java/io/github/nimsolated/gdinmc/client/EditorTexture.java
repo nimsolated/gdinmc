@@ -43,12 +43,20 @@ public final class EditorTexture extends AbstractTexture {
 
     /** Copies a top-row-first RGBA8 picture in. Reallocates only when the editor's size changed. */
     public void upload(ByteBuffer rgba, int width, int height) {
+        uploadPart(rgba, width, height, 0, 0, width, height);
+    }
+
+    /**
+     * Copies a packed top-row-first RGBA8 part of a picture of {@code pictureWidth}x{@code pictureHeight} in at {@code x}, {@code y}.
+     * Reallocates only when the picture's size changed, which leaves the rest of it undefined.
+     */
+    public void uploadPart(ByteBuffer rgba, int pictureWidth, int pictureHeight, int x, int y, int width, int height) {
         RenderSystem.assertOnRenderThread();
-        if (width != this.width || height != this.height) {
-            TextureUtil.prepareImage(getId(), 0, width, height);
+        if (pictureWidth != this.width || pictureHeight != this.height) {
+            TextureUtil.prepareImage(getId(), 0, pictureWidth, pictureHeight);
             setFilter(linear, false);
-            this.width = width;
-            this.height = height;
+            this.width = pictureWidth;
+            this.height = pictureHeight;
         } else {
             bind();
         }
@@ -56,7 +64,7 @@ public final class EditorTexture extends AbstractTexture {
         GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
         GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
-        GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+        GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
                 MemoryUtil.memAddress(rgba, 0));
     }
 }

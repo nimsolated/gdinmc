@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.watch;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -17,10 +18,11 @@ import org.jetbrains.annotations.Nullable;
  * every other player within the server's {@link WatchLimits#range()} in the same level is told to show it. The server's relay feeds the
  * rules every tick and sends what {@link Out} asks for. Plain Java, so the unit tests run it without the game.
  *
- * <p>Every hop holds one picture in flight. An Owner with a Viewer in range gets one credit, and the next one no sooner than
- * {@link WatchLimits#ticksBetweenPictures()} after the last, once a picture used the one before. A picture without a credit is dropped.
- * The rules keep only the newest picture of each Owner, and send it to a Viewer once that Viewer confirmed the one before, so a slow
- * Viewer skips pictures instead of filling the server's send queue.
+ * <p>Every hop holds one update in flight. An Owner with a Viewer in range gets one credit, and the next one no sooner than
+ * {@link WatchLimits#ticksBetweenPictures()} after the last, once an update used the one before. An update without a credit is dropped.
+ * An update carries only the {@link PictureTiles} that changed, each within its share of the byte limit. The rules keep the newest of
+ * each tile and send a Viewer, once it confirmed the last, every tile that changed since: a slow Viewer skips pictures instead of filling
+ * the server's send queue, and a Viewer that just came into range gets them all.
  */
 public final class WatchRules {
 
@@ -43,7 +45,7 @@ public final class WatchRules {
         /** The limits go with each credit, so the Owner's client makes the picture the server takes. */
         void credit(UUID owner, WatchLimits limits);
 
-        void picture(UUID viewer, UUID owner, byte[] jpeg);
+        void tiles(UUID viewer, UUID owner, PictureSize size, List<PictureTiles.Tile> tiles);
 
         /** How many Viewers see an Owner's panel, sent only when it changed, and 0 once the last one went. */
         void viewers(UUID owner, int count);
@@ -55,12 +57,30 @@ public final class WatchRules {
         boolean changed = true;
         boolean creditOut;
         long lastCreditTick = Long.MIN_VALUE / 2;
-        byte @Nullable [] picture;
-        /** Counts the Owner's pictures, so a Viewer's entry knows which it had. */
+        /** Null until an update with every tile came. */
+        @Nullable PictureSize size;
+        final PictureTiles.Tile[] tiles = new PictureTiles.Tile[PictureTiles.COUNT];
+        /** Counts the Owner's updates, so a Viewer's entry knows which it had. */
         long pictureNumber;
+        /** The update that last changed each tile. */
+        final long[] tileNumbers = new long[PictureTiles.COUNT];
 
         Watched(MonitorState state) {
             this.state = state;
+        }
+
+        /** The tiles a Viewer that had update {@code number} lacks, or null while together they are over {@code maxBytes}. */
+        @Nullable List<PictureTiles.Tile> since(long number, int maxBytes) {
+            List<PictureTiles.Tile> union = new ArrayList<>(PictureTiles.COUNT);
+            int bytes = 0;
+            for (int index = 0; index < PictureTiles.COUNT; index++) {
+                if (tileNumbers[index] > number) {
+                    union.add(tiles[index]);
+                    bytes += tiles[index].jpeg().length;
+                }
+            }
+            // Only tiles kept from before the limits were lowered can be over; the Owner's next update then has them all.
+            return bytes <= maxBytes ? union : null;
         }
     }
 
@@ -142,23 +162,43 @@ public final class WatchRules {
         return entry == null ? null : entry.state;
     }
 
-    /** Keeps an Owner's picture as the newest. False, and the picture dropped, without a credit, when too large or not watched. */
-    public boolean picture(UUID owner, byte[] jpeg) {
+    /**
+     * Keeps the tiles of an Owner's update as the newest. An empty update only returns the credit. False, and the update dropped, without a
+     * credit or when not watched, when a tile is over its share of the byte limit, out of the grid or twice in it, or when the update
+     * leaves tiles out and the last one was not the same size.
+     */
+    public boolean tiles(UUID owner, PictureSize size, List<PictureTiles.Tile> update) {
         Watched entry = watched.get(owner);
         if (entry == null || !entry.creditOut) {
             return false;
         }
-        // Used either way: a picture made for limits that were lowered since must not stop the Owner's next credit.
+        // Used either way: an update made for limits that were lowered since must not stop the Owner's next credit.
         entry.creditOut = false;
-        if (jpeg.length > limits.maxBytes()) {
+        if (update.isEmpty()) {
+            return true;
+        }
+        if (!PictureTiles.allowed(size, limits.maxSize()) || update.size() < PictureTiles.COUNT && !size.equals(entry.size)) {
             return false;
         }
-        entry.picture = jpeg;
+        int tileBytes = limits.maxBytes() / PictureTiles.COUNT;
+        int seen = 0;
+        for (PictureTiles.Tile tile : update) {
+            int index = tile.index();
+            if (index < 0 || index >= PictureTiles.COUNT || (seen & 1 << index) != 0 || tile.jpeg().length > tileBytes) {
+                return false;
+            }
+            seen |= 1 << index;
+        }
+        entry.size = size;
         entry.pictureNumber++;
+        for (PictureTiles.Tile tile : update) {
+            entry.tiles[tile.index()] = tile;
+            entry.tileNumbers[tile.index()] = entry.pictureNumber;
+        }
         return true;
     }
 
-    /** A Viewer confirmed the last picture of an Owner, so the next may go. Anything else is ignored. */
+    /** A Viewer confirmed the last update of an Owner, so the next may go. Anything else is ignored. */
     public void received(UUID viewer, UUID owner) {
         Map<UUID, Shown> viewers = shownTo.get(owner);
         Shown shown = viewers == null ? null : viewers.get(viewer);
@@ -200,10 +240,13 @@ public final class WatchRules {
                         shown = new Shown();
                         viewers.put(viewer, shown);
                     }
-                    if (watchedOwner.picture != null && shown.pictureNumber < watchedOwner.pictureNumber && !shown.inFlight) {
-                        shown.pictureNumber = watchedOwner.pictureNumber;
-                        shown.inFlight = true;
-                        out.picture(viewer, owner, watchedOwner.picture);
+                    if (watchedOwner.size != null && shown.pictureNumber < watchedOwner.pictureNumber && !shown.inFlight) {
+                        List<PictureTiles.Tile> tiles = watchedOwner.since(shown.pictureNumber, limits.maxBytes());
+                        if (tiles != null) {
+                            shown.pictureNumber = watchedOwner.pictureNumber;
+                            shown.inFlight = true;
+                            out.tiles(viewer, owner, watchedOwner.size, tiles);
+                        }
                     }
                 }
             }

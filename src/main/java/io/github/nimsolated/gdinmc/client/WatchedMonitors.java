@@ -10,11 +10,16 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.PictureTiles;
+import io.github.nimsolated.gdinmc.watch.PictureTiles.Rect;
+import io.github.nimsolated.gdinmc.watch.PictureTiles.Tile;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -40,8 +45,9 @@ import org.slf4j.Logger;
 /**
  * Watching, on the Viewer's side: the Editor Monitors of the Owners near this player, as the server sends them. Each floats in front
  * of its Owner as the Owner's own does, with the newest picture of the Owner's editor, or dark until the first arrives, and framed
- * while its Owner has it in Focus. Blocks hide it, unlike the player's own monitor. A picture is another player's data: only a JPEG
- * of at most 640x360 is decoded, away from the render thread, and each gets a confirmation, so the server sends the next.
+ * while its Owner has it in Focus. Blocks hide it, unlike the player's own monitor. A picture comes in {@link PictureTiles}, and they
+ * are another player's data: only JPEGs of their place in a picture no server refuses are decoded, away from the render thread, and
+ * each update gets a confirmation, so the server sends the next.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class WatchedMonitors {
@@ -73,7 +79,11 @@ public final class WatchedMonitors {
     /** The server's view of this player's Show other players' Editor Monitors, which it takes as on at each join. */
     private static boolean showOthersSent = true;
 
-    private record Decoded(ByteBuffer pixels, int width, int height) {
+    /** For the client test run. */
+    private static int updatesHandled;
+    private static int tilesShown;
+
+    private record Decoded(Rect rect, ByteBuffer pixels) {
     }
 
     private WatchedMonitors() {
@@ -109,40 +119,96 @@ public final class WatchedMonitors {
         return WATCHED.size();
     }
 
-    /** A picture of an Owner's editor, on the client thread. It shows once decoded, if the same panel is still there. */
-    public static void picture(UUID owner, byte[] jpeg) {
+    /** The size of an Owner's picture on this client, or null before the first. For the client test run. */
+    static @Nullable PictureSize pictureSize(UUID owner) {
+        Watched watched = WATCHED.get(owner);
+        return watched == null || watched.picture == null ? null : new PictureSize(watched.picture.width(), watched.picture.height());
+    }
+
+    /** Updates handled and the tiles shown since the game started. For the client test run. */
+    static int updatesHandled() {
+        return updatesHandled;
+    }
+
+    static int tilesShown() {
+        return tilesShown;
+    }
+
+    /**
+     * Tiles of an Owner's picture, on the client thread. They show once all are decoded, if the same panel is still there and has the
+     * rest of that picture: the tiles of a picture of a new size come all together.
+     */
+    public static void tiles(UUID owner, PictureSize size, List<Tile> tiles) {
         Watched watched = WATCHED.get(owner);
         if (watched == null) {
             confirm(owner);
             return;
         }
-        CompletableFuture.supplyAsync(() -> decode(jpeg), Util.ioPool()).whenCompleteAsync((decoded, error) -> {
+        CompletableFuture.supplyAsync(() -> decode(size, tiles), Util.ioPool()).whenCompleteAsync((decoded, error) -> {
             if (decoded == null) {
                 if (WARNED.add(owner)) {
-                    LOGGER.warn("Dropped a picture of {} bytes from {} that is not a JPEG of at most {}x{}", jpeg.length, owner,
-                            WatchLimits.CEILING.maxSize().width(), WatchLimits.CEILING.maxSize().height(), error);
+                    LOGGER.warn("Dropped {} tiles from {} that are not JPEGs of their place in a {}x{} picture of at most {}x{}",
+                            tiles.size(), owner, size.width(), size.height(), WatchLimits.CEILING.maxSize().width(),
+                            WatchLimits.CEILING.maxSize().height(), error);
                 }
             } else {
                 try {
-                    if (WATCHED.get(owner) == watched) {
-                        if (watched.picture == null) {
-                            watched.picture = new EditorTexture();
+                    EditorTexture picture = watched.picture;
+                    boolean sameSize = picture != null && picture.width() == size.width() && picture.height() == size.height();
+                    if (WATCHED.get(owner) == watched && (sameSize || decoded.size() == PictureTiles.COUNT)) {
+                        if (picture == null) {
+                            picture = new EditorTexture();
+                            watched.picture = picture;
                         }
-                        watched.picture.upload(decoded.pixels(), decoded.width(), decoded.height());
+                        for (Decoded tile : decoded) {
+                            Rect rect = tile.rect();
+                            picture.uploadPart(tile.pixels(), size.width(), size.height(), rect.x(), rect.y(), rect.width(),
+                                    rect.height());
+                        }
+                        tilesShown += decoded.size();
                     }
                 } finally {
-                    STBImage.stbi_image_free(decoded.pixels());
+                    decoded.forEach(tile -> STBImage.stbi_image_free(tile.pixels()));
                 }
             }
+            updatesHandled++;
             confirm(owner);
         }, Minecraft.getInstance());
     }
 
-    /**
-     * The RGBA pixels, or null when the bytes are not a JPEG or larger than any server allows. Checks the size before anything is
-     * allocated.
-     */
-    private static @Nullable Decoded decode(byte[] jpeg) {
+    /** The RGBA pixels of each tile, or null when one is not a JPEG of its place, comes twice or lies in a picture no server allows. */
+    private static @Nullable List<Decoded> decode(PictureSize size, List<Tile> tiles) {
+        if (!PictureTiles.allowed(size, WatchLimits.CEILING.maxSize())) {
+            return null;
+        }
+        List<Decoded> decoded = new ArrayList<>(tiles.size());
+        boolean complete = false;
+        try {
+            int seen = 0;
+            for (Tile tile : tiles) {
+                int index = tile.index();
+                if (index < 0 || index >= PictureTiles.COUNT || (seen & 1 << index) != 0) {
+                    return null;
+                }
+                seen |= 1 << index;
+                Rect rect = PictureTiles.rect(size, index);
+                ByteBuffer pixels = decodeJpeg(tile.jpeg(), rect);
+                if (pixels == null) {
+                    return null;
+                }
+                decoded.add(new Decoded(rect, pixels));
+            }
+            complete = true;
+            return decoded;
+        } finally {
+            if (!complete) {
+                decoded.forEach(tile -> STBImage.stbi_image_free(tile.pixels()));
+            }
+        }
+    }
+
+    /** The RGBA pixels, or null when the bytes are not a JPEG of the tile's size. Checks the size before anything is allocated. */
+    private static @Nullable ByteBuffer decodeJpeg(byte[] jpeg, Rect rect) {
         // Only the JPEG decoder ever sees these bytes, not stb's decoders for other formats.
         if (jpeg.length < 3 || jpeg[0] != (byte) 0xFF || jpeg[1] != (byte) 0xD8 || jpeg[2] != (byte) 0xFF) {
             return null;
@@ -153,12 +219,11 @@ public final class WatchedMonitors {
             IntBuffer width = stack.mallocInt(1);
             IntBuffer height = stack.mallocInt(1);
             IntBuffer channels = stack.mallocInt(1);
-            if (!STBImage.stbi_info_from_memory(bytes, width, height, channels)
-                    || !new PictureSize(width.get(0), height.get(0)).allowed(WatchLimits.CEILING.maxSize())) {
+            if (!STBImage.stbi_info_from_memory(bytes, width, height, channels) || width.get(0) != rect.width()
+                    || height.get(0) != rect.height()) {
                 return null;
             }
-            ByteBuffer pixels = STBImage.stbi_load_from_memory(bytes, width, height, channels, CHANNELS);
-            return pixels == null ? null : new Decoded(pixels, width.get(0), height.get(0));
+            return STBImage.stbi_load_from_memory(bytes, width, height, channels, CHANNELS);
         } finally {
             MemoryUtil.memFree(bytes);
         }

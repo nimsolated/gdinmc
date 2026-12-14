@@ -3,8 +3,8 @@ package io.github.nimsolated.gdinmc.client;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
-import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorTilesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import java.util.List;
@@ -27,7 +27,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Watching, on the Owner's side: {@code J} lets the players near the Owner see their Editor Monitor while it is in the world. It is
  * off after every join. The server decides who is near (see {@code WatchRelay}); this side sends where the monitor floats, and for
- * each credit the server gives, one picture of the editor.
+ * each credit the server gives, the tiles of the editor's picture that changed.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class Watching {
@@ -145,10 +145,13 @@ public final class Watching {
             session.requestFrame();
             PictureEncoder current = encoder;
             current.encode(session, credit.maxSize(), credit.maxBytes(), picture -> {
-                if (credit != null && lastSent.visible() && current == encoder) {
-                    PacketDistributor.sendToServer(new MonitorPicturePayload(picture.jpeg()));
-                    credit = null;
+                if (credit == null || !lastSent.visible() || current != encoder) {
+                    return false;
                 }
+                // Sent even without tiles, which hands the credit back: an unchanged editor is checked again at the next credit.
+                PacketDistributor.sendToServer(new MonitorTilesPayload(picture.size().width(), picture.size().height(), picture.tiles()));
+                credit = null;
+                return true;
             });
         }
     }
