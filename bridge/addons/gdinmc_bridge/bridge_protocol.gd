@@ -14,7 +14,7 @@ const FRAME_HEADER_BYTES := HEADER_BYTES + 8
 enum MessageType {
 	HELLO = 1,
 	FRAME = 2,
-	TEST_STATE = 3,
+	# 3 and 106 were the client test run's TEST_STATE and TEST_COMMAND. Never reuse them.
 	MOUSE_MODE = 4,
 	CURSOR_SHAPE = 5,
 	FRAME_CREDIT = 101,
@@ -22,7 +22,6 @@ enum MessageType {
 	KEY = 103,
 	MOUSE_BUTTON = 104,
 	MOUSE_MOTION = 105,
-	TEST_COMMAND = 106,
 	MOUSE_RELATIVE = 107,
 	QUIT_REQUEST = 108,
 }
@@ -54,13 +53,6 @@ static func encode_frame_header(size: Vector2i) -> PackedByteArray:
 	header.put_u32(size.x)
 	header.put_u32(size.y)
 	return header.data_array
-
-
-## The answer to a TEST_COMMAND, which only GDinMC's client test run sends.
-static func encode_test_state(state_json: String) -> PackedByteArray:
-	var payload := StreamPeerBuffer.new()
-	_put_string(payload, state_json)
-	return _message(MessageType.TEST_STATE, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -158,10 +150,6 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var dx := reader.get_32()
 			var dy := reader.get_32()
 			return {&"type": type, &"modifiers": modifiers, &"relative": Vector2i(dx, dy)}
-		MessageType.TEST_COMMAND:
-			if message.size() < HEADER_BYTES + 2 or message.size() != HEADER_BYTES + 2 + message.decode_u16(HEADER_BYTES):
-				return {}
-			return {&"type": type, &"command": _get_string(reader)}
 	return {}
 
 

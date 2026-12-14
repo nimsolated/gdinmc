@@ -81,7 +81,7 @@ public final class WatchedMonitors {
         }
     }
 
-    static void shown(UUID owner, MonitorState state) {
+    private static void shown(UUID owner, MonitorState state) {
         Watched watched = WATCHED.get(owner);
         if (watched == null) {
             WATCHED.put(owner, new Watched(state));
@@ -90,21 +90,11 @@ public final class WatchedMonitors {
         }
     }
 
-    static void hidden(UUID owner) {
+    private static void hidden(UUID owner) {
         Watched watched = WATCHED.remove(owner);
         if (watched != null && watched.picture != null) {
             watched.picture.releaseId();
         }
-    }
-
-    static int count() {
-        return WATCHED.size();
-    }
-
-    /** The size of an Owner's picture on this client, or null before the first. For the client test run. */
-    static @Nullable PictureSize pictureSize(UUID owner) {
-        Watched watched = WATCHED.get(owner);
-        return watched == null || watched.picture == null ? null : new PictureSize(watched.picture.width(), watched.picture.height());
     }
 
     /** A picture of an Owner's editor, on the client thread. It shows once decoded, if the same panel is still there. */

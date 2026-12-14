@@ -21,8 +21,7 @@ public final class Messages {
 
     public static final byte HELLO = 1;
     public static final byte FRAME = 2;
-    /** The Bridge's answer to a TEST_COMMAND, as JSON. Only the client test run sends those. */
-    public static final byte TEST_STATE = 3;
+    // 3 and 106 were the client test run's TEST_STATE and TEST_COMMAND. Never reuse them: protocol 3 Bridges still know them.
     /** Whether Godot captures the mouse, as its freelook does. */
     public static final byte MOUSE_MODE = 4;
     /** The shape Godot gives its pointer, numbered as DisplayServer.CursorShape numbers it. */
@@ -32,7 +31,6 @@ public final class Messages {
     public static final byte KEY = 103;
     public static final byte MOUSE_BUTTON = 104;
     public static final byte MOUSE_MOTION = 105;
-    public static final byte TEST_COMMAND = 106;
     /** How far the mouse moved while Godot captures it. */
     public static final byte MOUSE_RELATIVE = 107;
     /** Asks the editor to quit as its own window's close button would, save prompt included. */
@@ -44,8 +42,6 @@ public final class Messages {
     public static final int MAX_FRAME_SIDE = 16_384;
     /** The longest HELLO payload accepted, so a stranger on the port cannot make the mod allocate much. */
     public static final int MAX_HELLO_BYTES = 1024;
-    /** A TEST_STATE payload: one string. */
-    public static final int MAX_TEST_STATE_BYTES = 2 + 0xFFFF;
 
     /** A message that does not follow the format: the connection is dropped. */
     public static final class ProtocolException extends IOException {
@@ -132,13 +128,6 @@ public final class Messages {
         return message.flip();
     }
 
-    public static ByteBuffer encodeTestCommand(String command) {
-        byte[] bytes = command.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer message = message(TEST_COMMAND, 2 + bytes.length);
-        message.putShort((short) bytes.length).put(bytes);
-        return message.flip();
-    }
-
     /** Only the header: the pixels follow it. */
     public static ByteBuffer encodeFrameHeader(FrameSize size) {
         ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES + FRAME_SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN);
@@ -216,17 +205,6 @@ public final class Messages {
             throw new ProtocolException("CURSOR_SHAPE %d is not one of Godot's".formatted(shape));
         }
         return shape;
-    }
-
-    /** Reads a TEST_STATE payload. */
-    public static String decodeTestState(ByteBuffer payload) throws ProtocolException {
-        payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 2 || payload.remaining() != 2 + Short.toUnsignedInt(payload.getShort())) {
-            throw new ProtocolException("TEST_STATE's text length does not match the message");
-        }
-        byte[] text = new byte[payload.remaining()];
-        payload.get(text);
-        return new String(text, StandardCharsets.UTF_8);
     }
 
     /** Bit 0 is the first, bit 1 the second. */

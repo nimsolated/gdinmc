@@ -46,8 +46,9 @@ import org.slf4j.Logger;
  * test Godot ({@code gdinmc.testGodot}) a project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the
  * Bridge when asked, waits until the editor's picture fills the window, asks the editor to quit and checks that the connection ends with a
  * normal close. That is what the CI job needs to catch a crash while the client starts or draws the editor, and the next check starts from
- * that open editor. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
- * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
+ * that open editor. The checks of milestone 1, and the input calls and the picture taking they use, are in the git history of this file
+ * and come back with the next check, as do the questions they asked the Bridge's test probe, in the history of the mod and the Bridge.
+ * They are the project picker and Bridge prompt pictures, the picture's
  * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
  * Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed. The
  * checks of the work merged after milestone 2 are there too: the picture of a change on an idle editor, Godot's pointer shapes on

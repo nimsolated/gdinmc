@@ -97,14 +97,6 @@ class MessagesTest {
     }
 
     @Test
-    void testMessagesMatchTheExamples() throws ProtocolException {
-        assertArrayEquals(examples.get("test_command"), bytes(Messages.encodeTestCommand("state")));
-        assertEquals("{\"text\":\"abc\"}", Messages.decodeTestState(payload("test_state")));
-        ByteBuffer cut = payload("test_state");
-        assertThrows(ProtocolException.class, () -> Messages.decodeTestState(cut.slice(0, cut.remaining() - 1)));
-    }
-
-    @Test
     void aFrameWhoseLengthDoesNotMatchItsSizeIsRefused() {
         ByteBuffer payload = payload("frame");
         assertThrows(ProtocolException.class, () -> Messages.decodeFrameSize(payload.slice(0, 8), payload.remaining() - 1));
