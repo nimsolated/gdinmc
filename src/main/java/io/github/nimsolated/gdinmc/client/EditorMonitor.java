@@ -91,6 +91,11 @@ public final class EditorMonitor {
         return PLACEMENT.anchorYaw();
     }
 
+    /** Whether the panel has finished moving into Focus, for the client test run. */
+    static boolean inFullFocus() {
+        return focus == 1f && previousFocus == 1f;
+    }
+
     /** Whether the panel is in the world: out, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */
     static boolean inWorld(Minecraft minecraft) {
         return out && EditorSessions.current() != null && minecraft.player != null
@@ -146,6 +151,7 @@ public final class EditorMonitor {
     public static void onRenderGui(RenderGuiEvent.Pre event) {
         if (focus > 0f) {
             event.setCanceled(true);
+            Watching.drawSign(event.getGuiGraphics());
         }
     }
 

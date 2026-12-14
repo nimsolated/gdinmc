@@ -160,6 +160,18 @@ public final class WatchPayloads {
         }
     }
 
+    /** To an Owner: how many Viewers see their monitor, sent when it changes. */
+    public record WatcherCountPayload(int count) implements CustomPacketPayload {
+        public static final Type<WatcherCountPayload> TYPE = new Type<>(id("watcher_count"));
+        public static final StreamCodec<FriendlyByteBuf, WatcherCountPayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT,
+                WatcherCountPayload::count, WatcherCountPayload::new);
+
+        @Override
+        public Type<WatcherCountPayload> type() {
+            return TYPE;
+        }
+    }
+
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         // optional() returns a copy, so the returned registrar is the one to use.
@@ -174,6 +186,8 @@ public final class WatchPayloads {
         registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
                 (payload, context) -> WatchedMonitors.picture(payload.owner(), payload.jpeg()));
         registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit());
+        registrar.playToClient(WatcherCountPayload.TYPE, WatcherCountPayload.CODEC,
+                (payload, context) -> Watching.watchers(payload.count()));
     }
 
     private static ResourceLocation id(String path) {

@@ -24,6 +24,8 @@ class WatchRulesTest {
     private final WatchRules rules = new WatchRules();
     private final Map<UUID, Spot> players = new HashMap<>();
     private final List<String> sent = new ArrayList<>();
+    /** Viewer counts, kept apart from {@link #sent} so the tests of panels and pictures need not list them. */
+    private final List<String> counts = new ArrayList<>();
     private final WatchRules.Out out = new WatchRules.Out() {
         @Override
         public void show(UUID viewer, UUID owner, MonitorState state) {
@@ -43,6 +45,11 @@ class WatchRulesTest {
         @Override
         public void picture(UUID viewer, UUID owner, byte[] jpeg) {
             sent.add("picture %s %s %d".formatted(name(viewer), name(owner), jpeg[0]));
+        }
+
+        @Override
+        public void viewers(UUID owner, int count) {
+            counts.add("%s %d".formatted(name(owner), count));
         }
     };
 
@@ -408,6 +415,44 @@ class WatchRulesTest {
         rules.logout(OWNER);
         players.remove(OWNER);
         tick();
+        assertTrue(rules.isEmpty());
+    }
+
+    @Test
+    void theOwnerHearsTheViewerCountOnlyWhenItChanges() {
+        UUID other = new UUID(0, 3);
+        rules.state(OWNER, STATE);
+        tick();
+        tick();
+        players.put(other, new Spot("overworld", 0, 64, 8, true, "Other"));
+        tick();
+        tick();
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
+        players.put(other, new Spot("overworld", 0, 64, 40, true, "Other"));
+        tick();
+        tick();
+        assertEquals(List.of("owner 1", "owner 2", "owner 0"), counts);
+    }
+
+    @Test
+    void hidingTheMonitorTellsTheOwnerNobodyWatches() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.state(OWNER, null);
+        tick();
+        tick();
+        assertEquals(List.of("owner 1", "owner 0"), counts);
+        assertTrue(rules.isEmpty());
+    }
+
+    @Test
+    void anOwnerWhoLeftIsSentNoCount() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.logout(OWNER);
+        players.remove(OWNER);
+        tick();
+        assertEquals(List.of("owner 1"), counts);
         assertTrue(rules.isEmpty());
     }
 
