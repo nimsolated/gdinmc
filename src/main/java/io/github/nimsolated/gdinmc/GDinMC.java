@@ -1,19 +1,12 @@
 package io.github.nimsolated.gdinmc;
 
-import io.github.nimsolated.gdinmc.config.ClientConfig;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.neoforge.client.gui.ConfigurationScreen;
-import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
-/** Client only: the mod adds nothing a server needs, so it can join any server. */
-@Mod(value = ModIdentity.MOD_ID, dist = Dist.CLIENT)
+/**
+ * The entry point on both sides. A server needs GDinMC only to relay Watching between players. The mod adds no blocks, items or
+ * required payloads, so a client with GDinMC joins a server without it, and a client without it joins a server with it. The
+ * client's own setup is in {@link GDinMCClient}.
+ */
+@Mod(ModIdentity.MOD_ID)
 public final class GDinMC {
-
-    public GDinMC(ModContainer container) {
-        container.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
-        container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
-    }
 }

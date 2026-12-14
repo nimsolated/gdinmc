@@ -46,6 +46,27 @@ neoForge {
             programArgument '--height'
             programArgument '720'
         }
+        // A dedicated server for trying the mod by hand with two players, runClient and runClient2. prepareDevServer turns off online
+        // mode, so the dev clients' made-up names can join.
+        server {
+            server()
+            gameDirectory = file('runs/server')
+            programArgument '--nogui'
+        }
+        // A dev-only run that starts a dedicated server with the mod and stops it once it has started (see ServerStartCheck).
+        serverCheck {
+            server()
+            gameDirectory = file('runs/servercheck')
+            programArgument '--nogui'
+            systemProperty 'gdinmc.serverCheck', 'true'
+        }
+        // A second player for the dev server, with its own game folder.
+        client2 {
+            client()
+            gameDirectory = file('runs/client2')
+            programArgument '--username'
+            programArgument 'Viewer'
+        }
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
             logLevel = org.slf4j.event.Level.DEBUG
@@ -139,6 +160,31 @@ var prepareTestProject = tasks.register('prepareTestProject', Sync) {
 
 tasks.matching { it.name == 'runClientShots' }.configureEach {
     dependsOn downloadGodot, prepareTestProject
+}
+
+var devServerProperties = file('runs/server/server.properties')
+var prepareDevServer = tasks.register('prepareDevServer') {
+    description = "Writes the dev server's server.properties with online mode off, unless the file is already there."
+    onlyIf { !devServerProperties.exists() }
+    doLast {
+        devServerProperties.parentFile.mkdirs()
+        devServerProperties.text = 'online-mode=false\n'
+    }
+}
+
+tasks.matching { it.name == 'runServer' }.configureEach {
+    dependsOn prepareDevServer
+}
+
+// A server whose mod loading fails still exits with code 0, so the check's own line in a fresh log decides.
+var serverCheckLog = file('runs/servercheck/logs/latest.log')
+tasks.matching { it.name == 'runServerCheck' }.configureEach {
+    doFirst { serverCheckLog.delete() }
+    doLast {
+        if (!serverCheckLog.exists() || !serverCheckLog.text.contains('[server check]')) {
+            throw new GradleException("The dedicated server did not start with GDinMC, see ${serverCheckLog}")
+        }
+    }
 }
 
 // Fills the ${...} placeholders in neoforge.mods.toml from gradle.properties.
