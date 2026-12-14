@@ -36,9 +36,9 @@ import org.slf4j.Logger;
 
 /**
  * Watching, on the Viewer's side: the Editor Monitors of the Owners near this player, as the server sends them. Each floats in front
- * of its Owner as the Owner's own does, with the newest picture of the Owner's editor, or dark until the first arrives. Blocks hide
- * it, unlike the player's own monitor. A picture is another player's data: only a JPEG of at most 640x360 is decoded, away from the
- * render thread, and each gets a confirmation, so the server sends the next.
+ * of its Owner as the Owner's own does, with the newest picture of the Owner's editor, or dark until the first arrives, and framed
+ * while its Owner has it in Focus. Blocks hide it, unlike the player's own monitor. A picture is another player's data: only a JPEG
+ * of at most 640x360 is decoded, away from the render thread, and each gets a confirmation, so the server sends the next.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class WatchedMonitors {
@@ -47,6 +47,8 @@ public final class WatchedMonitors {
     /** Height over width, as in a 16:9 window. */
     private static final double ASPECT = 9.0 / 16.0;
     private static final int CHANNELS = 4;
+    /** The frame round a panel whose Owner has it in Focus, which the client test run looks for. */
+    static final int FOCUS_FRAME_COLOUR = 0xFF478CBF;
 
     private static final class Watched {
         MonitorState state;
@@ -201,7 +203,7 @@ public final class WatchedMonitors {
             double yaw = watched.previousYaw + MonitorPlacement.wrapDegrees(watched.yaw - watched.previousYaw) * partialTick;
             MonitorPanel panel = MonitorPanel.floating(eyes.x, eyes.y, eyes.z, yaw, watched.state.distance(), watched.state.width(),
                     ASPECT);
-            EditorMonitor.draw(minecraft, event, panel, watched.picture, null, true);
+            EditorMonitor.draw(minecraft, event, panel, watched.picture, null, true, watched.state.focused() ? FOCUS_FRAME_COLOUR : 0);
         }
     }
 }
