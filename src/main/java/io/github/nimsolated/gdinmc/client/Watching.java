@@ -28,7 +28,6 @@ public final class Watching {
     /** The server asked for a picture: a Viewer is near. */
     private static boolean credit;
     private static PictureEncoder encoder = new PictureEncoder();
-    private static int picturesSent;
 
     private Watching() {
     }
@@ -40,11 +39,6 @@ public final class Watching {
     /** The server's credit, on the client thread. */
     public static void credit() {
         credit = true;
-    }
-
-    /** Pictures sent since the game started. For the client test run. */
-    static int picturesSent() {
-        return picturesSent;
     }
 
     @SubscribeEvent
@@ -104,7 +98,6 @@ public final class Watching {
                 if (credit && lastSent.visible() && current == encoder) {
                     PacketDistributor.sendToServer(new MonitorPicturePayload(picture.jpeg()));
                     credit = false;
-                    picturesSent++;
                 }
             });
         }

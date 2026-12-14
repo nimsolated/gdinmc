@@ -71,7 +71,6 @@ public final class EditorSession implements AutoCloseable {
     private volatile State state = State.STARTING;
     private volatile String endReason = "";
     private volatile @Nullable SocketChannel channel;
-    private volatile @Nullable String testState;
     private volatile boolean mouseCaptured;
     private volatile int cursorShape;
     private volatile long editorWindow;
@@ -234,17 +233,6 @@ public final class EditorSession implements AutoCloseable {
         }
     }
 
-    /** For the client test run: asks the Bridge's test probe to act and report. {@link #testState()} holds the answer once it is in. */
-    public void sendTestCommand(String command) {
-        testState = null;
-        send(Messages.encodeTestCommand(command));
-    }
-
-    /** The answer to the last test command as JSON, or null while it has not arrived. */
-    public @Nullable String testState() {
-        return testState;
-    }
-
     public @Nullable FrameSize latestFrameSize() {
         synchronized (frameLock) {
             return frontSize;
@@ -302,10 +290,6 @@ public final class EditorSession implements AutoCloseable {
                     ByteBuffer payload = ByteBuffer.allocate(1);
                     readFully(bridge, payload);
                     cursorShape = Messages.decodeCursorShape(payload.flip());
-                } else if (type == Messages.TEST_STATE && payloadLength >= 0 && payloadLength <= Messages.MAX_TEST_STATE_BYTES) {
-                    ByteBuffer payload = ByteBuffer.allocate(payloadLength);
-                    readFully(bridge, payload);
-                    testState = Messages.decodeTestState(payload.flip());
                 } else {
                     throw new ProtocolException("Unexpected message type %d of %d bytes".formatted(type, payloadLength));
                 }

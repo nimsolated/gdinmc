@@ -125,8 +125,9 @@ payload through its codec. The stacking and pointer checks need a window manager
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
 
-The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
-that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.
+The Bridge's test probe, loaded only in this run, puts a text field in the editor's toolbar and keeps the editor drawing. The
+questions it answered about what reached the editor, and the test hooks in the mod that the cleared checks used, are in the git
+history and come back with those checks.
 
 The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/gdinmc/godot.log`. The run opens a game window
 and a Godot window for well under a minute, and it is silent. Nothing in it happens unless the game is started with

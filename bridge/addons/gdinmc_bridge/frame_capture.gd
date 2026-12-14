@@ -63,10 +63,6 @@ func flush_reads() -> void:
 		_flushing = false
 
 
-func pending_reads() -> int:
-	return _pending_reads
-
-
 func _on_frame_post_draw() -> void:
 	if _flushing:
 		return

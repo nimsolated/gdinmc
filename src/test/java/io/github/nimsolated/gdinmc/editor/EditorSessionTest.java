@@ -18,7 +18,6 @@ import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.SocketChannel;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
@@ -100,21 +99,6 @@ class EditorSessionTest {
                 bridge.read(received);
             }
             assertEquals(expected, received.flip(), "the credits up to the limit and one window rectangle, nothing more");
-        }
-    }
-
-    @Test
-    void theBridgesTestStateIsKeptForTheTestRun() throws Exception {
-        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
-            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
-            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
-
-            String state = "{\"text\":\"abc\"}";
-            byte[] json = state.getBytes(StandardCharsets.UTF_8);
-            bridge.write(ByteBuffer.allocate(Messages.HEADER_BYTES + 2 + json.length).order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(1 + 2 + json.length).put(Messages.TEST_STATE).putShort((short) json.length).put(json).flip());
-            waitFor(() -> state.equals(session.testState()));
-            assertEquals(EditorSession.State.CONNECTED, session.state());
         }
     }
 
