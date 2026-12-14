@@ -118,6 +118,38 @@ class WatchRulesTest {
     }
 
     @Test
+    void aViewerWhoOptsOutIsHiddenOnceAndSeesThePanelAgainAfterOptingIn() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.showOthers(VIEWER, false);
+        tick();
+        rules.state(OWNER, new MonitorState(40, 2.5, 2));
+        tick();
+        rules.showOthers(VIEWER, true);
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner", "show viewer owner 40.0"), panels());
+    }
+
+    @Test
+    void anOwnerWhoseOnlyViewerOptedOutGetsNoCredit() {
+        rules.showOthers(VIEWER, false);
+        rules.state(OWNER, STATE);
+        for (int tick = 0; tick < 10; tick++) {
+            tick();
+        }
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void anOptOutEndsAtLogout() {
+        rules.showOthers(VIEWER, false);
+        rules.logout(VIEWER);
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of("show viewer owner 30.0"), panels());
+    }
+
+    @Test
     void theStateIsClampedAndOneThatIsNotANumberIsDropped() {
         rules.state(OWNER, new MonitorState(30, 100, 0));
         assertEquals(new MonitorState(30, 8, 1), rules.watched(OWNER));

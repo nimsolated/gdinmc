@@ -9,6 +9,7 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -61,7 +62,8 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then it shows a second player's panel as the server would, in Focus and out of it, and checks that
- * the window's middle row crosses the panel's Focus frame only in Focus, and it puts the two state payloads through their codecs. Last it
+ * the window's middle row crosses the panel's Focus frame only in Focus, and it puts the two state payloads through their codecs. It turns
+ * Show other players' Editor Monitors off and checks that the panel goes and a late one from the server stays away. Last it
  * opens the Editor Screen again, asks the editor to quit and checks that the connection ends with a normal close. The checks of
  * milestone 1, and the questions to the Bridge's test probe and the input calls they use, are in the git history of this file and come
  * back with the next check that needs them: the project picker and Bridge prompt pictures, the picture's
@@ -104,7 +106,7 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        SHOWING_A_PANEL_IN_FOCUS, SHOWING_A_PANEL_OUT_OF_FOCUS, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
+        SHOWING_A_PANEL_IN_FOCUS, SHOWING_A_PANEL_OUT_OF_FOCUS, HIDING_OTHER_MONITORS, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -222,7 +224,22 @@ public final class ScreenshotDirector {
                     }
                     LOGGER.info("[screenshots] Out of Focus, the panel has no frame");
                     checkTheCodecs(minecraft);
-                    WatchedMonitors.hidden(WATCHED_OWNER);
+                    ClientConfig.SHOW_OTHER_MONITORS.set(false);
+                    enter(Phase.HIDING_OTHER_MONITORS);
+                }
+            }
+            case HIDING_OTHER_MONITORS -> {
+                if (waitUntil(WatchedMonitors.count() == 0, "the second player's panel to go with other players' monitors off")) {
+                    if (!minecraft.getConnection().hasChannel(ViewerPreferencePayload.TYPE)) {
+                        throw failed("The integrated server has no channel for the Viewer's choice");
+                    }
+                    roundTrip(minecraft, ViewerPreferencePayload.CODEC, new ViewerPreferencePayload(false));
+                    WatchedMonitors.received(WatchedMonitorPayload.shown(WATCHED_OWNER, WATCHED_STATE));
+                    if (WatchedMonitors.count() != 0) {
+                        throw failed("With other players' monitors off, a panel the server sent before it read the choice still shows");
+                    }
+                    LOGGER.info("[screenshots] With other players' monitors off, the second player's panel went and stays away");
+                    ClientConfig.SHOW_OTHER_MONITORS.set(true);
                     minecraft.level.removeEntity(watchedOwner.getId(), Entity.RemovalReason.DISCARDED);
                     minecraft.options.hideGui = false;
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());

@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -42,6 +43,10 @@ public final class WatchRelay {
     /** The sender is the connection's player: no payload names who sent it. */
     public static void onState(MonitorStatePayload payload, IPayloadContext context) {
         RULES.state(context.player().getUUID(), payload.visible() ? payload.state() : null);
+    }
+
+    public static void onViewerPreference(ViewerPreferencePayload payload, IPayloadContext context) {
+        RULES.showOthers(context.player().getUUID(), payload.showOthers());
     }
 
     /** A picture without a credit, too large or from a player nobody may watch is dropped. */
