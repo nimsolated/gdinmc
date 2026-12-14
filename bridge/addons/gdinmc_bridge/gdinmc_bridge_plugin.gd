@@ -59,7 +59,6 @@ func _enter_tree() -> void:
 	_frame_capture.start()
 	if OS.get_environment("GDINMC_TEST") == "1":
 		_test_probe = TestProbe.new()
-		_test_probe.frame_capture = _frame_capture
 		add_child(_test_probe)
 		add_control_to_container(CONTAINER_TOOLBAR, _test_probe.text_field)
 		_test_scene_pending = ResourceLoader.exists(TEST_SCENE)
@@ -133,9 +132,8 @@ func _on_message_received(message: Dictionary) -> void:
 			# The editor quits as if its window's close button was pressed, so it asks about unsaved work.
 			# Deferred, because a quit frees this plugin at once and the message arrives inside _process.
 			get_parent().notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
-		BridgeProtocol.MessageType.TEST_COMMAND:
-			if _test_probe:
-				_connection.send(_test_probe.run(message[&"command"]))
+		BridgeProtocol.MessageType.PICTURE_SCALE:
+			_frame_capture.set_divisor(message[&"divisor"])
 
 
 func _on_connection_lost() -> void:
@@ -159,4 +157,4 @@ func _get_window_layout(configuration: ConfigFile) -> void:
 
 ## Godot captures the mouse for freelook and some drags.
 func _mouse_captured() -> bool:
-	return DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED or (_test_probe and _test_probe.fakes_capture)
+	return DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED

@@ -20,7 +20,6 @@ final class WindowStacking {
     }
 
     private static final WindowSystem SYSTEM = windowSystem();
-    private static int restacks;
 
     private WindowStacking() {
     }
@@ -38,35 +37,9 @@ final class WindowStacking {
 
     /** Called while Minecraft's window is active, so a player who switches to the editor window can still use it. */
     static void keepBehind(long minecraftWindow, long editorWindow) {
-        boolean restacked = switch (SYSTEM) {
+        switch (SYSTEM) {
             case WIN32 -> Win32Windows.keepBehind(minecraftWindow, editorWindow);
             case X11 -> X11Windows.keepBehind(minecraftWindow, editorWindow);
-            case COCOA, NONE -> false;
-        };
-        if (restacked) {
-            restacks++;
-        }
-    }
-
-    /** For the client test run: how often {@link #keepBehind} put the editor window back. */
-    static int restacksForTestRun() {
-        return restacks;
-    }
-
-    /** For the client test run: whether the editor window is the first one below Minecraft's. True where nothing is kept. */
-    static boolean isBehind(long minecraftWindow, long editorWindow) {
-        return switch (SYSTEM) {
-            case WIN32 -> Win32Windows.isBehind(minecraftWindow, editorWindow);
-            case X11 -> X11Windows.isBehind(minecraftWindow, editorWindow);
-            case COCOA, NONE -> true;
-        };
-    }
-
-    /** For the client test run: puts the editor window in front of Minecraft's without taking focus. */
-    static void raiseEditorForTestRun(long editorWindow) {
-        switch (SYSTEM) {
-            case WIN32 -> Win32Windows.raiseForTestRun(editorWindow);
-            case X11 -> X11Windows.raiseForTestRun(editorWindow);
             case COCOA, NONE -> {
             }
         }

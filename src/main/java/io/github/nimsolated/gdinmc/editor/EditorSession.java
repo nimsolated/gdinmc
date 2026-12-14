@@ -71,7 +71,6 @@ public final class EditorSession implements AutoCloseable {
     private volatile State state = State.STARTING;
     private volatile String endReason = "";
     private volatile @Nullable SocketChannel channel;
-    private volatile @Nullable String testState;
     private volatile boolean mouseCaptured;
     private volatile int cursorShape;
     private volatile long editorWindow;
@@ -88,6 +87,8 @@ public final class EditorSession implements AutoCloseable {
     /** Credits sent so far. Each frame answers one, so the ones still out are this minus the frames received. Render thread only. */
     private long creditsSent;
     private @Nullable WindowRect sentWindowRect;
+    /** The divisor the Bridge shrinks each side of its frames by. Render thread only. */
+    private int sentPictureDivisor = 1;
 
     /** Receives a frame; the buffer is only valid during the call, which holds up the next frame's arrival. */
     @FunctionalInterface
@@ -216,6 +217,14 @@ public final class EditorSession implements AutoCloseable {
         }
     }
 
+    /** Asks for frames at 1/divisor of each side, 1 or 2, whenever that changes. Render thread only. */
+    public void pictureScale(int divisor) {
+        if (state == State.CONNECTED && divisor != sentPictureDivisor) {
+            sentPictureDivisor = divisor;
+            send(Messages.encodePictureScale(divisor));
+        }
+    }
+
     /** Sends a message to the Bridge, or drops it while the Bridge is not connected. */
     public void send(ByteBuffer message) {
         SocketChannel bridge = channel;
@@ -232,17 +241,6 @@ public final class EditorSession implements AutoCloseable {
                 // editor that then exits with code 0 is a normal close, and only that thread can wait for the exit code.
             }
         }
-    }
-
-    /** For the client test run: asks the Bridge's test probe to act and report. {@link #testState()} holds the answer once it is in. */
-    public void sendTestCommand(String command) {
-        testState = null;
-        send(Messages.encodeTestCommand(command));
-    }
-
-    /** The answer to the last test command as JSON, or null while it has not arrived. */
-    public @Nullable String testState() {
-        return testState;
     }
 
     public @Nullable FrameSize latestFrameSize() {
@@ -302,10 +300,6 @@ public final class EditorSession implements AutoCloseable {
                     ByteBuffer payload = ByteBuffer.allocate(1);
                     readFully(bridge, payload);
                     cursorShape = Messages.decodeCursorShape(payload.flip());
-                } else if (type == Messages.TEST_STATE && payloadLength >= 0 && payloadLength <= Messages.MAX_TEST_STATE_BYTES) {
-                    ByteBuffer payload = ByteBuffer.allocate(payloadLength);
-                    readFully(bridge, payload);
-                    testState = Messages.decodeTestState(payload.flip());
                 } else {
                     throw new ProtocolException("Unexpected message type %d of %d bytes".formatted(type, payloadLength));
                 }

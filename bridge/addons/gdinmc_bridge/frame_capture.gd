@@ -2,7 +2,8 @@ extends RefCounted
 
 ## Sends the editor's picture only when the mod has asked for one with a credit, so
 ## the editor does no extra work while the Editor Screen is closed. An idle editor
-## draws nothing new, so it sends nothing either.
+## draws nothing new, so it sends nothing either. The mod may ask for half-size
+## pictures, which the GPU shrinks before they are read.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
@@ -28,6 +29,15 @@ var _flushing := false
 ## Frames drawn to bring reads back since a read last came back.
 var _flushes := 0
 var _logged_format := false
+## 2 while the mod asks for half-size pictures, else 1.
+var _divisor := 1
+## Draws the editor's picture at half size. Made the first time the mod asks for half size.
+var _small_picture: SubViewport
+## Godot draws a viewport's children first, so the small picture shows the editor's frame before the last.
+var _behind := false
+var _catching_up := false
+## The editor drew a frame since the last flush_reads().
+var _drew := false
 
 
 func _init(viewport: Viewport, connection: BridgeConnection) -> void:
@@ -43,6 +53,32 @@ func stop() -> void:
 	_stopped = true
 	if RenderingServer.frame_post_draw.is_connected(_on_frame_post_draw):
 		RenderingServer.frame_post_draw.disconnect(_on_frame_post_draw)
+	if is_instance_valid(_small_picture):
+		_small_picture.queue_free()
+	_small_picture = null
+
+
+## 2 for half-size pictures, anything else for full size.
+func set_divisor(divisor: int) -> void:
+	_divisor = 2 if divisor == 2 else 1
+	if _divisor == 2 and not _small_picture:
+		_small_picture = SubViewport.new()
+		_small_picture.disable_3d = true
+		_small_picture.gui_disable_input = true
+		_small_picture.size = _half_size()
+		var editor_picture := TextureRect.new()
+		editor_picture.texture = _viewport.get_texture()
+		editor_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		editor_picture.stretch_mode = TextureRect.STRETCH_SCALE
+		# Halved with linear filtering, each pixel is the average of the 2x2 editor pixels it covers.
+		editor_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		editor_picture.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_small_picture.add_child(editor_picture)
+		_viewport.add_child(_small_picture)
+	if _small_picture:
+		_small_picture.render_target_update_mode = SubViewport.UPDATE_ALWAYS if _divisor == 2 else SubViewport.UPDATE_DISABLED
+	# The picture at the new size is not drawn yet.
+	_behind = true
 
 
 func add_credit() -> void:
@@ -53,23 +89,37 @@ func add_credit() -> void:
 
 
 ## Runs every main loop iteration. An editor that stopped drawing would hold back its last
-## pictures, which the player would see only after the next change. So while reads are out and
-## the editor has nothing new to draw, the Bridge draws the same picture again.
+## pictures, which the player would see only after the next change. So once the editor has
+## stopped drawing, the Bridge draws the same picture again: once to bring the small picture
+## up to date, and while reads are out.
 func flush_reads() -> void:
-	if _pending_reads > 0 and _flushes < MAX_FLUSHES and not _stopped and not RenderingServer.has_changed():
+	# Checked a main loop iteration late: an editor that is drawing brings its reads back itself, and
+	# has_changed() misses the redraws that Godot queues for later in this iteration.
+	var idle := not _drew and not RenderingServer.has_changed()
+	_drew = false
+	if _stopped or not idle:
+		return
+	if _behind:
+		_behind = false
+		_catching_up = true
+		RenderingServer.force_draw(false)
+		_catching_up = false
+	elif _pending_reads > 0 and _flushes < MAX_FLUSHES:
 		_flushes += 1
 		_flushing = true
 		RenderingServer.force_draw(false)
 		_flushing = false
 
 
-func pending_reads() -> int:
-	return _pending_reads
-
-
 func _on_frame_post_draw() -> void:
 	if _flushing:
 		return
+	if not _catching_up:
+		_drew = true
+		_behind = _divisor == 2
+	if _divisor == 2:
+		# Follows the editor's size a frame late, as its content does.
+		_small_picture.size = _half_size()
 	if _credits > 0:
 		_capture()
 	else:
@@ -79,7 +129,8 @@ func _on_frame_post_draw() -> void:
 func _capture() -> void:
 	_credits -= 1
 	_unsent_picture = false
-	if _device and _device_texture_ready():
+	var source: Viewport = _small_picture if _divisor == 2 else _viewport
+	if _device and _device_texture_ready(source):
 		# The blocking read waits for the GPU to finish, about 39 ms at 1080p on Forward+. This one
 		# arrives a few frames later and costs the editor's frame nothing.
 		var size := _device_texture_size
@@ -89,7 +140,7 @@ func _capture() -> void:
 			_flushes = 0
 			_send(size, pixels))
 		return
-	var image := _viewport.get_texture().get_image()
+	var image := source.get_texture().get_image()
 	if image == null:
 		return
 	if not _logged_format:
@@ -101,8 +152,8 @@ func _capture() -> void:
 
 
 ## Whether the viewport's texture can be read as it is: 8-bit RGBA, as the mod expects.
-func _device_texture_ready() -> bool:
-	var texture := RenderingServer.texture_get_rd_texture(_viewport.get_texture().get_rid())
+func _device_texture_ready(source: Viewport) -> bool:
+	var texture := RenderingServer.texture_get_rd_texture(source.get_texture().get_rid())
 	if texture != _device_texture:
 		_device_texture = texture
 		var format := _device.texture_get_format(texture)
@@ -111,6 +162,10 @@ func _device_texture_ready() -> bool:
 			RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB]
 		print_verbose("GDinMC Bridge: the viewport's texture is %s in format %d" % [_device_texture_size, format.format])
 	return _device_texture_is_rgba8
+
+
+func _half_size() -> Vector2i:
+	return Vector2i(_viewport.get_texture().get_size()) / 2
 
 
 func _send(size: Vector2i, pixels: PackedByteArray) -> void:

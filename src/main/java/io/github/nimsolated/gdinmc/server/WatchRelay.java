@@ -24,7 +24,6 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * Watching on the server, dedicated or integrated: Owners send where their monitor floats, and {@link WatchRules} decides which
@@ -56,11 +55,6 @@ public final class WatchRelay {
 
     public static void onReceived(PictureReceivedPayload payload, IPayloadContext context) {
         RULES.received(context.player().getUUID(), payload.owner());
-    }
-
-    /** The state the server holds for an Owner, or null when nobody may see their monitor. For the client test run. */
-    public static @Nullable MonitorState watchedState(UUID owner) {
-        return RULES.watched(owner);
     }
 
     @SubscribeEvent
