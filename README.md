@@ -62,6 +62,9 @@ Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZER
 join a world or a server, and the action bar says when it turns on or off. The server needs GDinMC too. On a server without it,
 `J` says so and nothing is sent.
 
+While Watching is on, an Ender Eye in the top-left corner shows it, with the number of players who see your monitor beside it. It
+shows in Focus too, where the rest of the HUD is hidden. `F1` hides it with the HUD, and the Editor Screen covers it.
+
 Players with GDinMC within 16 blocks of you, in the same dimension, see your monitor where it floats in front of you, also while
 you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a spectator or invisible.
 Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers see a blue frame round
@@ -119,11 +122,13 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture fills the Editor Screen. Then it shows a second player's monitor as the server would, in Focus and out
 of it, saves a picture of each to `runs/shots/screenshots/` and checks that the frame is there only in Focus. It puts both state
 payloads through their codecs. It turns Show other players' Editor Monitors off and checks that the panel goes and that a late one
-from the server stays away. It puts the allow list through its codec. Then it opens the Editor Screen again, asks the editor to
-quit, checks that the screen reports a normal close, and closes the game.
+from the server stays away. It puts the allow list through its codec. It turns Watching on with `J` and a count of two players
+and checks that the top-left corner shows the sign, in the HUD and in Focus, with a picture of each. Then it opens the Editor
+Screen again, checks that the screen covers the sign, asks the editor to quit, checks that the screen reports a normal close, and
+closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The Focus frame, hiding other players'
-monitors and the allow list are the checks in progress now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's
+monitors, the allow list and the Watching sign are the checks in progress now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's
 git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing

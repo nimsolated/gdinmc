@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatcherCountPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -101,6 +102,15 @@ public final class WatchRelay {
             @Override
             public void picture(UUID viewer, UUID owner, byte[] jpeg) {
                 send(server, viewer, new WatchedPicturePayload(owner, jpeg));
+            }
+
+            @Override
+            public void viewers(UUID owner, int count) {
+                ServerPlayer player = server.getPlayerList().getPlayer(owner);
+                // An Owner on an older GDinMC lacks this channel, and sending on a missing channel throws.
+                if (player != null && player.connection.hasChannel(WatcherCountPayload.TYPE)) {
+                    PacketDistributor.sendToPlayer(player, new WatcherCountPayload(count));
+                }
             }
         });
     }

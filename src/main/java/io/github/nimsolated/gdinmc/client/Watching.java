@@ -8,13 +8,18 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -33,6 +38,10 @@ public final class Watching {
     private static int picturesSent;
     /** The server forgets the list at logout, so it goes again after each join. */
     private static List<? extends String> allowedSent = List.of();
+    /** The server's count of Viewers, as the sign draws it. */
+    private static String watchers = "0";
+    /** Made at the first draw: an item stack made while the mod loads finds the item's components not bound yet. */
+    private static ItemStack signIcon = ItemStack.EMPTY;
 
     private Watching() {
     }
@@ -44,6 +53,11 @@ public final class Watching {
     /** The server's credit, on the client thread. */
     public static void credit() {
         credit = true;
+    }
+
+    /** The server's count of the Viewers who see the monitor, on the client thread. */
+    public static void watchers(int count) {
+        watchers = Integer.toString(count);
     }
 
     /** Pictures sent since the game started. For the client test run. */
@@ -66,8 +80,31 @@ public final class Watching {
         lastSent = MonitorStatePayload.HIDDEN;
         credit = false;
         allowedSent = List.of();
+        watchers = "0";
         // Drops the last session and the frame buffers; an encode still running finishes into nothing.
         encoder = new PictureEncoder();
+    }
+
+    @SubscribeEvent
+    public static void registerSign(RegisterGuiLayersEvent event) {
+        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(ModIdentity.MOD_ID, "watching_sign"),
+                (graphics, delta) -> drawSign(graphics));
+    }
+
+    /**
+     * While Watching is on, an Ender Eye and the count of Viewers in the top-left corner. The Editor Screen covers it; Focus hides
+     * the rest of the HUD and draws it alone.
+     */
+    static void drawSign(GuiGraphics graphics) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!on || minecraft.options.hideGui) {
+            return;
+        }
+        if (signIcon.isEmpty()) {
+            signIcon = new ItemStack(Items.ENDER_EYE);
+        }
+        graphics.renderItem(signIcon, 4, 4);
+        graphics.drawString(minecraft.font, watchers, 22, 8, 0xFFFFFFFF);
     }
 
     @SubscribeEvent

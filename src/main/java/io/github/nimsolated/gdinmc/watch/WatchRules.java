@@ -47,6 +47,9 @@ public final class WatchRules {
         void credit(UUID owner);
 
         void picture(UUID viewer, UUID owner, byte[] jpeg);
+
+        /** How many Viewers see an Owner's panel, sent only when it changed, and 0 once the last one went. */
+        void viewers(UUID owner, int count);
     }
 
     /** A watched Owner. */
@@ -77,6 +80,11 @@ public final class WatchRules {
     private final Set<UUID> optedOut = new HashSet<>();
     /** Per Owner who chose them, the Viewers who may see the panel. Names compare without case, as Minecraft's do. */
     private final Map<UUID, Set<String>> allowed = new HashMap<>();
+    /**
+     * The Viewer count each Owner was last sent, kept apart from {@link #watched} because the 0 must still go out after the Owner's
+     * entry went. Only Owners with Viewers are in it.
+     */
+    private final Map<UUID, Integer> viewersSent = new HashMap<>();
     private long tick;
 
     /** An Owner's monitor state, or null when it is not watched: Watching is off, or the monitor is hidden. */
@@ -200,6 +208,21 @@ public final class WatchRules {
                 out.credit(owner);
             }
         }
+        for (Iterator<UUID> owners = viewersSent.keySet().iterator(); owners.hasNext(); ) {
+            UUID owner = owners.next();
+            if (!shownTo.containsKey(owner)) {
+                owners.remove();
+                if (players.containsKey(owner)) {
+                    out.viewers(owner, 0);
+                }
+            }
+        }
+        for (Map.Entry<UUID, Map<UUID, Shown>> entry : shownTo.entrySet()) {
+            Integer count = entry.getValue().size();
+            if (!count.equals(viewersSent.put(entry.getKey(), count))) {
+                out.viewers(entry.getKey(), count);
+            }
+        }
     }
 
     /** Forgets a player who left, as an Owner and as a Viewer. Their Viewers are told at the next tick. */
@@ -207,6 +230,7 @@ public final class WatchRules {
         watched.remove(player);
         optedOut.remove(player);
         allowed.remove(player);
+        viewersSent.remove(player);
         for (Map<UUID, Shown> viewers : shownTo.values()) {
             viewers.remove(player);
         }
@@ -217,6 +241,7 @@ public final class WatchRules {
         shownTo.clear();
         optedOut.clear();
         allowed.clear();
+        viewersSent.clear();
     }
 
     /** True when nobody is watched and no Viewer still has a panel to hide, so the relay's tick has nothing to do. */

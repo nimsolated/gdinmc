@@ -156,6 +156,7 @@ public final class EditorMonitor {
     public static void onRenderGui(RenderGuiEvent.Pre event) {
         if (focus > 0f) {
             event.setCanceled(true);
+            Watching.drawSign(event.getGuiGraphics());
         }
     }
 

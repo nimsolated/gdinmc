@@ -12,6 +12,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatcherCountPayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.netty.buffer.Unpooled;
@@ -65,8 +66,9 @@ import org.slf4j.Logger;
  * editor's picture fills the window. Then it shows a second player's panel as the server would, in Focus and out of it, and checks that
  * the window's middle row crosses the panel's Focus frame only in Focus, and it puts the two state payloads through their codecs. It turns
  * Show other players' Editor Monitors off and checks that the panel goes and a late one from the server stays away, and it puts
- * the Owner's allow list through its codec. Last it
- * opens the Editor Screen again, asks the editor to quit and checks that the connection ends with a normal close. The checks of
+ * the Owner's allow list through its codec. It turns Watching on with {@code J} and two Viewers and checks that the top-left corner
+ * of the window shows the sign, in the HUD and in Focus, and that the Editor Screen covers it. Last it asks the editor to quit from
+ * the Editor Screen and checks that the connection ends with a normal close. The checks of
  * milestone 1, and the questions to the Bridge's test probe and the input calls they use, are in the git history of this file and come
  * back with the next check that needs them: the project picker and Bridge prompt pictures, the picture's
  * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
@@ -105,10 +107,19 @@ public final class ScreenshotDirector {
             MonitorPlacement.DEFAULT_DISTANCE);
     /** How far a pixel's channel may be from the colour looked for. */
     private static final int COLOUR_TOLERANCE = 8;
+    /** The top-left corner the Watching sign is drawn in, in GUI pixels. */
+    private static final int CORNER_WIDTH = 32;
+    private static final int CORNER_HEIGHT = 24;
+    /** The Ender Eye and its count change far more of the corner than this. */
+    private static final int SIGN_PIXELS = 40;
+    /** Asks {@link #shotSaved} for the picture's measures without a file. */
+    private static final String NOT_SAVED = "";
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        SHOWING_A_PANEL_IN_FOCUS, SHOWING_A_PANEL_OUT_OF_FOCUS, HIDING_OTHER_MONITORS, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
+        SHOWING_A_PANEL_IN_FOCUS, SHOWING_A_PANEL_OUT_OF_FOCUS, HIDING_OTHER_MONITORS, SEEING_NO_SIGN, SHOWING_THE_SIGN, FOCUSING,
+        SHOWING_THE_SIGN_IN_FOCUS, HIDING_THE_SIGN_IN_FOCUS, PUTTING_THE_MONITOR_AWAY, OPENING_THE_EDITOR_SCREEN, COVERING_THE_SIGN,
+        COVERING_NO_SIGN, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -119,6 +130,10 @@ public final class ScreenshotDirector {
     private static int centrePixel;
     /** The pixels of the Focus frame's colour in the last picture's middle row. */
     private static int framePixels;
+    /** The corner of the last picture, one ARGB pixel per GUI pixel. */
+    private static final int[] corner = new int[CORNER_WIDTH * CORNER_HEIGHT];
+    /** How many GUI pixels of the corner changed from the picture before. */
+    private static int cornerChanges;
     private static @Nullable RemotePlayer watchedOwner;
 
     private ScreenshotDirector() {
@@ -249,12 +264,85 @@ public final class ScreenshotDirector {
                     ClientConfig.SHOW_OTHER_MONITORS.set(true);
                     minecraft.level.removeEntity(watchedOwner.getId(), Entity.RemovalReason.DISCARDED);
                     minecraft.options.hideGui = false;
+                    enter(Phase.SEEING_NO_SIGN);
+                }
+            }
+            case SEEING_NO_SIGN -> {
+                if (shotSaved(NOT_SAVED)) {
+                    if (!minecraft.getConnection().hasChannel(WatcherCountPayload.TYPE)) {
+                        throw failed("The integrated server has no channel for the count of Viewers");
+                    }
+                    roundTrip(minecraft, WatcherCountPayload.CODEC, new WatcherCountPayload(2));
+                    // One client cannot watch itself, so the count is the one two Viewers would bring.
+                    Watching.watchers(2);
+                    KeyMapping.click(KeyMappings.TOGGLE_WATCHING.getKey());
+                    enter(Phase.SHOWING_THE_SIGN);
+                }
+            }
+            case SHOWING_THE_SIGN -> {
+                if (shotSaved("03_watching_sign.png")) {
+                    if (!Watching.isOn() || cornerChanges < SIGN_PIXELS) {
+                        throw failed("With Watching on the corner must show the sign: Watching on %s, %d of the corner's pixels changed"
+                                .formatted(Watching.isOn(), cornerChanges));
+                    }
+                    LOGGER.info("[screenshots] With Watching on, {} of the corner's pixels show the sign", cornerChanges);
+                    EditorMonitor.show(minecraft);
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUSING);
+                }
+            }
+            case FOCUSING -> {
+                boolean inFocus = minecraft.screen instanceof MonitorFocusScreen && EditorMonitor.inFullFocus();
+                if (waitUntil(inFocus, "G to bring the monitor into Focus")) {
+                    enter(Phase.SHOWING_THE_SIGN_IN_FOCUS);
+                }
+            }
+            case SHOWING_THE_SIGN_IN_FOCUS -> {
+                if (shotSaved("04_watching_sign_in_focus.png")) {
+                    // F1 hides the sign, so the same Focus without it is the picture to compare with.
+                    minecraft.options.hideGui = true;
+                    enter(Phase.HIDING_THE_SIGN_IN_FOCUS);
+                }
+            }
+            case HIDING_THE_SIGN_IN_FOCUS -> {
+                if (shotSaved(NOT_SAVED)) {
+                    if (cornerChanges < SIGN_PIXELS) {
+                        throw failed("Focus hides the HUD, but the sign must still show: %d of the corner's pixels changed without it"
+                                .formatted(cornerChanges));
+                    }
+                    LOGGER.info("[screenshots] In Focus, {} of the corner's pixels show the sign", cornerChanges);
+                    minecraft.options.hideGui = false;
+                    minecraft.setScreen(null);
+                    KeyMapping.click(KeyMappings.TOGGLE_MONITOR.getKey());
+                    enter(Phase.PUTTING_THE_MONITOR_AWAY);
+                }
+            }
+            case PUTTING_THE_MONITOR_AWAY -> {
+                // With the monitor out, G would bring it into Focus again.
+                if (waitUntil(!EditorMonitor.isOut(), "H to put the monitor away")) {
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.OPENING_THE_EDITOR_SCREEN);
                 }
             }
             case OPENING_THE_EDITOR_SCREEN -> {
                 if (waitUntil(minecraft.screen != null && minecraft.screen.getClass() == EditorScreen.class, "G to open the Editor Screen")) {
+                    enter(Phase.COVERING_THE_SIGN);
+                }
+            }
+            case COVERING_THE_SIGN -> {
+                if (shotSaved(NOT_SAVED)) {
+                    minecraft.options.hideGui = true;
+                    enter(Phase.COVERING_NO_SIGN);
+                }
+            }
+            case COVERING_NO_SIGN -> {
+                if (shotSaved(NOT_SAVED)) {
+                    if (cornerChanges >= SIGN_PIXELS) {
+                        throw failed("The Editor Screen must cover the sign, but %d of the corner's pixels went with it"
+                                .formatted(cornerChanges));
+                    }
+                    LOGGER.info("[screenshots] The Editor Screen covers the sign");
+                    minecraft.options.hideGui = false;
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
@@ -295,7 +383,7 @@ public final class ScreenshotDirector {
         minecraft.player.yBodyRotO = YAW;
     }
 
-    /** Saves the asked-for picture and keeps its centre pixel and the frame pixels in its middle row. */
+    /** Saves the asked-for picture and keeps its centre pixel, the frame pixels in its middle row and its top-left corner. */
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
         if (!ENABLED || pendingShot == null) {
@@ -310,6 +398,19 @@ public final class ScreenshotDirector {
                 if (isColour(image.getPixelRGBA(x, middle), WatchedMonitors.FOCUS_FRAME_COLOUR)) {
                     framePixels++;
                 }
+            }
+            int scale = (int) minecraft.getWindow().getGuiScale();
+            cornerChanges = 0;
+            for (int i = 0; i < corner.length; i++) {
+                int pixel = image.getPixelRGBA(i % CORNER_WIDTH * scale + scale / 2, i / CORNER_WIDTH * scale + scale / 2);
+                if (!isColour(pixel, corner[i])) {
+                    cornerChanges++;
+                }
+                corner[i] = pixel & 0xFF00FF00 | pixel >> 16 & 0xFF | (pixel & 0xFF) << 16;
+            }
+            if (pendingShot.equals(NOT_SAVED)) {
+                pendingShot = null;
+                return;
             }
             Path file = minecraft.gameDirectory.toPath().resolve("screenshots").resolve(pendingShot);
             Files.createDirectories(file.getParent());
