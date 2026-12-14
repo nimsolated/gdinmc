@@ -28,4 +28,13 @@ class ModMetadataTest {
         assertTrue(metadata.contains("modId = \"" + ModIdentity.MOD_ID + "\""));
         assertFalse(metadata.contains("${"), "unexpanded placeholder left in neoforge.mods.toml");
     }
+
+    /** A dependency marked for the client alone would let a server load the mod without NeoForge's version check. */
+    @Test
+    void noDependencyIsClientOnly() throws IOException {
+        String metadata = Files.readString(EXPANDED_METADATA);
+
+        assertFalse(metadata.contains("side = \"CLIENT\""), "a dependency in neoforge.mods.toml is client-only");
+        assertTrue(metadata.contains("side = \"BOTH\""));
+    }
 }

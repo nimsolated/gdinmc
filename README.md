@@ -8,6 +8,9 @@ Requires Minecraft 1.21.1, NeoForge 21.1.267 or newer, Java 21, and Windows or L
 your own Godot 4.8 or newer. On Linux the mod starts Godot on X11, through XWayland on a Wayland desktop, and Minecraft must run on
 X11 or XWayland too: Wayland lets no program keep its window behind another's. The macOS code is written but has not run on a Mac.
 
+GDinMC also loads on a NeoForge server. It adds no blocks or items, so a client with GDinMC joins a server without it, and a client
+without it joins a server with it.
+
 The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design decisions are in [docs/adr](docs/adr).
 
 ## Setup
@@ -111,8 +114,29 @@ The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/g
 and a Godot window for well under a minute, and it is silent. Nothing in it happens unless the game is started with
 `-Dgdinmc.screenshots=true`, which only this task sets. CI runs it in the `client` job on a virtual display.
 
+### Server start check (development)
+
+```
+./gradlew runServerCheck
+```
+
+Starts a dedicated server with the mod in its own folder, `runs/servercheck/`, and stops it once it has started. The task fails
+unless the server's log has the check's line, because a server still exits with code 0 when its mod loading fails, for example
+when the mod loads a client-only class. CI runs it in the `server` job.
+
 ## Run
 
 ```
 ./gradlew runClient
 ```
+
+For two players, start a dedicated server and two clients, then join `localhost` through Multiplayer in each client:
+
+```
+./gradlew runServer
+./gradlew runClient
+./gradlew runClient2
+```
+
+The server uses `runs/server/`, with online mode off so the dev clients' names can join. The second client plays as `Viewer`, in
+its own game folder, `runs/client2/`.
