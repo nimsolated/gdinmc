@@ -104,6 +104,10 @@ public final class WatchedMonitors {
         }
     }
 
+    static int count() {
+        return WATCHED.size();
+    }
+
     /** A picture of an Owner's editor, on the client thread. It shows once decoded, if the same panel is still there. */
     public static void picture(UUID owner, byte[] jpeg) {
         Watched watched = WATCHED.get(owner);
