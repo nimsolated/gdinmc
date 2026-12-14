@@ -39,8 +39,8 @@ final class PictureEncoder {
     private @Nullable ByteBuffer frame;
     private @Nullable ByteBuffer scaled;
 
-    /** The picture of one encode, with the numbers the test run logs. */
-    record Picture(byte[] jpeg, int width, int height, int quality, long millis) {
+    /** The picture of one encode and the quality it took. */
+    record Picture(byte[] jpeg, int quality) {
     }
 
     /**
@@ -88,7 +88,6 @@ final class PictureEncoder {
     }
 
     private Result encodeNewest(EditorSession session, int startQuality) {
-        long started = System.nanoTime();
         int[] size = new int[2];
         long number = session.readLatestFrame((rgba, width, height) -> {
             int bytes = width * height * CHANNELS;
@@ -117,14 +116,13 @@ final class PictureEncoder {
         for (int tried = startQuality; tried > 0; tried = PictureQuality.lower(tried)) {
             byte[] jpeg = writeJpeg(pixels, fit, tried);
             if (jpeg.length <= WatchRules.MAX_PICTURE_BYTES) {
-                return new Result(number, new Picture(jpeg, fit.width(), fit.height(), tried, (System.nanoTime() - started) / 1_000_000));
+                return new Result(number, new Picture(jpeg, tried));
             }
         }
         return new Result(number, null);
     }
 
-    /** Package-visible for the client test run, which makes a JPEG larger than Viewers take. */
-    static byte[] writeJpeg(ByteBuffer pixels, PictureSize size, int quality) {
+    private static byte[] writeJpeg(ByteBuffer pixels, PictureSize size, int quality) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(WatchRules.MAX_PICTURE_BYTES);
         try (STBIWriteCallback write = STBIWriteCallback.create((context, data, length) -> {
             ByteBuffer chunk = STBIWriteCallback.getData(data, length);

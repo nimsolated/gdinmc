@@ -35,11 +35,6 @@ final class EditorCursor {
         GLFW.glfwSetCursor(window, standard == 0 ? 0 : MADE[godotShape]);
     }
 
-    /** The shape on show, for the client test run. */
-    static int shown() {
-        return shown;
-    }
-
     /** As Godot's Windows build draws its shapes. GLFW has no wait, busy or help cursor, so those stay arrows. */
     private static int glfwShape(int godotShape) {
         return switch (godotShape) {

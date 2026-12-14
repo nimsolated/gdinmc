@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(3)
+	assert_int(hello[&"version"]).is_equal(4)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -68,22 +68,17 @@ func test_quit_request_matches_the_example() -> void:
 	assert_dict(BridgeProtocol.decode(_examples["quit_request"])).is_equal({&"type": BridgeProtocol.MessageType.QUIT_REQUEST})
 
 
+func test_picture_scale_matches_the_example() -> void:
+	assert_dict(BridgeProtocol.decode(_examples["picture_scale"])).is_equal(
+			{&"type": BridgeProtocol.MessageType.PICTURE_SCALE, &"divisor": 2})
+
+
 func test_cursor_shape_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_cursor_shape(DisplayServer.CURSOR_IBEAM)).is_equal(_examples["cursor_shape"])
 
 
 func test_mouse_mode_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_mouse_mode(true)).is_equal(_examples["mouse_mode"])
-
-
-func test_test_messages_match_the_examples() -> void:
-	assert_array(BridgeProtocol.encode_test_state('{"text":"abc"}')).is_equal(_examples["test_state"])
-	assert_dict(BridgeProtocol.decode(_examples["test_command"])).is_equal({
-		&"type": BridgeProtocol.MessageType.TEST_COMMAND, &"command": "state",
-	})
-	var cut := _examples["test_command"].slice(0, -1)
-	cut.encode_u32(0, cut.size() - BridgeProtocol.LENGTH_BYTES)
-	assert_dict(BridgeProtocol.decode(cut)).is_empty()
 
 
 func test_complete_message_size_waits_for_the_whole_message() -> void:
