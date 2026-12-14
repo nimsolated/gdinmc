@@ -2,10 +2,14 @@ package io.github.nimsolated.gdinmc.network;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.client.WatchedMonitors;
+import io.github.nimsolated.gdinmc.client.Watching;
 import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.github.nimsolated.gdinmc.watch.WatchRules;
+import io.netty.buffer.ByteBuf;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -25,6 +29,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 public final class WatchPayloads {
 
     private static final String VERSION = "1";
+    /** A longer JPEG fails to decode, which ends the sender's connection: GDinMC never sends one. */
+    private static final StreamCodec<ByteBuf, byte[]> JPEG = ByteBufCodecs.byteArray(WatchRules.MAX_PICTURE_BYTES);
 
     private WatchPayloads() {
     }
@@ -74,6 +80,54 @@ public final class WatchPayloads {
         }
     }
 
+    /** From an Owner, for the credit the server gave: their editor's picture as a JPEG. */
+    public record MonitorPicturePayload(byte[] jpeg) implements CustomPacketPayload {
+        public static final Type<MonitorPicturePayload> TYPE = new Type<>(id("monitor_picture"));
+        public static final StreamCodec<FriendlyByteBuf, MonitorPicturePayload> CODEC = StreamCodec.composite(JPEG, MonitorPicturePayload::jpeg,
+                MonitorPicturePayload::new);
+
+        @Override
+        public Type<MonitorPicturePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** From a Viewer: the last picture of this Owner is shown, so the next may come. */
+    public record PictureReceivedPayload(UUID owner) implements CustomPacketPayload {
+        public static final Type<PictureReceivedPayload> TYPE = new Type<>(id("picture_received"));
+        public static final StreamCodec<FriendlyByteBuf, PictureReceivedPayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
+                PictureReceivedPayload::owner, PictureReceivedPayload::new);
+
+        @Override
+        public Type<PictureReceivedPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** To a Viewer: the newest picture of an Owner's editor. */
+    public record WatchedPicturePayload(UUID owner, byte[] jpeg) implements CustomPacketPayload {
+        public static final Type<WatchedPicturePayload> TYPE = new Type<>(id("watched_picture"));
+        public static final StreamCodec<FriendlyByteBuf, WatchedPicturePayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
+                WatchedPicturePayload::owner, JPEG, WatchedPicturePayload::jpeg, WatchedPicturePayload::new);
+
+        @Override
+        public Type<WatchedPicturePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** To an Owner: a Viewer is near, so send one picture. */
+    public record PictureCreditPayload() implements CustomPacketPayload {
+        public static final Type<PictureCreditPayload> TYPE = new Type<>(id("picture_credit"));
+        public static final PictureCreditPayload INSTANCE = new PictureCreditPayload();
+        public static final StreamCodec<FriendlyByteBuf, PictureCreditPayload> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<PictureCreditPayload> type() {
+            return TYPE;
+        }
+    }
+
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         // optional() returns a copy, so the returned registrar is the one to use.
@@ -81,6 +135,11 @@ public final class WatchPayloads {
         registrar.playToServer(MonitorStatePayload.TYPE, MonitorStatePayload.CODEC, WatchRelay::onState);
         // A lambda, not a method reference: a dedicated server must never load the client class it calls.
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
+        registrar.playToServer(MonitorPicturePayload.TYPE, MonitorPicturePayload.CODEC, WatchRelay::onPicture);
+        registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
+        registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
+                (payload, context) -> WatchedMonitors.picture(payload.owner(), payload.jpeg()));
+        registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit());
     }
 
     private static ResourceLocation id(String path) {

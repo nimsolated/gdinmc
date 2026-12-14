@@ -2,6 +2,7 @@ package io.github.nimsolated.gdinmc.watch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,6 +34,16 @@ class WatchRulesTest {
         public void hide(UUID viewer, UUID owner) {
             sent.add("hide %s %s".formatted(name(viewer), name(owner)));
         }
+
+        @Override
+        public void credit(UUID owner) {
+            sent.add("credit " + name(owner));
+        }
+
+        @Override
+        public void picture(UUID viewer, UUID owner, byte[] jpeg) {
+            sent.add("picture %s %s %d".formatted(name(viewer), name(owner), jpeg[0]));
+        }
     };
 
     @BeforeEach
@@ -46,7 +57,7 @@ class WatchRulesTest {
         rules.state(OWNER, STATE);
         tick();
         tick();
-        assertEquals(List.of("show viewer owner 30.0"), sent);
+        assertEquals(List.of("show viewer owner 30.0"), panels());
     }
 
     @Test
@@ -54,7 +65,7 @@ class WatchRulesTest {
         players.put(VIEWER, new Spot("overworld", 16.01, 64, 0, true));
         rules.state(OWNER, STATE);
         tick();
-        assertEquals(List.of(), sent);
+        assertEquals(List.of(), panels());
     }
 
     @Test
@@ -62,7 +73,7 @@ class WatchRulesTest {
         players.put(VIEWER, new Spot("nether", 1, 64, 0, true));
         rules.state(OWNER, STATE);
         tick();
-        assertEquals(List.of(), sent);
+        assertEquals(List.of(), panels());
     }
 
     @Test
@@ -72,7 +83,7 @@ class WatchRulesTest {
         players.put(VIEWER, new Spot("overworld", 20, 64, 0, true));
         tick();
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
     }
 
     @Test
@@ -81,7 +92,7 @@ class WatchRulesTest {
         tick();
         players.put(VIEWER, new Spot("nether", 0, 64, 0, true));
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
     }
 
     @Test
@@ -92,7 +103,7 @@ class WatchRulesTest {
         rules.state(OWNER, new MonitorState(50, 2.5, 2));
         tick();
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "show viewer owner 50.0"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "show viewer owner 50.0"), panels());
     }
 
     @Test
@@ -109,7 +120,7 @@ class WatchRulesTest {
         tick();
         rules.state(OWNER, null);
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
         assertNull(rules.watched(OWNER));
         assertTrue(rules.isEmpty());
     }
@@ -120,7 +131,7 @@ class WatchRulesTest {
         tick();
         players.put(OWNER, new Spot("overworld", 0, 64, 0, false));
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
     }
 
     @Test
@@ -128,7 +139,7 @@ class WatchRulesTest {
         players.remove(VIEWER);
         rules.state(OWNER, STATE);
         tick();
-        assertEquals(List.of(), sent);
+        assertEquals(List.of(), panels());
     }
 
     @Test
@@ -138,7 +149,7 @@ class WatchRulesTest {
         rules.logout(OWNER);
         players.remove(OWNER);
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
         assertTrue(rules.isEmpty());
     }
 
@@ -151,7 +162,7 @@ class WatchRulesTest {
         tick();
         rules.state(OWNER, null);
         tick();
-        assertEquals(List.of("show viewer owner 30.0"), sent);
+        assertEquals(List.of("show viewer owner 30.0"), panels());
         assertTrue(rules.isEmpty());
     }
 
@@ -173,11 +184,166 @@ class WatchRulesTest {
         assertFalse(rules.isEmpty());
     }
 
+    @Test
+    void noCreditWithoutAViewer() {
+        players.remove(VIEWER);
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void oneCreditUntilAPictureArrives() {
+        rules.state(OWNER, STATE);
+        for (int tick = 0; tick < 20; tick++) {
+            tick();
+        }
+        assertEquals(List.of("show viewer owner 30.0", "credit owner"), sent);
+    }
+
+    @Test
+    void fourTicksPassBetweenCredits() {
+        rules.state(OWNER, STATE);
+        tick();
+        sent.clear();
+        assertTrue(rules.picture(OWNER, jpeg(1)));
+        List<Integer> creditTicks = new ArrayList<>();
+        for (int tick = 1; tick <= 4; tick++) {
+            tick();
+            if (sent.contains("credit owner")) {
+                creditTicks.add(tick);
+                sent.clear();
+            }
+        }
+        assertEquals(List.of(4), creditTicks);
+    }
+
+    @Test
+    void aPictureWithoutACreditIsDropped() {
+        rules.state(OWNER, STATE);
+        assertFalse(rules.picture(OWNER, jpeg(1)), "no credit was given yet");
+        tick();
+        assertTrue(rules.picture(OWNER, jpeg(1)));
+        assertFalse(rules.picture(OWNER, jpeg(2)), "the credit was used");
+    }
+
+    @Test
+    void aPictureOverTheLimitIsDropped() {
+        rules.state(OWNER, STATE);
+        tick();
+        assertFalse(rules.picture(OWNER, new byte[WatchRules.MAX_PICTURE_BYTES + 1]));
+        assertTrue(rules.picture(OWNER, new byte[WatchRules.MAX_PICTURE_BYTES]));
+    }
+
+    @Test
+    void aPictureFromAPlayerWhoIsNotWatchedIsDropped() {
+        assertFalse(rules.picture(OWNER, jpeg(1)));
+        assertTrue(rules.isEmpty());
+    }
+
+    @Test
+    void theViewerGetsThePictureOnceAndTheNewestReplacesTheOlder() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.picture(OWNER, jpeg(1));
+        tick();
+        rules.received(VIEWER, OWNER);
+        for (int tick = 0; tick < 4; tick++) {
+            tick();
+        }
+        rules.picture(OWNER, jpeg(2));
+        tick();
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "credit owner", "picture viewer owner 1", "credit owner",
+                "picture viewer owner 2"), sent);
+    }
+
+    @Test
+    void aSecondPictureWaitsUntilTheFirstIsReceivedAndThenOnlyTheNewestGoes() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.picture(OWNER, jpeg(1));
+        tick();
+        for (int picture = 2; picture <= 3; picture++) {
+            for (int tick = 0; tick < 4; tick++) {
+                tick();
+            }
+            assertTrue(rules.picture(OWNER, jpeg(picture)));
+        }
+        tick();
+        assertEquals(List.of("picture viewer owner 1"), sent.stream().filter(line -> line.startsWith("picture")).toList());
+        rules.received(VIEWER, OWNER);
+        tick();
+        tick();
+        assertEquals(List.of("picture viewer owner 1", "picture viewer owner 3"),
+                sent.stream().filter(line -> line.startsWith("picture")).toList());
+    }
+
+    @Test
+    void aViewerWhoComesIntoRangeGetsTheNewestPictureAtOnce() {
+        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true));
+        UUID other = new UUID(0, 3);
+        players.put(other, new Spot("overworld", 1, 64, 0, true));
+        rules.state(OWNER, STATE);
+        tick();
+        rules.picture(OWNER, jpeg(1));
+        tick();
+        sent.clear();
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "picture viewer owner 1"), sent);
+    }
+
+    @Test
+    void receivedForAPairThatHasNothingInFlightIsIgnored() {
+        rules.received(VIEWER, OWNER);
+        rules.state(OWNER, STATE);
+        tick();
+        rules.received(VIEWER, OWNER);
+        rules.received(OWNER, VIEWER);
+        assertEquals(List.of("show viewer owner 30.0", "credit owner"), sent);
+    }
+
+    @Test
+    void hidingTheMonitorDropsTheStoredPicture() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.picture(OWNER, jpeg(1));
+        rules.state(OWNER, null);
+        tick();
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "credit owner", "hide viewer owner", "show viewer owner 30.0", "credit owner"),
+                sent);
+    }
+
+    @Test
+    void anOwnerWithAPictureLeavesNothingBehindAtLogout() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.picture(OWNER, jpeg(1));
+        tick();
+        assertNotNull(rules.watched(OWNER));
+        rules.logout(OWNER);
+        players.remove(OWNER);
+        tick();
+        assertTrue(rules.isEmpty());
+    }
+
+    private static byte[] jpeg(int marker) {
+        return new byte[] {(byte) marker, 1, 2, 3};
+    }
+
+    /** What was sent about the panels themselves, without credits and pictures. */
+    private List<String> panels() {
+        return sent.stream().filter(line -> line.startsWith("show") || line.startsWith("hide")).toList();
+    }
+
     private void tick() {
         rules.tick(players, out);
     }
 
     private static String name(UUID player) {
-        return player.equals(OWNER) ? "owner" : "viewer";
+        return player.equals(OWNER) ? "owner" : player.equals(VIEWER) ? "viewer" : "other";
     }
 }

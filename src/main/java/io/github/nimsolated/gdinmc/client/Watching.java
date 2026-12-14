@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.client;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -16,19 +17,34 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * Watching, on the Owner's side: {@code J} lets the players near the Owner see their Editor Monitor while it is in the world. It is
- * off after every join. The server decides who is near (see {@code WatchRelay}); this side only sends where the monitor floats.
+ * off after every join. The server decides who is near (see {@code WatchRelay}); this side sends where the monitor floats, and for
+ * each credit the server gives, one picture of the editor.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class Watching {
 
     private static boolean on;
     private static MonitorStatePayload lastSent = MonitorStatePayload.HIDDEN;
+    /** The server asked for a picture: a Viewer is near. */
+    private static boolean credit;
+    private static PictureEncoder encoder = new PictureEncoder();
+    private static int picturesSent;
 
     private Watching() {
     }
 
     public static boolean isOn() {
         return on;
+    }
+
+    /** The server's credit, on the client thread. */
+    public static void credit() {
+        credit = true;
+    }
+
+    /** Pictures sent since the game started. For the client test run. */
+    static int picturesSent() {
+        return picturesSent;
     }
 
     @SubscribeEvent
@@ -44,6 +60,9 @@ public final class Watching {
     private static void turnOff() {
         on = false;
         lastSent = MonitorStatePayload.HIDDEN;
+        credit = false;
+        // Drops the last session and the frame buffers; an encode still running finishes into nothing.
+        encoder = new PictureEncoder();
     }
 
     @SubscribeEvent
@@ -67,8 +86,27 @@ public final class Watching {
         }
         MonitorStatePayload state = state(minecraft);
         if (!state.equals(lastSent)) {
+            if (state.visible() && !lastSent.visible()) {
+                // The server dropped the last picture when the monitor went, so the editor's picture goes again even if it is the same.
+                encoder.reset();
+            }
             PacketDistributor.sendToServer(state);
             lastSent = state;
+        }
+        EditorSession session = EditorSessions.current();
+        if (!state.visible() || session == null) {
+            credit = false;
+        } else if (credit) {
+            // The Owner's own panel asks for frames only while they look at it, and Viewers need them either way.
+            session.requestFrame();
+            PictureEncoder current = encoder;
+            current.encode(session, picture -> {
+                if (credit && lastSent.visible() && current == encoder) {
+                    PacketDistributor.sendToServer(new MonitorPicturePayload(picture.jpeg()));
+                    credit = false;
+                    picturesSent++;
+                }
+            });
         }
     }
 
