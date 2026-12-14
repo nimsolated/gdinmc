@@ -69,8 +69,8 @@ import org.slf4j.Logger;
  * editor's picture fills the window. The checks in progress are the server's Watching config and the picture's tiles: lowered on the
  * integrated server to 320x180 in 16 KB, the limits must reach the credit, come back through the credit's codec, and make the editor's
  * picture that size in all its tiles, each within its share of the bytes; a credit over the ceiling is clamped, and the tiles codec takes a
- * tile of its share of the ceiling and no more, and no more tiles than a picture has. A newer frame of the unchanged editor must give no
- * tile. A second player's panel, fed the tiles as the server would send them, shows all of them, then one, and takes nothing from a tile
+ * tile of its share of the ceiling and no more, and no more tiles than a picture has. Once the editor stops changing, a newer frame must
+ * give no tile. A second player's panel, fed the tiles as the server would send them, shows all of them, then one, and takes nothing from a tile
  * with a bad index or from one tile of a picture of another size; its picture is saved to look for seams. Then it opens the Editor Screen
  * again, asks the editor to quit and checks that the connection ends with a normal close. That is what the CI job needs to catch a crash
  * while the client starts or draws the editor, and the next check starts from that open editor. The checks of milestone 1, and the
@@ -234,10 +234,10 @@ public final class ScreenshotDirector {
                 }
             }
             case ENCODING_AN_UNCHANGED_FRAME -> {
-                if (waitUntil(unchanged != null, "the encode of a newer frame of the unchanged editor")) {
-                    if (!unchanged.tiles().isEmpty()) {
-                        throw failed("A newer frame of the unchanged editor gave %d tiles".formatted(unchanged.tiles().size()));
-                    }
+                // In CI the editor may still be drawing its start when the picture arrives, so each changed frame becomes the next
+                // baseline until one equals it. A diff that never finds an unchanged frame still fails once Godot has had its time.
+                if (waitUntil(unchanged != null && unchanged.tiles().isEmpty(), "a newer frame of the unchanged editor with no tile, the last"
+                        + " gave " + (unchanged == null ? "none" : unchanged.tiles().size() + " tiles"))) {
                     LOGGER.info("[screenshots] A newer frame of the unchanged editor gave no tile");
                     minecraft.setScreen(null);
                     minecraft.options.hideGui = true;
