@@ -4,7 +4,7 @@ import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.watch.PictureQuality;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
-import io.github.nimsolated.gdinmc.watch.WatchRules;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CompletableFuture;
@@ -20,8 +20,8 @@ import org.slf4j.Logger;
 
 /**
  * Turns the editor's newest frame into a JPEG for Viewers, away from the render thread: copied out of the session, scaled to fit
- * {@link PictureSize}, and written at the {@link PictureQuality} that keeps it within {@link WatchRules#MAX_PICTURE_BYTES}. One
- * encode runs at a time. The buffers are the encoder's own and the garbage collector frees them with it.
+ * the server's largest {@link PictureSize}, and written at the {@link PictureQuality} that keeps it within the server's byte limit.
+ * One encode runs at a time. The buffers are the encoder's own and the garbage collector frees them with it.
  */
 final class PictureEncoder {
 
@@ -47,7 +47,7 @@ final class PictureEncoder {
      * Starts encoding the session's newest frame and hands the result to {@code done} on the client thread, or nothing when no quality
      * fits. False when an encode is running or the newest frame was already encoded.
      */
-    boolean encode(EditorSession session, Consumer<Picture> done) {
+    boolean encode(EditorSession session, PictureSize maxSize, int maxBytes, Consumer<Picture> done) {
         long newest = session.framesReceived();
         if (busy || newest == 0 || session == lastSession && newest == lastFrame) {
             return false;
@@ -57,7 +57,7 @@ final class PictureEncoder {
         lastSession = session;
         lastFrame = newest;
         int startQuality = quality;
-        CompletableFuture.supplyAsync(() -> encodeNewest(session, startQuality), Util.ioPool())
+        CompletableFuture.supplyAsync(() -> encodeNewest(session, startQuality, maxSize, maxBytes), Util.ioPool())
                 .whenCompleteAsync((result, error) -> {
                     busy = false;
                     if (error != null) {
@@ -72,7 +72,7 @@ final class PictureEncoder {
                         lastFrame = Math.max(lastFrame, result.frame());
                     }
                     if (result.picture() != null) {
-                        quality = PictureQuality.next(result.picture().quality(), result.picture().jpeg().length);
+                        quality = PictureQuality.next(result.picture().quality(), result.picture().jpeg().length, maxBytes);
                         done.accept(result.picture());
                     }
                 }, Minecraft.getInstance());
@@ -87,7 +87,7 @@ final class PictureEncoder {
     private record Result(long frame, @Nullable Picture picture) {
     }
 
-    private Result encodeNewest(EditorSession session, int startQuality) {
+    private Result encodeNewest(EditorSession session, int startQuality, PictureSize maxSize, int maxBytes) {
         long started = System.nanoTime();
         int[] size = new int[2];
         long number = session.readLatestFrame((rgba, width, height) -> {
@@ -102,12 +102,12 @@ final class PictureEncoder {
         if (number < 0) {
             return new Result(number, null);
         }
-        PictureSize fit = PictureSize.fit(size[0], size[1]);
+        PictureSize fit = PictureSize.fit(size[0], size[1], maxSize);
         ByteBuffer pixels = frame.duplicate().limit(size[0] * size[1] * CHANNELS);
         if (fit.width() != size[0] || fit.height() != size[1]) {
             int bytes = fit.width() * fit.height() * CHANNELS;
             if (scaled == null || scaled.capacity() < bytes) {
-                scaled = ByteBuffer.allocateDirect(PictureSize.MAX_WIDTH * PictureSize.MAX_HEIGHT * CHANNELS);
+                scaled = ByteBuffer.allocateDirect(bytes);
             }
             pixels = scaled.duplicate().limit(bytes);
             if (!STBImageResize.stbir_resize_uint8(frame, size[0], size[1], 0, pixels, fit.width(), fit.height(), 0, CHANNELS)) {
@@ -116,7 +116,7 @@ final class PictureEncoder {
         }
         for (int tried = startQuality; tried > 0; tried = PictureQuality.lower(tried)) {
             byte[] jpeg = writeJpeg(pixels, fit, tried);
-            if (jpeg.length <= WatchRules.MAX_PICTURE_BYTES) {
+            if (jpeg.length <= maxBytes) {
                 return new Result(number, new Picture(jpeg, fit.width(), fit.height(), tried, (System.nanoTime() - started) / 1_000_000));
             }
         }
@@ -125,7 +125,7 @@ final class PictureEncoder {
 
     /** Package-visible for the client test run, which makes a JPEG larger than Viewers take. */
     static byte[] writeJpeg(ByteBuffer pixels, PictureSize size, int quality) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(WatchRules.MAX_PICTURE_BYTES);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(WatchLimits.DEFAULT.maxBytes());
         try (STBIWriteCallback write = STBIWriteCallback.create((context, data, length) -> {
             ByteBuffer chunk = STBIWriteCallback.getData(data, length);
             byte[] bytes = new byte[length];

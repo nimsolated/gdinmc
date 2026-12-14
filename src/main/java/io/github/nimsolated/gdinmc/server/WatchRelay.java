@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.server;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.config.ServerConfig;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
@@ -8,6 +9,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.github.nimsolated.gdinmc.watch.WatchRules;
 import io.github.nimsolated.gdinmc.watch.WatchRules.Spot;
 import java.util.HashMap;
@@ -63,6 +65,8 @@ public final class WatchRelay {
         if (RULES.isEmpty()) {
             return;
         }
+        // Read every tick, so a reloaded config applies at once without NeoForge's reload event, which comes on another thread.
+        RULES.limits(ServerConfig.limits());
         MinecraftServer server = event.getServer();
         PLAYERS.clear();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -84,8 +88,8 @@ public final class WatchRelay {
             }
 
             @Override
-            public void credit(UUID owner) {
-                send(server, owner, PictureCreditPayload.INSTANCE);
+            public void credit(UUID owner, WatchLimits limits) {
+                send(server, owner, PictureCreditPayload.of(limits));
             }
 
             @Override

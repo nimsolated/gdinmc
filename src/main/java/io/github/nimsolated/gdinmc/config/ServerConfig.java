@@ -1,0 +1,48 @@
+package io.github.nimsolated.gdinmc.config;
+
+import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/**
+ * Watching's numbers, set by the server owner in {@code config/gdinmc-server.toml}; a copy in a world's {@code serverconfig} folder
+ * wins for that world. NeoForge reloads the file when it changes, and the relay reads it every tick.
+ */
+public final class ServerConfig {
+
+    public static final ModConfigSpec SPEC;
+    public static final ModConfigSpec.DoubleValue WATCH_RANGE;
+    public static final ModConfigSpec.IntValue MAX_PICTURE_WIDTH;
+    public static final ModConfigSpec.IntValue MAX_PICTURE_HEIGHT;
+    public static final ModConfigSpec.IntValue MAX_PICTURE_KILOBYTES;
+    public static final ModConfigSpec.IntValue TICKS_BETWEEN_PICTURES;
+
+    static {
+        WatchLimits floor = WatchLimits.FLOOR;
+        WatchLimits ceiling = WatchLimits.CEILING;
+        WatchLimits standard = WatchLimits.DEFAULT;
+        ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
+        WATCH_RANGE = builder.comment("How near, in blocks, a player must be to see a watched Editor Monitor.")
+                .defineInRange("watchRange", standard.range(), floor.range(), ceiling.range());
+        MAX_PICTURE_WIDTH = builder.comment("The widest picture of an editor that Viewers get, in pixels.")
+                .defineInRange("maxPictureWidth", standard.maxSize().width(), floor.maxSize().width(), ceiling.maxSize().width());
+        MAX_PICTURE_HEIGHT = builder.comment("The tallest picture of an editor that Viewers get, in pixels.")
+                .defineInRange("maxPictureHeight", standard.maxSize().height(), floor.maxSize().height(), ceiling.maxSize().height());
+        MAX_PICTURE_KILOBYTES = builder.comment("The largest picture of an editor that Viewers get, in kilobytes.",
+                        "A small limit with a large size lowers the picture's quality, and below about 16 a 640x360 picture may not fit at all.")
+                .defineInRange("maxPictureKilobytes", standard.maxBytes() / 1024, floor.maxBytes() / 1024, ceiling.maxBytes() / 1024);
+        TICKS_BETWEEN_PICTURES = builder.comment("The fewest ticks between two pictures of one editor. 4 is five pictures a second.")
+                .defineInRange("ticksBetweenPictures", standard.ticksBetweenPictures(), floor.ticksBetweenPictures(),
+                        ceiling.ticksBetweenPictures());
+        SPEC = builder.build();
+    }
+
+    private ServerConfig() {
+    }
+
+    /** Only while a server runs: NeoForge loads the server config as the server starts. */
+    public static WatchLimits limits() {
+        return new WatchLimits(WATCH_RANGE.get(), new PictureSize(MAX_PICTURE_WIDTH.get(), MAX_PICTURE_HEIGHT.get()),
+                MAX_PICTURE_KILOBYTES.get() * 1024, TICKS_BETWEEN_PICTURES.get());
+    }
+}

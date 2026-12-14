@@ -5,7 +5,8 @@ import io.github.nimsolated.gdinmc.client.WatchedMonitors;
 import io.github.nimsolated.gdinmc.client.Watching;
 import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
-import io.github.nimsolated.gdinmc.watch.WatchRules;
+import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.netty.buffer.ByteBuf;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
@@ -29,8 +30,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 public final class WatchPayloads {
 
     private static final String VERSION = "1";
-    /** A longer JPEG fails to decode, which ends the sender's connection: GDinMC never sends one. */
-    private static final StreamCodec<ByteBuf, byte[]> JPEG = ByteBufCodecs.byteArray(WatchRules.MAX_PICTURE_BYTES);
+    /** A longer JPEG fails to decode, which ends the sender's connection: GDinMC never sends one, as no server's limit is higher. */
+    private static final StreamCodec<ByteBuf, byte[]> JPEG = ByteBufCodecs.byteArray(WatchLimits.CEILING.maxBytes());
 
     private WatchPayloads() {
     }
@@ -116,11 +117,27 @@ public final class WatchPayloads {
         }
     }
 
-    /** To an Owner: a Viewer is near, so send one picture. */
-    public record PictureCreditPayload() implements CustomPacketPayload {
-        public static final Type<PictureCreditPayload> TYPE = new Type<>(id("picture_credit"));
-        public static final PictureCreditPayload INSTANCE = new PictureCreditPayload();
-        public static final StreamCodec<FriendlyByteBuf, PictureCreditPayload> CODEC = StreamCodec.unit(INSTANCE);
+    /** To an Owner: a Viewer is near, so send one picture, at most this large. */
+    public record PictureCreditPayload(int maxWidth, int maxHeight, int maxBytes) implements CustomPacketPayload {
+        public static final Type<PictureCreditPayload> TYPE = new Type<>(id("picture_credit_limits"));
+        public static final StreamCodec<FriendlyByteBuf, PictureCreditPayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT,
+                PictureCreditPayload::maxWidth, ByteBufCodecs.VAR_INT, PictureCreditPayload::maxHeight, ByteBufCodecs.VAR_INT,
+                PictureCreditPayload::maxBytes, PictureCreditPayload::new);
+
+        /** Clamped, because the server's numbers size the Owner's buffers. */
+        public PictureCreditPayload {
+            maxWidth = Math.clamp(maxWidth, WatchLimits.FLOOR.maxSize().width(), WatchLimits.CEILING.maxSize().width());
+            maxHeight = Math.clamp(maxHeight, WatchLimits.FLOOR.maxSize().height(), WatchLimits.CEILING.maxSize().height());
+            maxBytes = Math.clamp(maxBytes, WatchLimits.FLOOR.maxBytes(), WatchLimits.CEILING.maxBytes());
+        }
+
+        public static PictureCreditPayload of(WatchLimits limits) {
+            return new PictureCreditPayload(limits.maxSize().width(), limits.maxSize().height(), limits.maxBytes());
+        }
+
+        public PictureSize maxSize() {
+            return new PictureSize(maxWidth, maxHeight);
+        }
 
         @Override
         public Type<PictureCreditPayload> type() {
@@ -139,7 +156,7 @@ public final class WatchPayloads {
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
         registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
                 (payload, context) -> WatchedMonitors.picture(payload.owner(), payload.jpeg()));
-        registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit());
+        registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit(payload));
     }
 
     private static ResourceLocation id(String path) {

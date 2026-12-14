@@ -24,6 +24,7 @@ class WatchRulesTest {
     private final WatchRules rules = new WatchRules();
     private final Map<UUID, Spot> players = new HashMap<>();
     private final List<String> sent = new ArrayList<>();
+    private WatchLimits creditLimits;
     private final WatchRules.Out out = new WatchRules.Out() {
         @Override
         public void show(UUID viewer, UUID owner, MonitorState state) {
@@ -36,8 +37,9 @@ class WatchRulesTest {
         }
 
         @Override
-        public void credit(UUID owner) {
+        public void credit(UUID owner, WatchLimits limits) {
             sent.add("credit " + name(owner));
+            creditLimits = limits;
         }
 
         @Override
@@ -228,11 +230,67 @@ class WatchRulesTest {
     }
 
     @Test
-    void aPictureOverTheLimitIsDropped() {
+    void aPictureOverTheLimitIsDroppedAndTheNextCreditStillComes() {
         rules.state(OWNER, STATE);
         tick();
-        assertFalse(rules.picture(OWNER, new byte[WatchRules.MAX_PICTURE_BYTES + 1]));
-        assertTrue(rules.picture(OWNER, new byte[WatchRules.MAX_PICTURE_BYTES]));
+        assertFalse(rules.picture(OWNER, new byte[WatchLimits.DEFAULT.maxBytes() + 1]));
+        sent.clear();
+        for (int tick = 0; tick < WatchLimits.DEFAULT.ticksBetweenPictures(); tick++) {
+            tick();
+        }
+        assertEquals(List.of("credit owner"), sent);
+        assertTrue(rules.picture(OWNER, new byte[WatchLimits.DEFAULT.maxBytes()]));
+    }
+
+    @Test
+    void theRangeFollowsTheLimits() {
+        rules.limits(new WatchLimits(8.0, WatchLimits.DEFAULT.maxSize(), WatchLimits.DEFAULT.maxBytes(), 4));
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of(), panels());
+        players.put(VIEWER, new Spot("overworld", 8, 64, 0, true));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0"), panels());
+    }
+
+    @Test
+    void theCreditCarriesTheLimitsAndTheRateFollowsThem() {
+        WatchLimits limits = new WatchLimits(16.0, new PictureSize(320, 180), 8 * 1024, 10);
+        rules.limits(limits);
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(limits, creditLimits);
+        assertTrue(rules.picture(OWNER, jpeg(1)));
+        sent.clear();
+        List<Integer> creditTicks = new ArrayList<>();
+        for (int tick = 1; tick <= 10; tick++) {
+            tick();
+            if (sent.contains("credit owner")) {
+                creditTicks.add(tick);
+                sent.clear();
+            }
+        }
+        assertEquals(List.of(10), creditTicks);
+    }
+
+    @Test
+    void theByteLimitFollowsTheLimits() {
+        rules.limits(new WatchLimits(16.0, WatchLimits.DEFAULT.maxSize(), 8 * 1024, 1));
+        rules.state(OWNER, STATE);
+        tick();
+        assertFalse(rules.picture(OWNER, new byte[8 * 1024 + 1]));
+        tick();
+        assertTrue(rules.picture(OWNER, new byte[8 * 1024]));
+    }
+
+    @Test
+    void limitsOutsideTheBoundsAreClampedBeforeTheyApply() {
+        rules.limits(new WatchLimits(1000.0, new PictureSize(10_000, 10_000), Integer.MAX_VALUE, 0));
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(WatchLimits.CEILING.maxSize(), creditLimits.maxSize());
+        assertEquals(WatchLimits.CEILING.maxBytes(), creditLimits.maxBytes());
+        assertEquals(WatchLimits.FLOOR.ticksBetweenPictures(), creditLimits.ticksBetweenPictures());
     }
 
     @Test

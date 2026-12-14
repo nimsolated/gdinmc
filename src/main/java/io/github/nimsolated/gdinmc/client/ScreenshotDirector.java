@@ -3,12 +3,21 @@ package io.github.nimsolated.gdinmc.client;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
+import io.github.nimsolated.gdinmc.config.ServerConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
+import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -21,6 +30,7 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
@@ -35,6 +45,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -42,20 +53,22 @@ import org.slf4j.Logger;
  * Gradle task). It opens a flat test world by itself, opens a real Godot editor in the Editor Screen, runs the checks of the work in
  * progress and closes the game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
- * <p>It holds only the checks of the work in progress, so a run stays short. No work in progress has a client check now. The run gives the
- * test Godot ({@code gdinmc.testGodot}) a project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the
- * Bridge when asked, waits until the editor's picture fills the window, asks the editor to quit and checks that the connection ends with a
- * normal close. That is what the CI job needs to catch a crash while the client starts or draws the editor, and the next check starts from
- * that open editor. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
- * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
- * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
- * Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed. The
- * checks of the work merged after milestone 2 are there too: the picture of a change on an idle editor, Godot's pointer shapes on
- * Minecraft's pointer, the editor window kept behind Minecraft's and the real pointer after a raise, the monitor's size from the config,
- * and the editor's own window placement in the project's layout. So are milestone 3's: Watching's state on the integrated server
- * through {@code J}, {@code H}, the swing and Focus, no picture with nobody near, the editor's picture as a JPEG within the payload's
- * limit, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching payload through
- * its codec.
+ * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
+ * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
+ * editor's picture fills the window. The check in progress is the server's Watching config: lowered on the integrated server to 320x180 in
+ * 8 KB, it must reach the credit, come back through the credit's codec, and make the editor's picture that size and at most that many
+ * bytes; a credit over the ceiling is clamped, and the JPEG codec takes the ceiling's bytes and no more. Then it asks the editor to quit
+ * and checks that the connection ends with a normal close. That is what the CI job needs to catch a crash while the client starts or draws
+ * the editor, and the next check starts from that open editor. The checks of milestone 1, and the questions to the Bridge's test probe, the
+ * input calls and the picture taking they use, are in the git history of this file and come back with the next check: the project picker
+ * and Bridge prompt pictures, the picture's size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's
+ * mouse capture, a game window smaller than Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the
+ * frames while the screen is closed. The checks of the work merged after milestone 2 are there too: the picture of a change on an idle
+ * editor, Godot's pointer shapes on Minecraft's pointer, the editor window kept behind Minecraft's and the real pointer after a raise, the
+ * monitor's size from the config, and the editor's own window placement in the project's layout. So are milestone 3's: Watching's state on
+ * the integrated server through {@code J}, {@code H}, the swing and Focus, no picture with nobody near, the editor's picture as a JPEG
+ * within the payload's limit, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching
+ * payload through its codec.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -72,15 +85,17 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    private static final WatchLimits LOWERED = new WatchLimits(16.0, new PictureSize(320, 180), 8 * 1024, 4);
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        QUITTING, DONE
+        ENCODING_TO_THE_LIMITS, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
+    private static PictureEncoder.@Nullable Picture encoded;
 
     private ScreenshotDirector() {
     }
@@ -159,8 +174,24 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_PICTURE -> {
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
-                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames; no client check is in progress",
-                            session.latestFrameSize(), session.framesReceived());
+                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
+                            session.framesReceived());
+                    enter(Phase.ENCODING_TO_THE_LIMITS);
+                }
+            }
+            case ENCODING_TO_THE_LIMITS -> {
+                if (ticksInPhase == 1) {
+                    PictureCreditPayload credit = lowerTheLimits();
+                    if (!new PictureEncoder().encode(session, credit.maxSize(), credit.maxBytes(), picture -> encoded = picture)) {
+                        throw failed("The encoder did not start on the editor's picture");
+                    }
+                } else if (waitUntil(encoded != null, "the editor's picture at the lowered limits")) {
+                    if (encoded.width() != 320 || encoded.height() != 180 || encoded.jpeg().length > LOWERED.maxBytes()) {
+                        throw failed("The picture at 320x180 in %d bytes came out %dx%d in %d bytes".formatted(LOWERED.maxBytes(),
+                                encoded.width(), encoded.height(), encoded.jpeg().length));
+                    }
+                    LOGGER.info("[screenshots] At the lowered limits the editor's picture is {}x{} in {} bytes at quality {}",
+                            encoded.width(), encoded.height(), encoded.jpeg().length, encoded.quality());
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
@@ -182,6 +213,51 @@ public final class ScreenshotDirector {
             case DONE -> {
             }
         }
+    }
+
+    /**
+     * Lowers the server's limits as an edited toml would, and returns the credit the relay now sends, after its codec. The integrated
+     * server shares this config with the client, and {@code set} leaves the file alone.
+     */
+    private static PictureCreditPayload lowerTheLimits() {
+        ServerConfig.MAX_PICTURE_WIDTH.set(LOWERED.maxSize().width());
+        ServerConfig.MAX_PICTURE_HEIGHT.set(LOWERED.maxSize().height());
+        ServerConfig.MAX_PICTURE_KILOBYTES.set(LOWERED.maxBytes() / 1024);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        PictureCreditPayload.CODEC.encode(buffer, PictureCreditPayload.of(ServerConfig.limits()));
+        PictureCreditPayload credit = PictureCreditPayload.CODEC.decode(buffer);
+        if (!credit.equals(PictureCreditPayload.of(LOWERED)) || buffer.readableBytes() != 0) {
+            throw failed("The lowered limits reached the credit as " + credit);
+        }
+        // As a modified server would send it: the Owner must not size its buffers by it.
+        buffer.clear().writeVarInt(Integer.MAX_VALUE).writeVarInt(Integer.MAX_VALUE).writeVarInt(Integer.MAX_VALUE);
+        PictureCreditPayload tooLarge = PictureCreditPayload.CODEC.decode(buffer);
+        if (!tooLarge.equals(PictureCreditPayload.of(WatchLimits.CEILING))) {
+            throw failed("A credit over the ceiling came through as " + tooLarge);
+        }
+        byte[] ceiling = new byte[WatchLimits.CEILING.maxBytes()];
+        buffer.clear();
+        MonitorPicturePayload.CODEC.encode(buffer, new MonitorPicturePayload(ceiling));
+        if (!Arrays.equals(ceiling, MonitorPicturePayload.CODEC.decode(buffer).jpeg())) {
+            throw failed("A JPEG of the ceiling's size changed through its codec");
+        }
+        byte[] overTheCeiling = new byte[ceiling.length + 1];
+        try {
+            MonitorPicturePayload.CODEC.encode(buffer.clear(), new MonitorPicturePayload(overTheCeiling));
+            throw failed("The codec wrote a JPEG over the ceiling");
+        } catch (EncoderException expected) {
+            // A sending client stops here.
+        }
+        buffer.clear().writeByteArray(overTheCeiling);
+        try {
+            MonitorPicturePayload.CODEC.decode(buffer);
+            throw failed("The codec read a JPEG over the ceiling");
+        } catch (DecoderException expected) {
+            // The server ends that connection.
+        }
+        LOGGER.info("[screenshots] The lowered limits came through the credit's codec, a credit over the ceiling was clamped, and the JPEG"
+                + " codec takes {} bytes and no more", ceiling.length);
+        return credit;
     }
 
     private static Path testProject() {
