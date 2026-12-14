@@ -91,20 +91,15 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
 and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. One check lets the editor go idle and
-then makes one change. The picture of that change must reach Minecraft, with no picture read left waiting in the Bridge.
-Compatibility reads each picture at once, so that check matters on Forward+. A second moves Godot's pointer over the probe's text
-field and then over the 3D view, and Minecraft's pointer must take Godot's text beam and then its arrow. A third writes a window
-placement into the test project's editor layout before the editor starts, and after the quit the layout must still hold it, not
-Minecraft's window. A fourth closes the Editor Screen, sets the monitor's width and distance in the config to 4 and 3 blocks,
-shows the monitor, and measures the panel it draws. A fifth waits until Minecraft's window is active with the editor's right
-behind it, puts the editor's window in front, and waits until GDinMC puts it back. On Linux the stacking needs a window manager,
-so CI runs Openbox. A sixth reads the real pointer and compares it with GLFW's. The checks of milestones 1 and 2 are in the file's
-git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse
-capture, a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a
-closed screen. Milestone 2's: `H` with no editor, pictures of the Editor Monitor from four views, its swing, its frames while out
-of view or hidden, Focus with its clicks, typing and mouse capture, and Godot's vsync turned off and its pacing at 240 frames a
-second.
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
+now. The checks of milestones 1 and 2 and of the work merged after them are in the file's git history and come back when that work
+changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
+smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
+pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
+and mouse capture, and Godot's vsync turned off and its pacing at 240 frames a second. After them: the picture of a change on an
+idle editor, Godot's pointer shapes on Minecraft's pointer, the editor window put back behind Minecraft's after a raise, the real
+pointer, the monitor's size from the config, and the editor's own window placement in the project's layout. The stacking and
+pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
