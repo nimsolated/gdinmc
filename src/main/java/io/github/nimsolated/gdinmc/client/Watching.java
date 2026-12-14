@@ -5,6 +5,8 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
@@ -29,6 +31,8 @@ public final class Watching {
     private static boolean credit;
     private static PictureEncoder encoder = new PictureEncoder();
     private static int picturesSent;
+    /** The server forgets the list at logout, so it goes again after each join. */
+    private static List<? extends String> allowedSent = List.of();
 
     private Watching() {
     }
@@ -61,6 +65,7 @@ public final class Watching {
         on = false;
         lastSent = MonitorStatePayload.HIDDEN;
         credit = false;
+        allowedSent = List.of();
         // Drops the last session and the frame buffers; an encode still running finishes into nothing.
         encoder = new PictureEncoder();
     }
@@ -83,6 +88,12 @@ public final class Watching {
         }
         if (!serverWatches) {
             return;
+        }
+        // Before the state, so no Viewer the list leaves out gets the panel first.
+        List<? extends String> allowed = ClientConfig.ALLOWED_VIEWERS.get();
+        if (!allowed.equals(allowedSent) && connection.hasChannel(WatchAllowListPayload.TYPE)) {
+            PacketDistributor.sendToServer(new WatchAllowListPayload(List.copyOf(allowed)));
+            allowedSent = allowed;
         }
         MonitorStatePayload state = state(minecraft);
         if (!state.equals(lastSent)) {

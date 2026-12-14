@@ -6,6 +6,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -49,6 +50,10 @@ public final class WatchRelay {
         RULES.showOthers(context.player().getUUID(), payload.showOthers());
     }
 
+    public static void onAllowList(WatchAllowListPayload payload, IPayloadContext context) {
+        RULES.allowedViewers(context.player().getUUID(), payload.names());
+    }
+
     /** A picture without a credit, too large or from a player nobody may watch is dropped. */
     public static void onPicture(MonitorPicturePayload payload, IPayloadContext context) {
         RULES.picture(context.player().getUUID(), payload.jpeg());
@@ -74,7 +79,7 @@ public final class WatchRelay {
             if (player.connection.hasChannel(WatchedMonitorPayload.TYPE)) {
                 // A panel would give away where a spectator or an invisible player is.
                 PLAYERS.put(player.getUUID(), new Spot(player.level(), player.getX(), player.getY(), player.getZ(),
-                        !player.isSpectator() && !player.isInvisible()));
+                        !player.isSpectator() && !player.isInvisible(), player.getGameProfile().getName()));
             }
         }
         RULES.tick(PLAYERS, new WatchRules.Out() {

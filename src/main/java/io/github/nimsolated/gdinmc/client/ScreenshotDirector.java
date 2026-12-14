@@ -10,6 +10,7 @@ import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -63,7 +64,8 @@ import org.slf4j.Logger;
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then it shows a second player's panel as the server would, in Focus and out of it, and checks that
  * the window's middle row crosses the panel's Focus frame only in Focus, and it puts the two state payloads through their codecs. It turns
- * Show other players' Editor Monitors off and checks that the panel goes and a late one from the server stays away. Last it
+ * Show other players' Editor Monitors off and checks that the panel goes and a late one from the server stays away, and it puts
+ * the Owner's allow list through its codec. Last it
  * opens the Editor Screen again, asks the editor to quit and checks that the connection ends with a normal close. The checks of
  * milestone 1, and the questions to the Bridge's test probe and the input calls they use, are in the git history of this file and come
  * back with the next check that needs them: the project picker and Bridge prompt pictures, the picture's
@@ -234,6 +236,11 @@ public final class ScreenshotDirector {
                         throw failed("The integrated server has no channel for the Viewer's choice");
                     }
                     roundTrip(minecraft, ViewerPreferencePayload.CODEC, new ViewerPreferencePayload(false));
+                    if (!minecraft.getConnection().hasChannel(WatchAllowListPayload.TYPE)) {
+                        throw failed("The integrated server has no channel for the Owner's allow list");
+                    }
+                    roundTrip(minecraft, WatchAllowListPayload.CODEC, new WatchAllowListPayload(List.of("Viewer", "Other_2")));
+                    LOGGER.info("[screenshots] The allow list came back through its codec");
                     WatchedMonitors.received(WatchedMonitorPayload.shown(WATCHED_OWNER, WATCHED_STATE));
                     if (WatchedMonitors.count() != 0) {
                         throw failed("With other players' monitors off, a panel the server sent before it read the choice still shows");

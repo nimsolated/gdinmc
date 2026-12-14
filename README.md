@@ -70,6 +70,11 @@ your monitor.
 To see no other players' monitors, turn off Show other players' Editor Monitors in Mods, GDinMC, Config. The panels you see go at
 once, and the server sends you none of them, nor their pictures. Turned on again, the monitors of players near you come back.
 
+To let only some players watch, add their names to Players who may watch in the same Config screen. The list is empty by default,
+and an empty list lets everyone near you watch. Names are compared without case. Up to 64 names fit, each a valid Minecraft name of
+up to 16 letters, digits or underscores. The server checks each name again. A player you take off the list loses your monitor on
+the server's next tick.
+
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor. The picture is on the side of the panel that faces you, so Viewers see it from behind or beside you. From in front of you
 they see the panel's dark back. Each picture is a JPEG of at most 32 KB, and the server sends a Viewer the next one only once that
@@ -114,11 +119,11 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture fills the Editor Screen. Then it shows a second player's monitor as the server would, in Focus and out
 of it, saves a picture of each to `runs/shots/screenshots/` and checks that the frame is there only in Focus. It puts both state
 payloads through their codecs. It turns Show other players' Editor Monitors off and checks that the panel goes and that a late one
-from the server stays away. Then it opens the Editor Screen again, asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+from the server stays away. It puts the allow list through its codec. Then it opens the Editor Screen again, asks the editor to
+quit, checks that the screen reports a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The Focus frame and hiding other players'
-monitors are the checks in progress now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The Focus frame, hiding other players'
+monitors and the allow list are the checks in progress now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's
 git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
