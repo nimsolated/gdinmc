@@ -60,6 +60,7 @@ public class EditorScreen extends Screen {
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         keepUp();
         Window window = minecraft.getWindow();
+        session.pictureScale(1);
         session.uploadLatestFrame(texture::upload);
         session.requestFrame();
 
@@ -70,7 +71,9 @@ public class EditorScreen extends Screen {
             graphics.pose().pushPose();
             graphics.pose().scale(toPixels, toPixels, 1f);
             texture.filter(false);
-            graphics.blit(EditorTexture.ID, 0, 0, 0f, 0f, texture.width(), texture.height(), texture.width(), texture.height());
+            // Stretched, so a half-size picture the monitor asked for, still on its way, fills the window too.
+            graphics.blit(EditorTexture.ID, 0, 0, window.getWidth(), window.getHeight(), 0f, 0f, texture.width(), texture.height(),
+                    texture.width(), texture.height());
             graphics.pose().popPose();
         } else {
             graphics.drawCenteredString(font, status(session), width / 2, height / 2, WHITE);
@@ -93,7 +96,7 @@ public class EditorScreen extends Screen {
         EditorCursor.show(window.getWindow(), overPicture ? session.cursorShape() : EditorCursor.ARROW);
     }
 
-    /** The editor pixel a window pixel shows, or the nearest one when it is off the picture. The Editor Screen draws the picture 1:1. */
+    /** The editor pixel a window pixel shows, or the nearest one off the picture. The editor's window is as big as Minecraft's. */
     protected int[] editorPixel(int windowX, int windowY) {
         return new int[] {windowX, windowY};
     }

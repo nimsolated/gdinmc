@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 3;
+    public static final int PROTOCOL_VERSION = 4;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -35,6 +35,8 @@ public final class Messages {
     public static final byte MOUSE_RELATIVE = 107;
     /** Asks the editor to quit as its own window's close button would, save prompt included. */
     public static final byte QUIT_REQUEST = 108;
+    /** The divisor of each side of the frames that follow: 1 for full size, 2 for half. */
+    public static final byte PICTURE_SCALE = 109;
 
     /** Godot's last DisplayServer.CursorShape, CURSOR_HELP. */
     public static final int MAX_CURSOR_SHAPE = 16;
@@ -120,6 +122,10 @@ public final class Messages {
 
     public static ByteBuffer encodeQuitRequest() {
         return message(QUIT_REQUEST, 0).flip();
+    }
+
+    public static ByteBuffer encodePictureScale(int divisor) {
+        return message(PICTURE_SCALE, 1).put((byte) divisor).flip();
     }
 
     public static ByteBuffer encodeMouseRelative(MouseRelative motion) {

@@ -132,6 +132,8 @@ func _on_message_received(message: Dictionary) -> void:
 			# The editor quits as if its window's close button was pressed, so it asks about unsaved work.
 			# Deferred, because a quit frees this plugin at once and the message arrives inside _process.
 			get_parent().notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
+		BridgeProtocol.MessageType.PICTURE_SCALE:
+			_frame_capture.set_divisor(message[&"divisor"])
 
 
 func _on_connection_lost() -> void:

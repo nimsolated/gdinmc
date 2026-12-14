@@ -40,8 +40,8 @@ class MessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(3, "abc123", 0x000a0b2cL))));
-        assertEquals(new Hello(3, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(4, "abc123", 0x000a0b2cL))));
+        assertEquals(new Hello(4, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -81,6 +81,11 @@ class MessagesTest {
         assertArrayEquals(examples.get("mouse_motion"), bytes(Messages.encodeMouseMotion(new Messages.MouseMotion(0, 1279, -3))));
         assertArrayEquals(examples.get("mouse_relative"), bytes(Messages.encodeMouseRelative(new Messages.MouseRelative(1, 40, -3))));
         assertArrayEquals(examples.get("quit_request"), bytes(Messages.encodeQuitRequest()));
+    }
+
+    @Test
+    void pictureScaleMatchesTheExample() {
+        assertArrayEquals(examples.get("picture_scale"), bytes(Messages.encodePictureScale(2)));
     }
 
     @Test

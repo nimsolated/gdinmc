@@ -38,6 +38,10 @@ comes out once the editor starts. A hidden monitor, or one you look away from, a
 The monitor is 2.5 blocks wide and floats 2 blocks from your eyes. Mods, GDinMC, Config sets both: Editor Monitor width, from
 0.5 to 8 blocks, and Editor Monitor distance, from 1 to 8 blocks. Its height follows the editor's picture.
 
+While the monitor floats at rest and covers at most a little over half the view's width, as it does at the default size, Godot
+shrinks the picture to half its width and height on the GPU before it sends it, so each frame is a quarter of the bytes. On the
+Editor Screen and in Focus the picture is full size.
+
 With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
 tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
 keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
@@ -107,11 +111,14 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
-and closes the game.
+until the editor's picture fills the Editor Screen. Then it closes the screen and takes the Editor Monitor out. At rest the monitor
+must get half-size pictures, and the middle of the panel must map to the middle of the editor's full-size window. It takes
+`01_monitor_at_rest.png`, turns off Minecraft's frame limit and vsync, and logs the frames a second that came at rest over five
+seconds. Then `G` gives the monitor Focus, which must bring full-size pictures back, and it takes `02_monitor_focus.png`. Last, it
+asks the editor to quit, checks that the connection ends with a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
-now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and
+of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing

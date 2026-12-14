@@ -87,6 +87,8 @@ public final class EditorSession implements AutoCloseable {
     /** Credits sent so far. Each frame answers one, so the ones still out are this minus the frames received. Render thread only. */
     private long creditsSent;
     private @Nullable WindowRect sentWindowRect;
+    /** The divisor the Bridge shrinks each side of its frames by. Render thread only. */
+    private int sentPictureDivisor = 1;
 
     /** Receives a frame; the buffer is only valid during the call, which holds up the next frame's arrival. */
     @FunctionalInterface
@@ -212,6 +214,14 @@ public final class EditorSession implements AutoCloseable {
         if (state == State.CONNECTED && !rect.equals(sentWindowRect)) {
             sentWindowRect = rect;
             send(Messages.encodeWindowRect(rect));
+        }
+    }
+
+    /** Asks for frames at 1/divisor of each side, 1 or 2, whenever that changes. Render thread only. */
+    public void pictureScale(int divisor) {
+        if (state == State.CONNECTED && divisor != sentPictureDivisor) {
+            sentPictureDivisor = divisor;
+            send(Messages.encodePictureScale(divisor));
         }
     }
 

@@ -199,6 +199,10 @@ public final class EditorMonitor {
         CLIP_TO_WORLD.set(WORLD_TO_CLIP).invert();
         // A panel out of view asks for nothing, so it costs the editor nothing.
         if (session.state() != EditorSession.State.ENDED && event.getFrustum().isVisible(bounds(panel))) {
+            // Focus needs every pixel to point at; a panel at rest often covers fewer pixels than the editor has.
+            session.pictureScale(into == 0f
+                    ? MonitorPlacement.pictureDivisor(width, ClientConfig.MONITOR_DISTANCE.get(), 1.0 / event.getProjectionMatrix().m00())
+                    : 1);
             session.uploadLatestFrame(texture::upload);
             session.requestFrame();
         }
@@ -212,14 +216,17 @@ public final class EditorMonitor {
         return spot != null && spot.inside();
     }
 
-    /** The editor pixel a window pixel shows on the panel as last drawn; past the panel's edge, the nearest one on it. */
+    /**
+     * The editor pixel a window pixel shows on the panel as last drawn; past the panel's edge, the nearest one on it. The editor's
+     * window is as big as Minecraft's, while the picture on the panel may be half size.
+     */
     static int[] editorPixel(int windowX, int windowY) {
-        EditorTexture texture = EditorSessions.texture(Minecraft.getInstance());
+        Window window = Minecraft.getInstance().getWindow();
         Spot spot = spotAt(windowX, windowY);
         // Only a ray parallel to the panel or away from it misses, and Focus keeps the panel facing the camera.
         double u = spot == null ? 0.5 : spot.u();
         double v = spot == null ? 0.5 : spot.v();
-        return new int[] {pixel(u, texture.width()), pixel(v, texture.height())};
+        return new int[] {pixel(u, window.getWidth()), pixel(v, window.getHeight())};
     }
 
     /** The window pixel that shows an editor pixel on the panel as last drawn. */
@@ -229,7 +236,7 @@ public final class EditorMonitor {
         if (lastPanel == null || texture.width() == 0) {
             return new int[] {editorX, editorY};
         }
-        double[] point = lastPanel.pointAt((editorX + 0.5) / texture.width(), (editorY + 0.5) / texture.height());
+        double[] point = lastPanel.pointAt((editorX + 0.5) / window.getWidth(), (editorY + 0.5) / window.getHeight());
         Vector3f clip = WORLD_TO_CLIP.transformProject((float) (point[0] - lastCameraX), (float) (point[1] - lastCameraY),
                 (float) (point[2] - lastCameraZ), new Vector3f());
         return new int[] {pixel((clip.x + 1) / 2, window.getWidth()), pixel((1 - clip.y) / 2, window.getHeight())};
