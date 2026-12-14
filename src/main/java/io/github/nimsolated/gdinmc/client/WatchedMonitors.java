@@ -79,10 +79,6 @@ public final class WatchedMonitors {
     /** The server's view of this player's Show other players' Editor Monitors, which it takes as on at each join. */
     private static boolean showOthersSent = true;
 
-    /** For the client test run. */
-    private static int updatesHandled;
-    private static int tilesShown;
-
     private record Decoded(Rect rect, ByteBuffer pixels) {
     }
 
@@ -99,7 +95,7 @@ public final class WatchedMonitors {
         }
     }
 
-    static void shown(UUID owner, MonitorState state) {
+    private static void shown(UUID owner, MonitorState state) {
         Watched watched = WATCHED.get(owner);
         if (watched == null) {
             WATCHED.put(owner, new Watched(state));
@@ -108,30 +104,11 @@ public final class WatchedMonitors {
         }
     }
 
-    static void hidden(UUID owner) {
+    private static void hidden(UUID owner) {
         Watched watched = WATCHED.remove(owner);
         if (watched != null && watched.picture != null) {
             watched.picture.releaseId();
         }
-    }
-
-    static int count() {
-        return WATCHED.size();
-    }
-
-    /** The size of an Owner's picture on this client, or null before the first. For the client test run. */
-    static @Nullable PictureSize pictureSize(UUID owner) {
-        Watched watched = WATCHED.get(owner);
-        return watched == null || watched.picture == null ? null : new PictureSize(watched.picture.width(), watched.picture.height());
-    }
-
-    /** Updates handled and the tiles shown since the game started. For the client test run. */
-    static int updatesHandled() {
-        return updatesHandled;
-    }
-
-    static int tilesShown() {
-        return tilesShown;
     }
 
     /**
@@ -165,13 +142,11 @@ public final class WatchedMonitors {
                             picture.uploadPart(tile.pixels(), size.width(), size.height(), rect.x(), rect.y(), rect.width(),
                                     rect.height());
                         }
-                        tilesShown += decoded.size();
                     }
                 } finally {
                     decoded.forEach(tile -> STBImage.stbi_image_free(tile.pixels()));
                 }
             }
-            updatesHandled++;
             confirm(owner);
         }, Minecraft.getInstance());
     }

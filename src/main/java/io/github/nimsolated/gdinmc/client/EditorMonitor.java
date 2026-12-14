@@ -43,8 +43,7 @@ import org.lwjgl.opengl.GL11;
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class EditorMonitor {
 
-    /** The dark face, which the client test run looks for. */
-    static final int FACE_COLOUR = 0xFF141414;
+    private static final int FACE_COLOUR = 0xFF141414;
     private static final int TEXT_COLOUR = 0xFFFFFFFF;
     /** Blocks per font unit for the status text, unless the text is too long for the panel. */
     private static final float TEXT_SCALE = 0.01f;
@@ -89,11 +88,6 @@ public final class EditorMonitor {
     /** The direction the panel floats in. */
     public static double anchorYaw() {
         return PLACEMENT.anchorYaw();
-    }
-
-    /** Whether the panel has finished moving into Focus, for the client test run. */
-    static boolean inFullFocus() {
-        return focus == 1f && previousFocus == 1f;
     }
 
     /** Whether the panel is in the world: out, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */

@@ -142,14 +142,9 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
 and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks in progress are the server
-config and the picture's tiles. The run lowers the integrated server's limits to 320x180 in 16 KB and checks that they reach the
-picture credit through its codec, that a credit over the ceiling is clamped, that the tiles codec takes 12 tiles of a twelfth of
-256 KB and no more, and that the editor's picture comes out at 320x180 in 12 tiles of at most a twelfth of 16 KB. A newer frame of
-the unchanged editor must give no tiles. Then a second player's panel gets tiles as the server would send them: all, then one,
-then a tile with a bad index and one tile of a picture of another size, which must change nothing. Its picture is saved as
-`01_watched_tiles.png`. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history
-and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
+now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
+work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
@@ -158,7 +153,9 @@ idle editor, Godot's pointer shapes on Minecraft's pointer, the editor window pu
 pointer, the monitor's size from the config, and the editor's own window placement in the project's layout. Milestone 3's:
 Watching's state on the integrated server through `J`, `H`, the swing and Focus, no picture with nobody near, the editor's picture
 as a JPEG within 32 KB, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching
-payload through its codec. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+payload through its codec. After them: the half-size picture at rest, the Focus frame on a second player's panel, hiding other
+players' monitors, the allow list, the Watching sign in the HUD and in Focus, the server's lowered picture limits, and the picture's
+tiles on a second player's panel. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
