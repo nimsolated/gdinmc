@@ -30,7 +30,6 @@ public class EditorScreen extends Screen {
     private static final int WHITE = 0xFFFFFFFF;
     /** GLFW's modifier bits, which the wire format uses too: Shift, Ctrl, Alt and Meta. */
     private static final int MODIFIER_BITS = 0xF;
-    private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     protected final EditorSession session;
     private final EditorTexture texture;
@@ -290,16 +289,19 @@ public class EditorScreen extends Screen {
             return;
         }
         // GLFW puts the pointer back where the lock began. With raw motion, Godot already moved the real one where it wants it, such
-        // as back to where freelook began. Without it (Minecraft's Raw Input off), GLFW kept the real pointer at the window's centre,
-        // so GLFW's own spot is the right one.
-        // shortcut: other systems get GLFW's spot; read the real pointer there too when they are supported.
+        // as back to where freelook began. Without it (Minecraft's Raw Input off, or a Mac, where GLFW has none), GLFW kept the real
+        // pointer at the window's centre or where the lock began, so GLFW's own spot is the right one.
         boolean rawMotion = GLFW.glfwGetInputMode(handle, GLFW.GLFW_RAW_MOUSE_MOTION) == GLFW.GLFW_TRUE;
-        int[] pointer = WINDOWS && rawMotion ? WindowStacking.pointer() : null;
+        int[] pointer = rawMotion ? WindowStacking.pointer() : null;
         GLFW.glfwSetInputMode(handle, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
         if (pointer != null) {
-            // Godot's window sits exactly behind Minecraft's, so the real pointer's place in the window is an editor pixel.
-            int[] shown = windowPixel(pointer[0] - window.getX(), pointer[1] - window.getY());
-            GLFW.glfwSetCursorPos(handle, shown[0], shown[1]);
+            // Godot's window sits exactly behind Minecraft's, so the real pointer's place in the window is an editor pixel. GLFW
+            // counts in screen coordinates, which are points on a Mac's Retina display and pixels elsewhere.
+            double pixelsPerX = (double) window.getWidth() / window.getScreenWidth();
+            double pixelsPerY = (double) window.getHeight() / window.getScreenHeight();
+            int[] shown = windowPixel((int) Math.floor((pointer[0] - window.getX()) * pixelsPerX),
+                    (int) Math.floor((pointer[1] - window.getY()) * pixelsPerY));
+            GLFW.glfwSetCursorPos(handle, shown[0] / pixelsPerX, shown[1] / pixelsPerY);
         }
     }
 

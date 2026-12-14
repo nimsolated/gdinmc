@@ -39,7 +39,6 @@ public final class EditorSessions {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final boolean TEST_RUN = Boolean.getBoolean("gdinmc.screenshots");
-    private static final boolean WINDOWS = Util.getPlatform() == Util.OS.WINDOWS;
 
     private static @Nullable EditorSession current;
     private static @Nullable EditorTexture texture;
@@ -91,12 +90,12 @@ public final class EditorSessions {
         Window window = minecraft.getWindow();
         session.followWindow(new WindowRect(window.getX(), window.getY(), window.getWidth(), window.getHeight()));
         long editorWindow = session.editorWindow();
-        if (!WINDOWS || editorWindow == 0) {
+        if (editorWindow == 0) {
             return;
         }
         if (focusTakenBackFrom != session) {
             focusTakenBackFrom = session;
-            WindowStacking.takeFocusBack(window.getWindow(), editorWindow);
+            WindowStacking.takeFocusBack(window.getWindow(), editorWindow, session.editorPid());
         }
         if (minecraft.isWindowActive()) {
             WindowStacking.keepBehind(window.getWindow(), editorWindow);
@@ -225,7 +224,7 @@ public final class EditorSessions {
      */
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {
-        if (WINDOWS && event.getNewScreen() instanceof PauseScreen && !Minecraft.getInstance().isWindowActive() && running()
+        if (event.getNewScreen() instanceof PauseScreen && !Minecraft.getInstance().isWindowActive() && running()
                 && focusTakenBackFrom != current) {
             event.setCanceled(true);
         }
