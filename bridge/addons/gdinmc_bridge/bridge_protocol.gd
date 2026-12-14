@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
-const PROTOCOL_VERSION := 3
+const PROTOCOL_VERSION := 4
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -24,6 +24,8 @@ enum MessageType {
 	MOUSE_MOTION = 105,
 	MOUSE_RELATIVE = 107,
 	QUIT_REQUEST = 108,
+	## The divisor of each side of the frames that follow: 1 for full size, 2 for half.
+	PICTURE_SCALE = 109,
 }
 
 
@@ -150,6 +152,10 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var dx := reader.get_32()
 			var dy := reader.get_32()
 			return {&"type": type, &"modifiers": modifiers, &"relative": Vector2i(dx, dy)}
+		MessageType.PICTURE_SCALE:
+			if message.size() != HEADER_BYTES + 1:
+				return {}
+			return {&"type": type, &"divisor": reader.get_u8()}
 	return {}
 
 

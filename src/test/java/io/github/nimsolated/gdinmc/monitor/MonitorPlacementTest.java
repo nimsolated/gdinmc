@@ -8,6 +8,21 @@ import org.junit.jupiter.api.Test;
 
 class MonitorPlacementTest {
 
+    /** The tangent of half the view's width at Minecraft's default field of view, 70 degrees high, in a 16:9 window. */
+    private static final double DEFAULT_TAN_HALF_VIEW_WIDTH = Math.tan(Math.toRadians(35)) * 16 / 9;
+
+    @Test
+    void theDefaultPanelAtRestGetsHalfSizePictures() {
+        assertEquals(2, MonitorPlacement.pictureDivisor(MonitorPlacement.DEFAULT_WIDTH, MonitorPlacement.DEFAULT_DISTANCE,
+                DEFAULT_TAN_HALF_VIEW_WIDTH));
+    }
+
+    @Test
+    void aPanelThatFillsMostOfTheViewGetsFullSizePictures() {
+        assertEquals(1, MonitorPlacement.pictureDivisor(MonitorPlacement.MAX_WIDTH, MonitorPlacement.MIN_DISTANCE,
+                DEFAULT_TAN_HALF_VIEW_WIDTH));
+    }
+
     @Test
     void theAnchorStaysWhileThePlayerLooksAroundIt() {
         MonitorPlacement placement = new MonitorPlacement();
