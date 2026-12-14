@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.WatchRules;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.FriendlyByteBuf;
@@ -97,6 +98,20 @@ public final class WatchPayloads {
         }
     }
 
+    /** From an Owner: the players who may see their monitor. Empty lets everyone. The server checks each name again. */
+    public record WatchAllowListPayload(List<String> names) implements CustomPacketPayload {
+        public static final Type<WatchAllowListPayload> TYPE = new Type<>(id("watch_allow_list"));
+        // A longer name or list fails to decode, which drops the client that sent it.
+        public static final StreamCodec<FriendlyByteBuf, WatchAllowListPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(16).apply(ByteBufCodecs.list(WatchRules.MAX_ALLOWED_VIEWERS)), WatchAllowListPayload::names,
+                WatchAllowListPayload::new);
+
+        @Override
+        public Type<WatchAllowListPayload> type() {
+            return TYPE;
+        }
+    }
+
     /** From an Owner, for the credit the server gave: their editor's picture as a JPEG. */
     public record MonitorPicturePayload(byte[] jpeg) implements CustomPacketPayload {
         public static final Type<MonitorPicturePayload> TYPE = new Type<>(id("monitor_picture"));
@@ -153,6 +168,7 @@ public final class WatchPayloads {
         // A lambda, not a method reference: a dedicated server must never load the client class it calls.
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
         registrar.playToServer(ViewerPreferencePayload.TYPE, ViewerPreferencePayload.CODEC, WatchRelay::onViewerPreference);
+        registrar.playToServer(WatchAllowListPayload.TYPE, WatchAllowListPayload.CODEC, WatchRelay::onAllowList);
         registrar.playToServer(MonitorPicturePayload.TYPE, MonitorPicturePayload.CODEC, WatchRelay::onPicture);
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
         registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
