@@ -6,8 +6,11 @@ import io.github.nimsolated.gdinmc.client.Watching;
 import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.PictureTiles;
+import io.github.nimsolated.gdinmc.watch.PictureTiles.Tile;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.FriendlyByteBuf;
@@ -30,8 +33,13 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 public final class WatchPayloads {
 
     private static final String VERSION = "1";
-    /** A longer JPEG fails to decode, which ends the sender's connection: GDinMC never sends one, as no server's limit is higher. */
-    private static final StreamCodec<ByteBuf, byte[]> JPEG = ByteBufCodecs.byteArray(WatchLimits.CEILING.maxBytes());
+    /**
+     * A longer tile or more tiles fail to decode, which ends the sender's connection: GDinMC never sends them, as no server's limit is
+     * higher.
+     */
+    private static final StreamCodec<ByteBuf, List<Tile>> TILES = StreamCodec.composite(ByteBufCodecs.VAR_INT, Tile::index,
+            ByteBufCodecs.byteArray(WatchLimits.CEILING.maxBytes() / PictureTiles.COUNT), Tile::jpeg, Tile::new)
+            .apply(ByteBufCodecs.list(PictureTiles.COUNT));
 
     private WatchPayloads() {
     }
@@ -81,14 +89,19 @@ public final class WatchPayloads {
         }
     }
 
-    /** From an Owner, for the credit the server gave: their editor's picture as a JPEG. */
-    public record MonitorPicturePayload(byte[] jpeg) implements CustomPacketPayload {
-        public static final Type<MonitorPicturePayload> TYPE = new Type<>(id("monitor_picture"));
-        public static final StreamCodec<FriendlyByteBuf, MonitorPicturePayload> CODEC = StreamCodec.composite(JPEG, MonitorPicturePayload::jpeg,
-                MonitorPicturePayload::new);
+    /** From an Owner, for the credit the server gave: the tiles of their editor's picture that changed, each a JPEG. */
+    public record MonitorTilesPayload(int width, int height, List<Tile> tiles) implements CustomPacketPayload {
+        public static final Type<MonitorTilesPayload> TYPE = new Type<>(id("monitor_tiles"));
+        public static final StreamCodec<FriendlyByteBuf, MonitorTilesPayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT,
+                MonitorTilesPayload::width, ByteBufCodecs.VAR_INT, MonitorTilesPayload::height, TILES, MonitorTilesPayload::tiles,
+                MonitorTilesPayload::new);
+
+        public PictureSize size() {
+            return new PictureSize(width, height);
+        }
 
         @Override
-        public Type<MonitorPicturePayload> type() {
+        public Type<MonitorTilesPayload> type() {
             return TYPE;
         }
     }
@@ -105,14 +118,19 @@ public final class WatchPayloads {
         }
     }
 
-    /** To a Viewer: the newest picture of an Owner's editor. */
-    public record WatchedPicturePayload(UUID owner, byte[] jpeg) implements CustomPacketPayload {
-        public static final Type<WatchedPicturePayload> TYPE = new Type<>(id("watched_picture"));
-        public static final StreamCodec<FriendlyByteBuf, WatchedPicturePayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
-                WatchedPicturePayload::owner, JPEG, WatchedPicturePayload::jpeg, WatchedPicturePayload::new);
+    /** To a Viewer: the tiles of an Owner's editor that changed since the Viewer's last picture, or all of them. */
+    public record WatchedTilesPayload(UUID owner, int width, int height, List<Tile> tiles) implements CustomPacketPayload {
+        public static final Type<WatchedTilesPayload> TYPE = new Type<>(id("watched_tiles"));
+        public static final StreamCodec<FriendlyByteBuf, WatchedTilesPayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
+                WatchedTilesPayload::owner, ByteBufCodecs.VAR_INT, WatchedTilesPayload::width, ByteBufCodecs.VAR_INT,
+                WatchedTilesPayload::height, TILES, WatchedTilesPayload::tiles, WatchedTilesPayload::new);
+
+        public PictureSize size() {
+            return new PictureSize(width, height);
+        }
 
         @Override
-        public Type<WatchedPicturePayload> type() {
+        public Type<WatchedTilesPayload> type() {
             return TYPE;
         }
     }
@@ -152,10 +170,10 @@ public final class WatchPayloads {
         registrar.playToServer(MonitorStatePayload.TYPE, MonitorStatePayload.CODEC, WatchRelay::onState);
         // A lambda, not a method reference: a dedicated server must never load the client class it calls.
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
-        registrar.playToServer(MonitorPicturePayload.TYPE, MonitorPicturePayload.CODEC, WatchRelay::onPicture);
+        registrar.playToServer(MonitorTilesPayload.TYPE, MonitorTilesPayload.CODEC, WatchRelay::onTiles);
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
-        registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
-                (payload, context) -> WatchedMonitors.picture(payload.owner(), payload.jpeg()));
+        registrar.playToClient(WatchedTilesPayload.TYPE, WatchedTilesPayload.CODEC,
+                (payload, context) -> WatchedMonitors.tiles(payload.owner(), payload.size(), payload.tiles()));
         registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit(payload));
     }
 

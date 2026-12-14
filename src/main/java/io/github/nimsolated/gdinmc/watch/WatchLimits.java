@@ -8,7 +8,8 @@ public record WatchLimits(double range, PictureSize maxSize, int maxBytes, int t
 
     /** 16 blocks, 640x360 in 32 KB, five pictures a second at most. */
     public static final WatchLimits DEFAULT = new WatchLimits(16.0, new PictureSize(640, 360), 32 * 1024, 4);
-    public static final WatchLimits FLOOR = new WatchLimits(1.0, new PictureSize(64, 36), 4 * 1024, 1);
+    /** 16 KB, since each of the {@link PictureTiles} carries about 600 bytes of JPEG headers whatever its pixels. */
+    public static final WatchLimits FLOOR = new WatchLimits(1.0, new PictureSize(64, 36), 16 * 1024, 1);
     /** The payloads' byte cap and the size a Viewer decodes at most: no server may go above it. */
     public static final WatchLimits CEILING = new WatchLimits(64.0, new PictureSize(1280, 720), 256 * 1024, 100);
 

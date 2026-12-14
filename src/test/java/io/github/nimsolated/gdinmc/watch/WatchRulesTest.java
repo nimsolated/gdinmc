@@ -6,12 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.nimsolated.gdinmc.watch.PictureTiles.Tile;
 import io.github.nimsolated.gdinmc.watch.WatchRules.Spot;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +23,8 @@ class WatchRulesTest {
     private static final UUID OWNER = new UUID(0, 1);
     private static final UUID VIEWER = new UUID(0, 2);
     private static final MonitorState STATE = new MonitorState(30, 2.5, 2);
+    private static final PictureSize SIZE = new PictureSize(640, 360);
+    private static final int TILE_BYTES = WatchLimits.DEFAULT.maxBytes() / PictureTiles.COUNT;
 
     private final WatchRules rules = new WatchRules();
     private final Map<UUID, Spot> players = new HashMap<>();
@@ -43,8 +48,8 @@ class WatchRulesTest {
         }
 
         @Override
-        public void picture(UUID viewer, UUID owner, byte[] jpeg) {
-            sent.add("picture %s %s %d".formatted(name(viewer), name(owner), jpeg[0]));
+        public void tiles(UUID viewer, UUID owner, PictureSize size, List<Tile> tiles) {
+            sent.add("tiles %s %s %dx%d %s".formatted(name(viewer), name(owner), size.width(), size.height(), describe(tiles)));
         }
     };
 
@@ -208,7 +213,7 @@ class WatchRulesTest {
         rules.state(OWNER, STATE);
         tick();
         sent.clear();
-        assertTrue(rules.picture(OWNER, jpeg(1)));
+        assertTrue(rules.tiles(OWNER, SIZE, all(1)));
         List<Integer> creditTicks = new ArrayList<>();
         for (int tick = 1; tick <= 4; tick++) {
             tick();
@@ -221,46 +226,64 @@ class WatchRulesTest {
     }
 
     @Test
-    void aPictureWithoutACreditIsDropped() {
+    void anUpdateWithoutACreditIsDropped() {
         rules.state(OWNER, STATE);
-        assertFalse(rules.picture(OWNER, jpeg(1)), "no credit was given yet");
+        assertFalse(rules.tiles(OWNER, SIZE, all(1)), "no credit was given yet");
         tick();
-        assertTrue(rules.picture(OWNER, jpeg(1)));
-        assertFalse(rules.picture(OWNER, jpeg(2)), "the credit was used");
+        assertTrue(rules.tiles(OWNER, SIZE, all(1)));
+        assertFalse(rules.tiles(OWNER, SIZE, all(2)), "the credit was used");
     }
 
     @Test
-    void aPictureOverTheLimitIsDroppedAndTheNextCreditStillComes() {
+    void aTileOverItsShareOfTheLimitIsDroppedAndTheNextCreditStillComes() {
         rules.state(OWNER, STATE);
         tick();
-        assertFalse(rules.picture(OWNER, new byte[WatchLimits.DEFAULT.maxBytes() + 1]));
+        List<Tile> tooLarge = new ArrayList<>(all(1));
+        tooLarge.set(5, new Tile(5, new byte[TILE_BYTES + 1]));
+        assertFalse(rules.tiles(OWNER, SIZE, tooLarge));
         sent.clear();
         for (int tick = 0; tick < WatchLimits.DEFAULT.ticksBetweenPictures(); tick++) {
             tick();
         }
         assertEquals(List.of("credit owner"), sent);
-        assertTrue(rules.picture(OWNER, new byte[WatchLimits.DEFAULT.maxBytes()]));
+        assertTrue(rules.tiles(OWNER, SIZE, IntStream.range(0, PictureTiles.COUNT).mapToObj(index -> new Tile(index, new byte[TILE_BYTES]))
+                .toList()));
     }
 
     @Test
-    void theRangeFollowsTheLimits() {
-        rules.limits(new WatchLimits(8.0, WatchLimits.DEFAULT.maxSize(), WatchLimits.DEFAULT.maxBytes(), 4));
+    void anUpdateThatLeavesTilesOutNeedsAWholePictureOfTheSameSizeBefore() {
         rules.state(OWNER, STATE);
         tick();
-        assertEquals(List.of(), panels());
-        players.put(VIEWER, new Spot("overworld", 8, 64, 0, true));
+        assertFalse(rules.tiles(OWNER, SIZE, List.of(tile(0, 1))), "there is no picture to change yet");
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, all(1)));
+        freshCredit();
+        assertFalse(rules.tiles(OWNER, new PictureSize(320, 180), List.of(tile(0, 2))), "the size changed");
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(0, 2))));
+    }
+
+    @Test
+    void tilesOutOfTheGridOrTwiceInItOrAPictureTooSmallForItAreDropped() {
+        rules.state(OWNER, STATE);
         tick();
-        assertEquals(List.of("show viewer owner 30.0"), panels());
+        assertTrue(rules.tiles(OWNER, SIZE, all(1)));
+        for (List<Tile> bad : List.of(List.of(tile(PictureTiles.COUNT, 2)), List.of(tile(-1, 2)), List.of(tile(3, 2), tile(3, 2)))) {
+            freshCredit();
+            assertFalse(rules.tiles(OWNER, SIZE, bad), describe(bad));
+        }
+        freshCredit();
+        assertFalse(rules.tiles(OWNER, new PictureSize(3, 360), all(2)));
     }
 
     @Test
     void theCreditCarriesTheLimitsAndTheRateFollowsThem() {
-        WatchLimits limits = new WatchLimits(16.0, new PictureSize(320, 180), 8 * 1024, 10);
+        WatchLimits limits = new WatchLimits(16.0, new PictureSize(320, 180), 16 * 1024, 10);
         rules.limits(limits);
         rules.state(OWNER, STATE);
         tick();
         assertEquals(limits, creditLimits);
-        assertTrue(rules.picture(OWNER, jpeg(1)));
+        assertTrue(rules.tiles(OWNER, new PictureSize(320, 180), all(1)));
         sent.clear();
         List<Integer> creditTicks = new ArrayList<>();
         for (int tick = 1; tick <= 10; tick++) {
@@ -274,13 +297,15 @@ class WatchRulesTest {
     }
 
     @Test
-    void theByteLimitFollowsTheLimits() {
-        rules.limits(new WatchLimits(16.0, WatchLimits.DEFAULT.maxSize(), 8 * 1024, 1));
+    void theTilesShareFollowsTheLimitsAndTheirSize() {
+        rules.limits(new WatchLimits(16.0, new PictureSize(320, 180), 16 * 1024, 1));
         rules.state(OWNER, STATE);
         tick();
-        assertFalse(rules.picture(OWNER, new byte[8 * 1024 + 1]));
+        assertFalse(rules.tiles(OWNER, new PictureSize(320, 180), sized(16 * 1024 / PictureTiles.COUNT + 1)));
         tick();
-        assertTrue(rules.picture(OWNER, new byte[8 * 1024]));
+        assertFalse(rules.tiles(OWNER, SIZE, all(1)), "larger than the limits");
+        tick();
+        assertTrue(rules.tiles(OWNER, new PictureSize(320, 180), sized(16 * 1024 / PictureTiles.COUNT)));
     }
 
     @Test
@@ -294,62 +319,98 @@ class WatchRulesTest {
     }
 
     @Test
-    void aPictureFromAPlayerWhoIsNotWatchedIsDropped() {
-        assertFalse(rules.picture(OWNER, jpeg(1)));
+    void anUpdateFromAPlayerWhoIsNotWatchedIsDropped() {
+        assertFalse(rules.tiles(OWNER, SIZE, all(1)));
         assertTrue(rules.isEmpty());
     }
 
     @Test
-    void theViewerGetsThePictureOnceAndTheNewestReplacesTheOlder() {
+    void theViewerGetsTheWholePictureOnceAndThenOnlyTheChangedTiles() {
         rules.state(OWNER, STATE);
         tick();
-        rules.picture(OWNER, jpeg(1));
+        rules.tiles(OWNER, SIZE, all(1));
         tick();
         rules.received(VIEWER, OWNER);
         for (int tick = 0; tick < 4; tick++) {
             tick();
         }
-        rules.picture(OWNER, jpeg(2));
+        rules.tiles(OWNER, SIZE, List.of(tile(5, 2)));
         tick();
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "credit owner", "picture viewer owner 1", "credit owner",
-                "picture viewer owner 2"), sent);
+        assertEquals(List.of("show viewer owner 30.0", "credit owner", "tiles viewer owner 640x360 " + describe(all(1)), "credit owner",
+                "tiles viewer owner 640x360 5:2"), sent);
     }
 
     @Test
-    void aSecondPictureWaitsUntilTheFirstIsReceivedAndThenOnlyTheNewestGoes() {
+    void aViewerWhoWasBehindGetsEveryTileThatChangedSinceInOneUpdate() {
         rules.state(OWNER, STATE);
         tick();
-        rules.picture(OWNER, jpeg(1));
+        rules.tiles(OWNER, SIZE, all(1));
         tick();
-        for (int picture = 2; picture <= 3; picture++) {
-            for (int tick = 0; tick < 4; tick++) {
-                tick();
-            }
-            assertTrue(rules.picture(OWNER, jpeg(picture)));
-        }
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(2, 2), tile(9, 2))));
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(2, 3), tile(7, 3))));
         tick();
-        assertEquals(List.of("picture viewer owner 1"), sent.stream().filter(line -> line.startsWith("picture")).toList());
+        assertEquals(List.of("tiles viewer owner 640x360 " + describe(all(1))), tileUpdates());
         rules.received(VIEWER, OWNER);
         tick();
         tick();
-        assertEquals(List.of("picture viewer owner 1", "picture viewer owner 3"),
-                sent.stream().filter(line -> line.startsWith("picture")).toList());
+        assertEquals(List.of("tiles viewer owner 640x360 " + describe(all(1)), "tiles viewer owner 640x360 2:3 7:3 9:2"), tileUpdates());
     }
 
     @Test
-    void aViewerWhoComesIntoRangeGetsTheNewestPictureAtOnce() {
+    void aViewerWhoComesIntoRangeGetsEveryTileAtOnce() {
         players.put(VIEWER, new Spot("overworld", 20, 64, 0, true));
         UUID other = new UUID(0, 3);
         players.put(other, new Spot("overworld", 1, 64, 0, true));
         rules.state(OWNER, STATE);
         tick();
-        rules.picture(OWNER, jpeg(1));
-        tick();
+        rules.tiles(OWNER, SIZE, all(1));
+        freshCredit();
+        rules.tiles(OWNER, SIZE, List.of(tile(4, 2)));
         sent.clear();
         players.put(VIEWER, new Spot("overworld", 10, 64, 0, true));
         tick();
-        assertEquals(List.of("show viewer owner 30.0", "picture viewer owner 1"), sent);
+        List<Tile> newest = new ArrayList<>(all(1));
+        newest.set(4, tile(4, 2));
+        assertEquals(List.of("show viewer owner 30.0", "tiles viewer owner 640x360 " + describe(newest)), sent);
+    }
+
+    @Test
+    void aViewerWhoseTilesAreOverLoweredLimitsWaitsForTheOwnersNextWholePicture() {
+        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true));
+        UUID other = new UUID(0, 3);
+        players.put(other, new Spot("overworld", 1, 64, 0, true));
+        rules.state(OWNER, STATE);
+        tick();
+        assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
+        WatchLimits lowered = new WatchLimits(16.0, SIZE, 16 * 1024, 4);
+        rules.limits(lowered);
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(4, 2))));
+        sent.clear();
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0"), sent.stream().filter(line -> line.contains(" viewer ")).toList());
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, sized(lowered.maxBytes() / PictureTiles.COUNT)));
+        tick();
+        assertEquals(1, sent.stream().filter(line -> line.startsWith("tiles viewer owner 640x360 0:0 1:0")).count());
+    }
+
+    @Test
+    void anEmptyUpdateOnlyReturnsTheCredit() {
+        rules.state(OWNER, STATE);
+        tick();
+        rules.tiles(OWNER, SIZE, all(1));
+        tick();
+        rules.received(VIEWER, OWNER);
+        freshCredit();
+        assertTrue(rules.tiles(OWNER, SIZE, List.of()));
+        freshCredit();
+        assertEquals(List.of("tiles viewer owner 640x360 " + describe(all(1))), tileUpdates());
+        assertEquals(3, sent.stream().filter("credit owner"::equals).count());
     }
 
     @Test
@@ -366,20 +427,21 @@ class WatchRulesTest {
     void hidingTheMonitorDropsTheStoredPicture() {
         rules.state(OWNER, STATE);
         tick();
-        rules.picture(OWNER, jpeg(1));
+        rules.tiles(OWNER, SIZE, all(1));
         rules.state(OWNER, null);
         tick();
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of("show viewer owner 30.0", "credit owner", "hide viewer owner", "show viewer owner 30.0", "credit owner"),
                 sent);
+        assertFalse(rules.tiles(OWNER, SIZE, List.of(tile(0, 2))), "the tiles to change are gone");
     }
 
     @Test
     void anOwnerWithAPictureLeavesNothingBehindAtLogout() {
         rules.state(OWNER, STATE);
         tick();
-        rules.picture(OWNER, jpeg(1));
+        rules.tiles(OWNER, SIZE, all(1));
         tick();
         assertNotNull(rules.watched(OWNER));
         rules.logout(OWNER);
@@ -388,13 +450,36 @@ class WatchRulesTest {
         assertTrue(rules.isEmpty());
     }
 
-    private static byte[] jpeg(int marker) {
-        return new byte[] {(byte) marker, 1, 2, 3};
+    private static Tile tile(int index, int marker) {
+        return new Tile(index, new byte[] {(byte) marker, 1, 2, 3});
+    }
+
+    private static List<Tile> all(int marker) {
+        return IntStream.range(0, PictureTiles.COUNT).mapToObj(index -> tile(index, marker)).toList();
+    }
+
+    private static List<Tile> sized(int bytes) {
+        return IntStream.range(0, PictureTiles.COUNT).mapToObj(index -> new Tile(index, new byte[bytes])).toList();
+    }
+
+    private static String describe(List<Tile> tiles) {
+        return tiles.stream().map(tile -> tile.index() + ":" + tile.jpeg()[0]).collect(Collectors.joining(" "));
+    }
+
+    /** Ticks until the Owner holds a credit again, so the next update is taken. */
+    private void freshCredit() {
+        for (int tick = 0; tick < WatchLimits.DEFAULT.ticksBetweenPictures(); tick++) {
+            tick();
+        }
     }
 
     /** What was sent about the panels themselves, without credits and pictures. */
     private List<String> panels() {
         return sent.stream().filter(line -> line.startsWith("show") || line.startsWith("hide")).toList();
+    }
+
+    private List<String> tileUpdates() {
+        return sent.stream().filter(line -> line.startsWith("tiles")).toList();
     }
 
     private void tick() {

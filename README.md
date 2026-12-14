@@ -68,9 +68,11 @@ spectator or invisible. Blocks hide other players' monitors. Viewers cannot cont
 
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see
-it from behind or beside you. From in front of you they see the panel's dark back. Each picture is a JPEG of at most 32 KB, and the
-server sends a Viewer the next one only once that Viewer has shown the last, so a slow connection skips pictures instead of falling
-behind. Nothing is encoded or sent while nobody is near.
+it from behind or beside you. From in front of you they see the panel's dark back. The picture is cut into 12 tiles, 4 across and
+3 down, and your client sends only the tiles that changed, each as a JPEG of at most a twelfth of 32 KB. An unchanged editor sends
+no tiles. The server sends a Viewer the next update only once that Viewer has shown the last, with every tile that changed since
+then, so a slow connection skips pictures instead of falling behind. A Viewer who comes into range gets all tiles. Nothing is
+encoded or sent while nobody is near.
 
 ### Server config
 
@@ -83,11 +85,12 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `watchRange` | 16 | 1 to 64 blocks | How near a player must be to see your monitor |
 | `maxPictureWidth` | 640 | 64 to 1280 pixels | The widest picture Viewers get |
 | `maxPictureHeight` | 360 | 36 to 720 pixels | The tallest picture Viewers get |
-| `maxPictureKilobytes` | 32 | 4 to 256 KB | The largest picture Viewers get |
+| `maxPictureKilobytes` | 32 | 16 to 256 KB | The largest picture Viewers get |
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 
-Your client makes each picture at the server's numbers, and the server drops a picture over them. A small byte limit with a large
-size lowers the picture's quality, and below about 16 KB a 640x360 picture may not fit at all, so Viewers then see none.
+Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
+small byte limit with a large size lowers the picture's quality, and near 16 KB a tile of a 640x360 picture may not fit at all, so
+Viewers then see no new picture.
 
 ## Layout
 
@@ -127,10 +130,13 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
 and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The check in progress is the server
-config: it lowers the integrated server's limits to 320x180 in 8 KB, checks that they reach the picture credit through its codec,
-that a credit over the ceiling is clamped and that the JPEG codec takes 256 KB and no more, and that the editor's picture comes out
-at 320x180 in at most 8 KB. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks in progress are the server
+config and the picture's tiles. The run lowers the integrated server's limits to 320x180 in 16 KB and checks that they reach the
+picture credit through its codec, that a credit over the ceiling is clamped, that the tiles codec takes 12 tiles of a twelfth of
+256 KB and no more, and that the editor's picture comes out at 320x180 in 12 tiles of at most a twelfth of 16 KB. A newer frame of
+the unchanged editor must give no tiles. Then a second player's panel gets tiles as the server would send them: all, then one,
+then a tile with a bad index and one tile of a picture of another size, which must change nothing. Its picture is saved as
+`01_watched_tiles.png`. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history
 and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,

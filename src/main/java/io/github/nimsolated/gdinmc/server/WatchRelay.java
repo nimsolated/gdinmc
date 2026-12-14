@@ -2,17 +2,20 @@ package io.github.nimsolated.gdinmc.server;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ServerConfig;
-import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorTilesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
-import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedTilesPayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.PictureTiles;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.github.nimsolated.gdinmc.watch.WatchRules;
 import io.github.nimsolated.gdinmc.watch.WatchRules.Spot;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -46,9 +49,9 @@ public final class WatchRelay {
         RULES.state(context.player().getUUID(), payload.visible() ? payload.state() : null);
     }
 
-    /** A picture without a credit, too large or from a player nobody may watch is dropped. */
-    public static void onPicture(MonitorPicturePayload payload, IPayloadContext context) {
-        RULES.picture(context.player().getUUID(), payload.jpeg());
+    /** An update without a credit, with a tile too large or from a player nobody may watch is dropped. */
+    public static void onTiles(MonitorTilesPayload payload, IPayloadContext context) {
+        RULES.tiles(context.player().getUUID(), payload.size(), payload.tiles());
     }
 
     public static void onReceived(PictureReceivedPayload payload, IPayloadContext context) {
@@ -93,8 +96,8 @@ public final class WatchRelay {
             }
 
             @Override
-            public void picture(UUID viewer, UUID owner, byte[] jpeg) {
-                send(server, viewer, new WatchedPicturePayload(owner, jpeg));
+            public void tiles(UUID viewer, UUID owner, PictureSize size, List<PictureTiles.Tile> tiles) {
+                send(server, viewer, new WatchedTilesPayload(owner, size.width(), size.height(), tiles));
             }
         });
     }
