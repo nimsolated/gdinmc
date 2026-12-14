@@ -65,10 +65,10 @@ join a world or a server, and the action bar says when it turns on or off. The s
 While Watching is on, an Ender Eye in the top-left corner shows it, with the number of players who see your monitor beside it. It
 shows in Focus too, where the rest of the HUD is hidden. `F1` hides it with the HUD, and the Editor Screen covers it.
 
-Players with GDinMC within 16 blocks of you, in the same dimension, see your monitor where it floats in front of you, also while
-you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a spectator or invisible.
-Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers see a blue frame round
-your monitor.
+Players with GDinMC within 16 blocks of you (the server's `watchRange`), in the same dimension, see your monitor where it floats in
+front of you, also while you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a
+spectator or invisible. Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers
+see a blue frame round your monitor.
 
 To see no other players' monitors, turn off Show other players' Editor Monitors in Mods, GDinMC, Config. The panels you see go at
 once, and the server sends you none of them, nor their pictures. Turned on again, the monitors of players near you come back.
@@ -79,10 +79,27 @@ up to 16 letters, digits or underscores. The server checks each name again. A pl
 the server's next tick.
 
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
-monitor. The picture is on the side of the panel that faces you, so Viewers see it from behind or beside you. From in front of you
-they see the panel's dark back. Each picture is a JPEG of at most 32 KB, and the server sends a Viewer the next one only once that
-Viewer has shown the last, so a slow connection skips pictures instead of falling behind. Nothing is encoded or sent while nobody
-is near.
+monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see
+it from behind or beside you. From in front of you they see the panel's dark back. Each picture is a JPEG of at most 32 KB, and the
+server sends a Viewer the next one only once that Viewer has shown the last, so a slow connection skips pictures instead of falling
+behind. Nothing is encoded or sent while nobody is near.
+
+### Server config
+
+The server owner sets these numbers in `config/gdinmc-server.toml`, which the server writes on its first start. A copy in a world's
+`serverconfig/` folder wins for that world. The server reads the file again when it changes, so a new value applies at once. In
+singleplayer the same keys are in GDinMC's config screen under Mods.
+
+| Key | Default | Range | What it sets |
+|---|---|---|---|
+| `watchRange` | 16 | 1 to 64 blocks | How near a player must be to see your monitor |
+| `maxPictureWidth` | 640 | 64 to 1280 pixels | The widest picture Viewers get |
+| `maxPictureHeight` | 360 | 36 to 720 pixels | The tallest picture Viewers get |
+| `maxPictureKilobytes` | 32 | 4 to 256 KB | The largest picture Viewers get |
+| `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
+
+Your client makes each picture at the server's numbers, and the server drops a picture over them. A small byte limit with a large
+size lowers the picture's quality, and below about 16 KB a 640x360 picture may not fit at all, so Viewers then see none.
 
 ## Layout
 
@@ -119,18 +136,16 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it shows a second player's monitor as the server would, in Focus and out
-of it, saves a picture of each to `runs/shots/screenshots/` and checks that the frame is there only in Focus. It puts both state
-payloads through their codecs. It turns Show other players' Editor Monitors off and checks that the panel goes and that a late one
-from the server stays away. It puts the allow list through its codec. It turns Watching on with `J` and a count of two players
-and checks that the top-left corner shows the sign, in the HUD and in Focus, with a picture of each. Then it opens the Editor
-Screen again, checks that the screen covers the sign, asks the editor to quit, checks that the screen reports a normal close, and
-closes the game.
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
+and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The Focus frame, hiding other players'
-monitors, the allow list and the Watching sign are the checks in progress now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's
-git history and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
-smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The check in progress is the server
+config: it lowers the integrated server's limits to 320x180 in 8 KB, checks that they reach the picture credit through its codec,
+that a credit over the ceiling is clamped and that the JPEG codec takes 256 KB and no more, and that the editor's picture comes out
+at 320x180 in at most 8 KB. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history
+and come back when that work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
+a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
+Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
 and mouse capture, and Godot's vsync turned off and its pacing at 240 frames a second. After them: the picture of a change on an
 idle editor, Godot's pointer shapes on Minecraft's pointer, the editor window put back behind Minecraft's after a raise, the real
@@ -155,7 +170,8 @@ and a Godot window for well under a minute, and it is silent. Nothing in it happ
 ./gradlew runServerCheck
 ```
 
-Starts a dedicated server with the mod in its own folder, `runs/servercheck/`, and stops it once it has started. The task fails
+Starts a dedicated server with the mod in its own folder, `runs/servercheck/`, and stops it once it has started. The server writes
+its config to `runs/servercheck/config/gdinmc-server.toml` on the way. The task fails
 unless the server's log has the check's line, because a server still exits with code 0 when its mod loading fails, for example
 when the mod loads a client-only class. CI runs it in the `server` job.
 

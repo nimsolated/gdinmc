@@ -10,6 +10,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.HashMap;
@@ -119,7 +120,7 @@ public final class WatchedMonitors {
             if (decoded == null) {
                 if (WARNED.add(owner)) {
                     LOGGER.warn("Dropped a picture of {} bytes from {} that is not a JPEG of at most {}x{}", jpeg.length, owner,
-                            PictureSize.MAX_WIDTH, PictureSize.MAX_HEIGHT, error);
+                            WatchLimits.CEILING.maxSize().width(), WatchLimits.CEILING.maxSize().height(), error);
                 }
             } else {
                 try {
@@ -137,7 +138,10 @@ public final class WatchedMonitors {
         }, Minecraft.getInstance());
     }
 
-    /** The RGBA pixels, or null when the bytes are not a JPEG or larger than 640x360. Checks the size before anything is allocated. */
+    /**
+     * The RGBA pixels, or null when the bytes are not a JPEG or larger than any server allows. Checks the size before anything is
+     * allocated.
+     */
     private static @Nullable Decoded decode(byte[] jpeg) {
         // Only the JPEG decoder ever sees these bytes, not stb's decoders for other formats.
         if (jpeg.length < 3 || jpeg[0] != (byte) 0xFF || jpeg[1] != (byte) 0xD8 || jpeg[2] != (byte) 0xFF) {
@@ -149,7 +153,8 @@ public final class WatchedMonitors {
             IntBuffer width = stack.mallocInt(1);
             IntBuffer height = stack.mallocInt(1);
             IntBuffer channels = stack.mallocInt(1);
-            if (!STBImage.stbi_info_from_memory(bytes, width, height, channels) || !new PictureSize(width.get(0), height.get(0)).allowed()) {
+            if (!STBImage.stbi_info_from_memory(bytes, width, height, channels)
+                    || !new PictureSize(width.get(0), height.get(0)).allowed(WatchLimits.CEILING.maxSize())) {
                 return null;
             }
             ByteBuffer pixels = STBImage.stbi_load_from_memory(bytes, width, height, channels, CHANNELS);

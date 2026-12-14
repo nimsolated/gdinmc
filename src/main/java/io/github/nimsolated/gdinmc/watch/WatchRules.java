@@ -14,20 +14,16 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Who sees whose Editor Monitor, and which pictures go where. An Owner who turned Watching on sends where their monitor floats, and
- * every other player within {@link #RANGE} blocks in the same level is told to show it. The server's relay feeds the rules every tick
- * and sends what {@link Out} asks for. Plain Java, so the unit tests run it without the game.
+ * every other player within the server's {@link WatchLimits#range()} in the same level is told to show it. The server's relay feeds the
+ * rules every tick and sends what {@link Out} asks for. Plain Java, so the unit tests run it without the game.
  *
  * <p>Every hop holds one picture in flight. An Owner with a Viewer in range gets one credit, and the next one no sooner than
- * {@link #TICKS_BETWEEN_PICTURES} ticks after the last, once a picture used the one before. A picture without a credit is dropped.
+ * {@link WatchLimits#ticksBetweenPictures()} after the last, once a picture used the one before. A picture without a credit is dropped.
  * The rules keep only the newest picture of each Owner, and send it to a Viewer once that Viewer confirmed the one before, so a slow
  * Viewer skips pictures instead of filling the server's send queue.
  */
 public final class WatchRules {
 
-    public static final double RANGE = 16.0;
-    public static final int MAX_PICTURE_BYTES = 32 * 1024;
-    /** Five pictures a second at most. */
-    public static final int TICKS_BETWEEN_PICTURES = 4;
     public static final int MAX_ALLOWED_VIEWERS = 64;
     private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
 
@@ -44,7 +40,8 @@ public final class WatchRules {
 
         void hide(UUID viewer, UUID owner);
 
-        void credit(UUID owner);
+        /** The limits go with each credit, so the Owner's client makes the picture the server takes. */
+        void credit(UUID owner, WatchLimits limits);
 
         void picture(UUID viewer, UUID owner, byte[] jpeg);
 
@@ -86,6 +83,12 @@ public final class WatchRules {
      */
     private final Map<UUID, Integer> viewersSent = new HashMap<>();
     private long tick;
+    private WatchLimits limits = WatchLimits.DEFAULT;
+
+    /** The server's limits, which may change between ticks when the server's config is reloaded. */
+    public void limits(WatchLimits limits) {
+        this.limits = limits.clamped();
+    }
 
     /** An Owner's monitor state, or null when it is not watched: Watching is off, or the monitor is hidden. */
     public void state(UUID owner, @Nullable MonitorState state) {
@@ -142,10 +145,14 @@ public final class WatchRules {
     /** Keeps an Owner's picture as the newest. False, and the picture dropped, without a credit, when too large or not watched. */
     public boolean picture(UUID owner, byte[] jpeg) {
         Watched entry = watched.get(owner);
-        if (entry == null || !entry.creditOut || jpeg.length > MAX_PICTURE_BYTES) {
+        if (entry == null || !entry.creditOut) {
             return false;
         }
+        // Used either way: a picture made for limits that were lowered since must not stop the Owner's next credit.
         entry.creditOut = false;
+        if (jpeg.length > limits.maxBytes()) {
+            return false;
+        }
         entry.picture = jpeg;
         entry.pictureNumber++;
         return true;
@@ -202,10 +209,10 @@ public final class WatchRules {
             }
             watchedOwner.changed = false;
             boolean anyViewer = shownTo.containsKey(owner);
-            if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= TICKS_BETWEEN_PICTURES) {
+            if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= limits.ticksBetweenPictures()) {
                 watchedOwner.creditOut = true;
                 watchedOwner.lastCreditTick = tick;
-                out.credit(owner);
+                out.credit(owner, limits);
             }
         }
         for (Iterator<UUID> owners = viewersSent.keySet().iterator(); owners.hasNext(); ) {
@@ -263,6 +270,6 @@ public final class WatchRules {
         double dx = from.x() - at.x();
         double dy = from.y() - at.y();
         double dz = from.z() - at.z();
-        return dx * dx + dy * dy + dz * dz <= RANGE * RANGE;
+        return dx * dx + dy * dy + dz * dz <= limits.range() * limits.range();
     }
 }

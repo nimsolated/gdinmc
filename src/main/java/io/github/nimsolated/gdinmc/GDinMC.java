@@ -1,6 +1,9 @@
 package io.github.nimsolated.gdinmc;
 
+import io.github.nimsolated.gdinmc.config.ServerConfig;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 
 /**
  * The entry point on both sides. A server needs GDinMC only to relay Watching between players. The mod adds no blocks, items or
@@ -9,4 +12,8 @@ import net.neoforged.fml.common.Mod;
  */
 @Mod(ModIdentity.MOD_ID)
 public final class GDinMC {
+
+    public GDinMC(ModContainer container) {
+        container.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
+    }
 }

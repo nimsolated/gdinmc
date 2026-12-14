@@ -23,8 +23,14 @@ class PictureQualityTest {
 
     @Test
     void theQualityCreepsBackUpWhileThereIsRoom() {
-        assertEquals(65, PictureQuality.next(60, 20_000));
-        assertEquals(75, PictureQuality.next(75, 1_000));
-        assertEquals(60, PictureQuality.next(60, 30_000));
+        assertEquals(65, PictureQuality.next(60, 20_000, 32 * 1024));
+        assertEquals(75, PictureQuality.next(75, 1_000, 32 * 1024));
+        assertEquals(60, PictureQuality.next(60, 30_000, 32 * 1024));
+    }
+
+    @Test
+    void theRoomFollowsTheByteLimit() {
+        assertEquals(65, PictureQuality.next(60, 6_000, 8 * 1024));
+        assertEquals(60, PictureQuality.next(60, 7_000, 8 * 1024));
     }
 }

@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -21,6 +22,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Watching, on the Owner's side: {@code J} lets the players near the Owner see their Editor Monitor while it is in the world. It is
@@ -32,8 +34,8 @@ public final class Watching {
 
     private static boolean on;
     private static MonitorStatePayload lastSent = MonitorStatePayload.HIDDEN;
-    /** The server asked for a picture: a Viewer is near. */
-    private static boolean credit;
+    /** The server asked for a picture within these limits: a Viewer is near. Null without a credit. */
+    private static @Nullable PictureCreditPayload credit;
     private static PictureEncoder encoder = new PictureEncoder();
     /** The server forgets the list at logout, so it goes again after each join. */
     private static List<? extends String> allowedSent = List.of();
@@ -50,8 +52,8 @@ public final class Watching {
     }
 
     /** The server's credit, on the client thread. */
-    public static void credit() {
-        credit = true;
+    public static void credit(PictureCreditPayload payload) {
+        credit = payload;
     }
 
     /** The server's count of the Viewers who see the monitor, on the client thread. */
@@ -72,7 +74,7 @@ public final class Watching {
     private static void turnOff() {
         on = false;
         lastSent = MonitorStatePayload.HIDDEN;
-        credit = false;
+        credit = null;
         allowedSent = List.of();
         watchers = "0";
         // Drops the last session and the frame buffers; an encode still running finishes into nothing.
@@ -137,15 +139,15 @@ public final class Watching {
         }
         EditorSession session = EditorSessions.current();
         if (!state.visible() || session == null) {
-            credit = false;
-        } else if (credit) {
+            credit = null;
+        } else if (credit != null) {
             // The Owner's own panel asks for frames only while they look at it, and Viewers need them either way.
             session.requestFrame();
             PictureEncoder current = encoder;
-            current.encode(session, picture -> {
-                if (credit && lastSent.visible() && current == encoder) {
+            current.encode(session, credit.maxSize(), credit.maxBytes(), picture -> {
+                if (credit != null && lastSent.visible() && current == encoder) {
                     PacketDistributor.sendToServer(new MonitorPicturePayload(picture.jpeg()));
-                    credit = false;
+                    credit = null;
                 }
             });
         }
