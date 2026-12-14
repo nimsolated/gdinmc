@@ -10,6 +10,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.ConfigValue<String> GODOT_EXECUTABLE;
     public static final ModConfigSpec.DoubleValue MONITOR_WIDTH;
     public static final ModConfigSpec.DoubleValue MONITOR_DISTANCE;
+    public static final ModConfigSpec.BooleanValue SHOW_OTHER_MONITORS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -21,6 +22,8 @@ public final class ClientConfig {
         MONITOR_DISTANCE = builder.comment("How far the Editor Monitor floats from your eyes, in blocks.")
                 .defineInRange("monitorDistance", MonitorPlacement.DEFAULT_DISTANCE, MonitorPlacement.MIN_DISTANCE,
                         MonitorPlacement.MAX_DISTANCE);
+        SHOW_OTHER_MONITORS = builder.comment("Whether you see other players' Editor Monitors. Off, the server sends you none of them.")
+                .define("showOtherMonitors", true);
         SPEC = builder.build();
     }
 

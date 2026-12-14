@@ -85,6 +85,18 @@ public final class WatchPayloads {
         }
     }
 
+    /** From a Viewer: whether they see other players' monitors. The server assumes they do until told otherwise. */
+    public record ViewerPreferencePayload(boolean showOthers) implements CustomPacketPayload {
+        public static final Type<ViewerPreferencePayload> TYPE = new Type<>(id("viewer_preference"));
+        public static final StreamCodec<FriendlyByteBuf, ViewerPreferencePayload> CODEC = StreamCodec.composite(ByteBufCodecs.BOOL,
+                ViewerPreferencePayload::showOthers, ViewerPreferencePayload::new);
+
+        @Override
+        public Type<ViewerPreferencePayload> type() {
+            return TYPE;
+        }
+    }
+
     /** From an Owner, for the credit the server gave: their editor's picture as a JPEG. */
     public record MonitorPicturePayload(byte[] jpeg) implements CustomPacketPayload {
         public static final Type<MonitorPicturePayload> TYPE = new Type<>(id("monitor_picture"));
@@ -140,6 +152,7 @@ public final class WatchPayloads {
         registrar.playToServer(MonitorStatePayload.TYPE, MonitorStatePayload.CODEC, WatchRelay::onState);
         // A lambda, not a method reference: a dedicated server must never load the client class it calls.
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
+        registrar.playToServer(ViewerPreferencePayload.TYPE, ViewerPreferencePayload.CODEC, WatchRelay::onViewerPreference);
         registrar.playToServer(MonitorPicturePayload.TYPE, MonitorPicturePayload.CODEC, WatchRelay::onPicture);
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
         registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,

@@ -1,9 +1,11 @@
 package io.github.nimsolated.gdinmc.watch;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.jetbrains.annotations.Nullable;
 
@@ -63,6 +65,8 @@ public final class WatchRules {
     private final Map<UUID, Watched> watched = new HashMap<>();
     /** Per Owner, the Viewers who were told to show the panel and not yet told to hide it. */
     private final Map<UUID, Map<UUID, Shown>> shownTo = new HashMap<>();
+    /** Viewers who turned other players' monitors off. Everyone else sees them, as after each join. */
+    private final Set<UUID> optedOut = new HashSet<>();
     private long tick;
 
     /** An Owner's monitor state, or null when it is not watched: Watching is off, or the monitor is hidden. */
@@ -77,6 +81,15 @@ public final class WatchRules {
                 entry.state = state.clamped();
                 entry.changed = true;
             }
+        }
+    }
+
+    /** A Viewer's choice. Off, the next tick hides every panel they were shown, and nothing more goes to them. */
+    public void showOthers(UUID viewer, boolean show) {
+        if (show) {
+            optedOut.remove(viewer);
+        } else {
+            optedOut.add(viewer);
         }
     }
 
@@ -159,6 +172,7 @@ public final class WatchRules {
     /** Forgets a player who left, as an Owner and as a Viewer. Their Viewers are told at the next tick. */
     public void logout(UUID player) {
         watched.remove(player);
+        optedOut.remove(player);
         for (Map<UUID, Shown> viewers : shownTo.values()) {
             viewers.remove(player);
         }
@@ -167,6 +181,7 @@ public final class WatchRules {
     public void clear() {
         watched.clear();
         shownTo.clear();
+        optedOut.clear();
     }
 
     /** True when nobody is watched and no Viewer still has a panel to hide, so the relay's tick has nothing to do. */
@@ -177,8 +192,8 @@ public final class WatchRules {
     private boolean sees(Map<UUID, Spot> players, UUID owner, UUID viewer) {
         Spot from = players.get(owner);
         Spot at = players.get(viewer);
-        if (owner.equals(viewer) || !watched.containsKey(owner) || from == null || at == null || !from.watchable()
-                || !Objects.equals(from.level(), at.level())) {
+        if (owner.equals(viewer) || !watched.containsKey(owner) || optedOut.contains(viewer) || from == null || at == null
+                || !from.watchable() || !Objects.equals(from.level(), at.level())) {
             return false;
         }
         double dx = from.x() - at.x();

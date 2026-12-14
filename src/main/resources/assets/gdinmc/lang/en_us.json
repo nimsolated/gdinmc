@@ -17,6 +17,8 @@
   "gdinmc.configuration.monitorWidth.tooltip": "The Editor Monitor's width in blocks. Its height follows the editor's picture.",
   "gdinmc.configuration.monitorDistance": "Editor Monitor distance",
   "gdinmc.configuration.monitorDistance.tooltip": "How far the Editor Monitor floats from your eyes, in blocks.",
+  "gdinmc.configuration.showOtherMonitors": "Show other players' Editor Monitors",
+  "gdinmc.configuration.showOtherMonitors.tooltip": "Whether you see other players' Editor Monitors. Off, the server sends you none of them.",
   "gdinmc.message.install_failed": "GDinMC: the Bridge could not be added to the project: %s",
   "gdinmc.picker.title": "Godot projects",
   "gdinmc.picker.open": "Open in the editor",
