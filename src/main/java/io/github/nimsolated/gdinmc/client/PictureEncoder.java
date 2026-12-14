@@ -55,8 +55,8 @@ final class PictureEncoder {
     private @Nullable ByteBuffer tile;
     private final int[] qualities = new int[PictureTiles.COUNT];
 
-    /** The tiles of one encode, with the numbers the test run logs. The quality is the lowest of its tiles. */
-    record Picture(PictureSize size, List<Tile> tiles, int quality, long millis) {
+    /** The tiles of one encode, their size and the lowest quality they took. */
+    record Picture(PictureSize size, List<Tile> tiles, int quality) {
         int bytes() {
             return tiles.stream().mapToInt(tile -> tile.jpeg().length).sum();
         }
@@ -119,7 +119,6 @@ final class PictureEncoder {
     }
 
     private Result encodeNewest(EditorSession session, @Nullable PictureSize base, PictureSize maxSize, int maxBytes) {
-        long started = System.nanoTime();
         int[] size = new int[2];
         long number = session.readLatestFrame((rgba, width, height) -> {
             int bytes = width * height * CHANNELS;
@@ -167,7 +166,7 @@ final class PictureEncoder {
             lowest = Math.min(lowest, tried);
             tiles.add(new Tile(index, jpeg));
         }
-        return new Result(number, new Picture(fit, tiles, lowest, (System.nanoTime() - started) / 1_000_000));
+        return new Result(number, new Picture(fit, tiles, lowest));
     }
 
     /** One tile's rows of the scaled picture, packed, since stb writes a JPEG only from packed rows. */
@@ -186,8 +185,7 @@ final class PictureEncoder {
         return buffer == null || buffer.capacity() < bytes ? ByteBuffer.allocateDirect(bytes) : buffer;
     }
 
-    /** Package-visible for the client test run, which makes a JPEG larger than Viewers take. */
-    static byte[] writeJpeg(ByteBuffer pixels, PictureSize size, int quality) {
+    private static byte[] writeJpeg(ByteBuffer pixels, PictureSize size, int quality) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(WatchLimits.DEFAULT.maxBytes() / PictureTiles.COUNT);
         try (STBIWriteCallback write = STBIWriteCallback.create((context, data, length) -> {
             ByteBuffer chunk = STBIWriteCallback.getData(data, length);

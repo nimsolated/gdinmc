@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
-const PROTOCOL_VERSION := 3
+const PROTOCOL_VERSION := 4
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -14,7 +14,7 @@ const FRAME_HEADER_BYTES := HEADER_BYTES + 8
 enum MessageType {
 	HELLO = 1,
 	FRAME = 2,
-	TEST_STATE = 3,
+	# 3 and 106 were the client test run's TEST_STATE and TEST_COMMAND. Never reuse them.
 	MOUSE_MODE = 4,
 	CURSOR_SHAPE = 5,
 	FRAME_CREDIT = 101,
@@ -22,9 +22,10 @@ enum MessageType {
 	KEY = 103,
 	MOUSE_BUTTON = 104,
 	MOUSE_MOTION = 105,
-	TEST_COMMAND = 106,
 	MOUSE_RELATIVE = 107,
 	QUIT_REQUEST = 108,
+	## The divisor of each side of the frames that follow: 1 for full size, 2 for half.
+	PICTURE_SCALE = 109,
 }
 
 
@@ -54,13 +55,6 @@ static func encode_frame_header(size: Vector2i) -> PackedByteArray:
 	header.put_u32(size.x)
 	header.put_u32(size.y)
 	return header.data_array
-
-
-## The answer to a TEST_COMMAND, which only GDinMC's client test run sends.
-static func encode_test_state(state_json: String) -> PackedByteArray:
-	var payload := StreamPeerBuffer.new()
-	_put_string(payload, state_json)
-	return _message(MessageType.TEST_STATE, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -158,10 +152,10 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var dx := reader.get_32()
 			var dy := reader.get_32()
 			return {&"type": type, &"modifiers": modifiers, &"relative": Vector2i(dx, dy)}
-		MessageType.TEST_COMMAND:
-			if message.size() < HEADER_BYTES + 2 or message.size() != HEADER_BYTES + 2 + message.decode_u16(HEADER_BYTES):
+		MessageType.PICTURE_SCALE:
+			if message.size() != HEADER_BYTES + 1:
 				return {}
-			return {&"type": type, &"command": _get_string(reader)}
+			return {&"type": type, &"divisor": reader.get_u8()}
 	return {}
 
 

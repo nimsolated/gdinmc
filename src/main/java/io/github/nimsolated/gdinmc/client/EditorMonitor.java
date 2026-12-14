@@ -50,6 +50,8 @@ public final class EditorMonitor {
     private static final float TEXT_SCALE = 0.01f;
     /** The share of the panel's width that status text may take. */
     private static final float TEXT_WIDTH_SHARE = 0.9f;
+    /** A frame round the panel is this share of its width on each side. */
+    private static final float FRAME_WIDTH_SHARE = 1f / 32;
     /** Height over width before the first picture, as in a 16:9 window. */
     private static final double DEFAULT_ASPECT = 9.0 / 16.0;
     /** The share of the view the panel fills in Focus, and the ticks it takes to get there or back. */
@@ -84,14 +86,9 @@ public final class EditorMonitor {
         return out;
     }
 
-    /** The direction the panel floats in, for the client test run. */
+    /** The direction the panel floats in. */
     public static double anchorYaw() {
         return PLACEMENT.anchorYaw();
-    }
-
-    /** The panel as last drawn, for the client test run. */
-    static @Nullable MonitorPanel lastPanel() {
-        return lastPanel;
     }
 
     /** Whether the panel has finished moving into Focus, for the client test run. */
@@ -154,6 +151,7 @@ public final class EditorMonitor {
     public static void onRenderGui(RenderGuiEvent.Pre event) {
         if (focus > 0f) {
             event.setCanceled(true);
+            Watching.drawSign(event.getGuiGraphics());
         }
     }
 
@@ -174,7 +172,7 @@ public final class EditorMonitor {
             boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
                     && texture.width() > 0;
             draw(minecraft, event, lastPanel, showsPicture ? texture : null,
-                    showsPicture || session == null ? null : EditorScreen.status(session), false);
+                    showsPicture || session == null ? null : EditorScreen.status(session), false, 0);
         }
     }
 
@@ -210,6 +208,10 @@ public final class EditorMonitor {
         CLIP_TO_WORLD.set(WORLD_TO_CLIP).invert();
         // A panel out of view asks for nothing, so it costs the editor nothing.
         if (session.state() != EditorSession.State.ENDED && event.getFrustum().isVisible(bounds(panel))) {
+            // Focus needs every pixel to point at; a panel at rest often covers fewer pixels than the editor has.
+            session.pictureScale(into == 0f
+                    ? MonitorPlacement.pictureDivisor(width, ClientConfig.MONITOR_DISTANCE.get(), 1.0 / event.getProjectionMatrix().m00())
+                    : 1);
             session.uploadLatestFrame(texture::upload);
             session.requestFrame();
         }
@@ -223,14 +225,17 @@ public final class EditorMonitor {
         return spot != null && spot.inside();
     }
 
-    /** The editor pixel a window pixel shows on the panel as last drawn; past the panel's edge, the nearest one on it. */
+    /**
+     * The editor pixel a window pixel shows on the panel as last drawn; past the panel's edge, the nearest one on it. The editor's
+     * window is as big as Minecraft's, while the picture on the panel may be half size.
+     */
     static int[] editorPixel(int windowX, int windowY) {
-        EditorTexture texture = EditorSessions.texture(Minecraft.getInstance());
+        Window window = Minecraft.getInstance().getWindow();
         Spot spot = spotAt(windowX, windowY);
         // Only a ray parallel to the panel or away from it misses, and Focus keeps the panel facing the camera.
         double u = spot == null ? 0.5 : spot.u();
         double v = spot == null ? 0.5 : spot.v();
-        return new int[] {pixel(u, texture.width()), pixel(v, texture.height())};
+        return new int[] {pixel(u, window.getWidth()), pixel(v, window.getHeight())};
     }
 
     /** The window pixel that shows an editor pixel on the panel as last drawn. */
@@ -240,7 +245,7 @@ public final class EditorMonitor {
         if (lastPanel == null || texture.width() == 0) {
             return new int[] {editorX, editorY};
         }
-        double[] point = lastPanel.pointAt((editorX + 0.5) / texture.width(), (editorY + 0.5) / texture.height());
+        double[] point = lastPanel.pointAt((editorX + 0.5) / window.getWidth(), (editorY + 0.5) / window.getHeight());
         Vector3f clip = WORLD_TO_CLIP.transformProject((float) (point[0] - lastCameraX), (float) (point[1] - lastCameraY),
                 (float) (point[2] - lastCameraZ), new Vector3f());
         return new int[] {pixel((clip.x + 1) / 2, window.getWidth()), pixel((1 - clip.y) / 2, window.getHeight())};
@@ -307,10 +312,11 @@ public final class EditorMonitor {
     /**
      * After the entities, where nothing nearer was drawn. The hand and, outside Focus, the HUD draw over it. The back is a dark face;
      * the front is {@code picture}, or without one a dark face with {@code status} on it, if any. The Owner's own panel put its depth
-     * in earlier; another player's panel writes it here, so whatever is drawn later in front of it covers it.
+     * in earlier; another player's panel writes it here, so whatever is drawn later in front of it covers it. A {@code frameColour}
+     * other than 0 puts a frame of that colour round the panel, seen from both sides.
      */
     static void draw(Minecraft minecraft, RenderLevelStageEvent event, MonitorPanel panel, @Nullable EditorTexture picture,
-            @Nullable Component status, boolean writeDepth) {
+            @Nullable Component status, boolean writeDepth, int frameColour) {
         Matrix4f toView = toView(event, panel);
         float right = (float) panel.width() / 2;
         float top = (float) panel.height() / 2;
@@ -334,6 +340,14 @@ public final class EditorMonitor {
             faces.addVertex(toView, right, -top, 0).setColor(FACE_COLOUR);
             faces.addVertex(toView, right, top, 0).setColor(FACE_COLOUR);
         }
+        if (frameColour != 0) {
+            // Outside the panel's edge, so it covers none of the picture.
+            float border = (float) panel.width() * FRAME_WIDTH_SHARE;
+            addStrip(faces, toView, -right - border, top, right + border, top + border, frameColour);
+            addStrip(faces, toView, -right - border, -top - border, right + border, -top, frameColour);
+            addStrip(faces, toView, -right - border, -top, -right, top, frameColour);
+            addStrip(faces, toView, right, -top, right + border, top, frameColour);
+        }
         BufferUploader.drawWithShader(faces.buildOrThrow());
 
         if (picture != null) {
@@ -353,6 +367,18 @@ public final class EditorMonitor {
 
         RenderSystem.depthMask(true);
         leavePanelSpace(modelView);
+    }
+
+    /** A rectangle in the panel's plane, wound both ways so culling keeps it from either side. */
+    private static void addStrip(BufferBuilder faces, Matrix4f toView, float left, float bottom, float right, float top, int colour) {
+        faces.addVertex(toView, left, top, 0).setColor(colour);
+        faces.addVertex(toView, left, bottom, 0).setColor(colour);
+        faces.addVertex(toView, right, bottom, 0).setColor(colour);
+        faces.addVertex(toView, right, top, 0).setColor(colour);
+        faces.addVertex(toView, left, top, 0).setColor(colour);
+        faces.addVertex(toView, right, top, 0).setColor(colour);
+        faces.addVertex(toView, right, bottom, 0).setColor(colour);
+        faces.addVertex(toView, left, bottom, 0).setColor(colour);
     }
 
     /** Panel space, x to the viewer's right, y up and z toward the viewer in blocks from the panel's centre, to view space. */

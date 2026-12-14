@@ -28,6 +28,11 @@ public final class MonitorPlacement {
     public static final double SWING_RATE = 0.45;
     /** Closer than this, in degrees, the swing snaps to the player's yaw and ends. */
     public static final double SWING_END = 1.0;
+    /**
+     * The largest share of the view's width a panel at rest may cover and still get half-size pictures. Up to a little over half,
+     * a half-size picture has about as many pixels as the panel covers on screen.
+     */
+    public static final double HALF_SIZE_SHARE = 0.55;
 
     private double anchorYaw;
     private double previousAnchorYaw;
@@ -67,6 +72,17 @@ public final class MonitorPlacement {
 
     public boolean swinging() {
         return swinging;
+    }
+
+    /**
+     * Whether a panel at rest needs full-size pictures (1) or does as well with half-size ones (2): half size while it covers at
+     * most {@link #HALF_SIZE_SHARE} of the view's width.
+     *
+     * @param tanHalfViewWidth the tangent of half the view's horizontal angle
+     */
+    public static int pictureDivisor(double width, double distance, double tanHalfViewWidth) {
+        double share = width / (2 * distance * tanHalfViewWidth);
+        return share <= HALF_SIZE_SHARE ? 2 : 1;
     }
 
     /** An angle in degrees, brought into [-180, 180). */

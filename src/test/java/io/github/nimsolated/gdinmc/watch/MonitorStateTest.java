@@ -13,6 +13,7 @@ class MonitorStateTest {
         assertEquals(new MonitorState(30, 8, 1), new MonitorState(30, 100, 0).clamped());
         assertEquals(new MonitorState(30, 0.5, 8), new MonitorState(30, -1, 50).clamped());
         assertEquals(new MonitorState(30, 2.5, 2), new MonitorState(30, 2.5, 2).clamped());
+        assertEquals(new MonitorState(30, 8, 1, true), new MonitorState(30, 100, 0, true).clamped());
     }
 
     @Test

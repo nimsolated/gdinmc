@@ -6,14 +6,21 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorTilesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,7 +37,12 @@ public final class Watching {
     /** The server asked for a picture within these limits: a Viewer is near. Null without a credit. */
     private static @Nullable PictureCreditPayload credit;
     private static PictureEncoder encoder = new PictureEncoder();
-    private static int picturesSent;
+    /** The server forgets the list at logout, so it goes again after each join. */
+    private static List<? extends String> allowedSent = List.of();
+    /** The server's count of Viewers, as the sign draws it. */
+    private static String watchers = "0";
+    /** Made at the first draw: an item stack made while the mod loads finds the item's components not bound yet. */
+    private static ItemStack signIcon = ItemStack.EMPTY;
 
     private Watching() {
     }
@@ -44,9 +56,9 @@ public final class Watching {
         credit = payload;
     }
 
-    /** Pictures sent since the game started. For the client test run. */
-    static int picturesSent() {
-        return picturesSent;
+    /** The server's count of the Viewers who see the monitor, on the client thread. */
+    public static void watchers(int count) {
+        watchers = Integer.toString(count);
     }
 
     @SubscribeEvent
@@ -63,8 +75,32 @@ public final class Watching {
         on = false;
         lastSent = MonitorStatePayload.HIDDEN;
         credit = null;
+        allowedSent = List.of();
+        watchers = "0";
         // Drops the last session and the frame buffers; an encode still running finishes into nothing.
         encoder = new PictureEncoder();
+    }
+
+    @SubscribeEvent
+    public static void registerSign(RegisterGuiLayersEvent event) {
+        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(ModIdentity.MOD_ID, "watching_sign"),
+                (graphics, delta) -> drawSign(graphics));
+    }
+
+    /**
+     * While Watching is on, an Ender Eye and the count of Viewers in the top-left corner. The Editor Screen covers it; Focus hides
+     * the rest of the HUD and draws it alone.
+     */
+    static void drawSign(GuiGraphics graphics) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!on || minecraft.options.hideGui) {
+            return;
+        }
+        if (signIcon.isEmpty()) {
+            signIcon = new ItemStack(Items.ENDER_EYE);
+        }
+        graphics.renderItem(signIcon, 4, 4);
+        graphics.drawString(minecraft.font, watchers, 22, 8, 0xFFFFFFFF);
     }
 
     @SubscribeEvent
@@ -85,6 +121,12 @@ public final class Watching {
         }
         if (!serverWatches) {
             return;
+        }
+        // Before the state, so no Viewer the list leaves out gets the panel first.
+        List<? extends String> allowed = ClientConfig.ALLOWED_VIEWERS.get();
+        if (!allowed.equals(allowedSent) && connection.hasChannel(WatchAllowListPayload.TYPE)) {
+            PacketDistributor.sendToServer(new WatchAllowListPayload(List.copyOf(allowed)));
+            allowedSent = allowed;
         }
         MonitorStatePayload state = state(minecraft);
         if (!state.equals(lastSent)) {
@@ -109,19 +151,21 @@ public final class Watching {
                 // Sent even without tiles, which hands the credit back: an unchanged editor is checked again at the next credit.
                 PacketDistributor.sendToServer(new MonitorTilesPayload(picture.size().width(), picture.size().height(), picture.tiles()));
                 credit = null;
-                picturesSent++;
                 return true;
             });
         }
     }
 
-    /** Viewers see the panel at rest, in Focus too, but not while it is hidden, covered by the Editor Screen or its editor ended. */
+    /**
+     * Viewers see the panel at rest, in Focus too, but not while it is hidden, covered by the Editor Screen or its editor ended. Focus
+     * is the screen, not the eased move, so it goes out once when it starts and once when it ends.
+     */
     private static MonitorStatePayload state(Minecraft minecraft) {
         EditorSession session = EditorSessions.current();
         if (!on || !EditorMonitor.inWorld(minecraft) || session == null || session.state() == EditorSession.State.ENDED) {
             return MonitorStatePayload.HIDDEN;
         }
         return new MonitorStatePayload(true, EditorMonitor.anchorYaw(), ClientConfig.MONITOR_WIDTH.get(),
-                ClientConfig.MONITOR_DISTANCE.get());
+                ClientConfig.MONITOR_DISTANCE.get(), minecraft.screen instanceof MonitorFocusScreen);
     }
 }
