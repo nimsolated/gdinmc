@@ -107,31 +107,20 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it checks Watching:
+until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
+and closes the game.
 
-- With the monitor out, `J` turns Watching on, and the integrated server gets the monitor's direction through the real payload.
-- The server's direction follows the monitor's swing. It is gone while `H` hides the monitor, it stays in Focus, and `J` takes
-  it away again.
-- With nobody near, Watching sends no picture.
-- The run's own encoder turns the editor's picture into a JPEG within the 32 KB limit, and logs its size, quality and time.
-- A second player, added on the client with their monitor fed in by hand, shows a dark panel in the middle of
-  `01_watched_panel.png`. A stone block between the camera and the panel hides it in `02_watched_panel_behind_block.png`.
-- That JPEG, fed in as the second player's picture, shows on the front of their panel, seen over their shoulder, at its size in
-  `03_watched_picture.png`. Junk behind
-  a JPEG marker, a cut-off JPEG and a JPEG larger than 640x360 leave that size as it is.
-- Every Watching payload comes back unchanged through its codec, which neither writes nor reads a JPEG over 32 KB. The run
-  sends no picture, credit or confirmation, and feeds the second player's payloads in by hand, so it calls the codecs itself.
-
-Last it opens the Editor Screen, asks the editor to quit, checks that the screen reports a normal close, and closes the game.
-
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 and 2 and of the work merged after them are in the file's git history and come back when that work
-changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
+now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
+work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture, a game window smaller than Godot's
 smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen. Milestone 2's: `H` with no editor,
 pictures of the Editor Monitor from four views, its swing, its frames while out of view or hidden, Focus with its clicks, typing
 and mouse capture, and Godot's vsync turned off and its pacing at 240 frames a second. After them: the picture of a change on an
 idle editor, Godot's pointer shapes on Minecraft's pointer, the editor window put back behind Minecraft's after a raise, the real
-pointer, the monitor's size from the config, and the editor's own window placement in the project's layout. The stacking and
-pointer checks need a window manager on Linux, so CI still runs Openbox.
+pointer, the monitor's size from the config, and the editor's own window placement in the project's layout. Milestone 3's:
+Watching's state on the integrated server through `J`, `H`, the swing and Focus, no picture with nobody near, the editor's picture
+as a JPEG within 32 KB, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching
+payload through its codec. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
