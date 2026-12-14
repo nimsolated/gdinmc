@@ -64,8 +64,13 @@ join a world or a server, and the action bar says when it turns on or off. The s
 
 Players with GDinMC within 16 blocks of you, in the same dimension, see your monitor where it floats in front of you, also while
 you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a spectator or invisible.
-Blocks hide other players' monitors. Viewers cannot control your editor. In this version a Viewer sees a dark panel without the
-editor's picture.
+Blocks hide other players' monitors. Viewers cannot control your editor.
+
+Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
+monitor. The picture is on the side of the panel that faces you, so Viewers see it from behind or beside you. From in front of you
+they see the panel's dark back. Each picture is a JPEG of at most 32 KB, and the server sends a Viewer the next one only once that
+Viewer has shown the last, so a slow connection skips pictures instead of falling behind. Nothing is encoded or sent while nobody
+is near.
 
 ## Layout
 
@@ -107,8 +112,15 @@ until the editor's picture fills the Editor Screen. Then it checks Watching:
 - With the monitor out, `J` turns Watching on, and the integrated server gets the monitor's direction through the real payload.
 - The server's direction follows the monitor's swing. It is gone while `H` hides the monitor, it stays in Focus, and `J` takes
   it away again.
+- With nobody near, Watching sends no picture.
+- The run's own encoder turns the editor's picture into a JPEG within the 32 KB limit, and logs its size, quality and time.
 - A second player, added on the client with their monitor fed in by hand, shows a dark panel in the middle of
   `01_watched_panel.png`. A stone block between the camera and the panel hides it in `02_watched_panel_behind_block.png`.
+- That JPEG, fed in as the second player's picture, shows on the front of their panel, seen over their shoulder, at its size in
+  `03_watched_picture.png`. Junk behind
+  a JPEG marker, a cut-off JPEG and a JPEG larger than 640x360 leave that size as it is.
+- Every Watching payload comes back unchanged through its codec, which neither writes nor reads a JPEG over 32 KB. The run
+  sends no picture, credit or confirmation, and feeds the second player's payloads in by hand, so it calls the codecs itself.
 
 Last it opens the Editor Screen, asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 

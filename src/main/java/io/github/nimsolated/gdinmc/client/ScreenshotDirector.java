@@ -8,14 +8,30 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.github.nimsolated.gdinmc.watch.PictureQuality;
+import io.github.nimsolated.gdinmc.watch.PictureSize;
+import io.github.nimsolated.gdinmc.watch.WatchRules;
+import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
@@ -30,6 +46,8 @@ import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
@@ -64,7 +82,12 @@ import org.slf4j.Logger;
  * payload;</li>
  * <li>the server's direction follows the monitor's swing, it is gone while {@code H} hides the monitor, it stays in Focus, and
  * {@code J} takes it away again;</li>
- * <li>a second player's panel, fed in by hand, shows as a dark face, and a block between it and the camera hides it.</li>
+ * <li>with nobody near, Watching sends no picture;</li>
+ * <li>the run's own encoder turns the editor's picture into a JPEG within the payload's limit;</li>
+ * <li>a second player's panel, fed in by hand, shows as a dark face, and a block between it and the camera hides it;</li>
+ * <li>that JPEG, fed in as the second player's picture, shows on their panel's front, seen over their shoulder, at its size, and junk behind a JPEG marker, a cut-off
+ * JPEG and a JPEG larger than 640x360 leave that size as it is;</li>
+ * <li>every Watching payload comes back unchanged through its codec, which neither writes nor reads a JPEG over the limit.</li>
  * </ul>
  * Last it opens the Editor Screen, asks the editor to quit and checks that the connection ends with a normal close.
  *
@@ -103,13 +126,26 @@ public final class ScreenshotDirector {
     /** The second player stands this many blocks ahead, with their monitor floating toward the camera. */
     private static final double WATCHED_OWNER_AHEAD = 5.0;
     private static final UUID WATCHED_OWNER = new UUID(0x6764696e6d63L, 1L);
+    /**
+     * For the picture the second player moves this far right and ahead, and turns so their panel's middle floats straight ahead of
+     * the camera. The camera then sees the panel's front, which faces its Owner and shows the picture, and the Owner's head stays out
+     * of the window's middle. The panel's back is always the dark face.
+     */
+    private static final double OWNER_TO_THE_RIGHT = 1.5;
+    private static final double OWNER_AHEAD = 3.0;
+    private static final double PANEL_AHEAD = 5.0;
     /** How far a picture's channel may be from the dark face's. */
     private static final int COLOUR_TOLERANCE = 8;
+    /** How long Watching runs with nobody near before the run checks that no picture went. */
+    private static final int TICKS_WATCHING_ALONE = 40;
+    /** Decoding takes a millisecond or so; this leaves plenty for each bad picture to be refused or shown. */
+    private static final int TICKS_FOR_A_BAD_PICTURE = 5;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_WATCHING, TURNING_AWAY, HIDING_THE_MONITOR, SHOWING_THE_MONITOR, FOCUSING, IN_FOCUS, STOPPING_WATCHING,
-        SHOWING_A_WATCHED_PANEL, PLACING_A_BLOCK, SHOWING_THE_BLOCK, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
+        ENCODING_A_PICTURE, SHOWING_A_WATCHED_PANEL, PLACING_A_BLOCK, SHOWING_THE_BLOCK, FEEDING_THE_PICTURE, SHOWING_THE_PICTURE,
+        FEEDING_BAD_PICTURES, OPENING_THE_EDITOR_SCREEN, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -121,6 +157,8 @@ public final class ScreenshotDirector {
     /** The camera every frame is drawn with, so the real mouse cannot turn the player during the checks. */
     private static float yaw = START_YAW;
     private static @Nullable RemotePlayer watchedOwner;
+    private static int ticksWatching;
+    private static PictureEncoder.@Nullable Picture encoded;
 
     private ScreenshotDirector() {
     }
@@ -155,6 +193,9 @@ public final class ScreenshotDirector {
             throw failed("Timed out in %s".formatted(phase));
         }
         ticksInPhase++;
+        if (Watching.isOn()) {
+            ticksWatching++;
+        }
         EditorSession session = EditorSessions.current();
         if (session != null && session.state() == EditorSession.State.ENDED && phase.compareTo(Phase.QUITTING) < 0) {
             throw failed("The editor connection ended: " + session.endReason());
@@ -261,6 +302,24 @@ public final class ScreenshotDirector {
             case STOPPING_WATCHING -> {
                 if (waitUntil(!Watching.isOn() && serverState(minecraft) == null, "J to turn Watching off")) {
                     LOGGER.info("[screenshots] Watching followed H and Focus, and J turned it off");
+                    if (ticksWatching < TICKS_WATCHING_ALONE || Watching.picturesSent() != 0) {
+                        throw failed("With nobody near, Watching must send no picture, it sent %d in %d ticks"
+                                .formatted(Watching.picturesSent(), ticksWatching));
+                    }
+                    LOGGER.info("[screenshots] Watching sent no picture in {} ticks with nobody near", ticksWatching);
+                    if (!new PictureEncoder().encode(session, picture -> encoded = picture)) {
+                        throw failed("A new encoder refused to encode the editor's picture");
+                    }
+                    enter(Phase.ENCODING_A_PICTURE);
+                }
+            }
+            case ENCODING_A_PICTURE -> {
+                if (waitUntil(encoded != null, "the editor's picture as a JPEG")) {
+                    if (encoded.jpeg().length > WatchRules.MAX_PICTURE_BYTES) {
+                        throw failed("The JPEG has %d bytes, over the limit".formatted(encoded.jpeg().length));
+                    }
+                    LOGGER.info("[screenshots] Encoded the editor's picture at {}x{}: {} bytes at quality {} in {} ms", encoded.width(),
+                            encoded.height(), encoded.jpeg().length, encoded.quality(), encoded.millis());
                     // The player's own monitor would cover the other player's panel.
                     KeyMapping.click(KeyMappings.TOGGLE_MONITOR.getKey());
                     yaw = START_YAW;
@@ -290,12 +349,51 @@ public final class ScreenshotDirector {
                         throw failed("A block between the camera and the second player's panel must hide the panel");
                     }
                     runCommand(minecraft, "setblock %d %d %d air".formatted(blockAhead().getX(), blockAhead().getY(), blockAhead().getZ()));
+                    LOGGER.info("[screenshots] The second player's panel showed, and a block hid it");
+                    watchedOwner.moveTo(minecraft.player.getX() + OWNER_TO_THE_RIGHT, minecraft.player.getY(),
+                            minecraft.player.getZ() - OWNER_AHEAD, 0f, 0f);
+                    // Minecraft's yaw points along (-sin, cos); from the Owner the panel lies left and ahead, toward negative x and z.
+                    double ahead = PANEL_AHEAD - OWNER_AHEAD;
+                    WatchedMonitors.shown(WATCHED_OWNER, new MonitorState(Math.toDegrees(Math.atan2(OWNER_TO_THE_RIGHT, -ahead)),
+                            MonitorPlacement.DEFAULT_WIDTH, Math.hypot(OWNER_TO_THE_RIGHT, ahead)));
+                    WatchedMonitors.picture(WATCHED_OWNER, encoded.jpeg());
+                    enter(Phase.FEEDING_THE_PICTURE);
+                }
+            }
+            case FEEDING_THE_PICTURE -> {
+                PictureSize size = WatchedMonitors.pictureSize(WATCHED_OWNER);
+                if (waitUntil(minecraft.level.getBlockState(blockAhead()).isAir() && encodedSize().equals(size),
+                        "the second player's picture at " + encodedSize() + ", it is " + size)) {
+                    enter(Phase.SHOWING_THE_PICTURE);
+                }
+            }
+            case SHOWING_THE_PICTURE -> {
+                if (shotSaved("03_watched_picture.png")) {
+                    if (isDarkFace(centrePixel)) {
+                        throw failed("The second player's panel must show the editor's picture, it shows the dark face");
+                    }
+                    LOGGER.info("[screenshots] The second player's panel shows the editor's picture at {}, centre pixel {}",
+                            WatchedMonitors.pictureSize(WATCHED_OWNER), "%08x".formatted(centrePixel));
+                    feedBadPictures();
+                    enter(Phase.FEEDING_BAD_PICTURES);
+                }
+            }
+            case FEEDING_BAD_PICTURES -> {
+                if (ticksInPhase == TICKS_FOR_A_BAD_PICTURE) {
+                    // Alone and last: were it shown, the cut-off JPEG could otherwise put the size back before the check.
+                    feedALargePicture(session);
+                } else if (ticksInPhase == 2 * TICKS_FOR_A_BAD_PICTURE) {
+                    if (!encodedSize().equals(WatchedMonitors.pictureSize(WATCHED_OWNER))) {
+                        throw failed("A bad picture changed the panel's picture to " + WatchedMonitors.pictureSize(WATCHED_OWNER));
+                    }
+                    LOGGER.info("[screenshots] Junk behind a JPEG marker, a cut-off JPEG and a JPEG over 640x360 left the picture at {}",
+                            encodedSize());
+                    checkTheCodecs(minecraft);
                     WatchedMonitors.hidden(WATCHED_OWNER);
                     minecraft.level.removeEntity(watchedOwner.getId(), Entity.RemovalReason.DISCARDED);
                     if (WatchedMonitors.count() != 0) {
                         throw failed("The second player's panel is still there once hidden");
                     }
-                    LOGGER.info("[screenshots] The second player's panel showed, and a block hid it");
                     minecraft.options.hideGui = false;
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.OPENING_THE_EDITOR_SCREEN);
@@ -393,6 +491,73 @@ public final class ScreenshotDirector {
         watchedOwner = owner;
         // A yaw of 0 faces south, back toward the camera.
         WatchedMonitors.shown(WATCHED_OWNER, new MonitorState(0, MonitorPlacement.DEFAULT_WIDTH, MonitorPlacement.DEFAULT_DISTANCE));
+    }
+
+    private static PictureSize encodedSize() {
+        return new PictureSize(encoded.width(), encoded.height());
+    }
+
+    /** Each of these must be refused, or shown at the size it had. Their decoding runs away from the client thread. */
+    private static void feedBadPictures() {
+        byte[] junk = new byte[4096];
+        new Random(WORLD_SEED).nextBytes(junk);
+        junk[0] = (byte) 0xFF;
+        junk[1] = (byte) 0xD8;
+        junk[2] = (byte) 0xFF;
+        WatchedMonitors.picture(WATCHED_OWNER, junk);
+        WatchedMonitors.picture(WATCHED_OWNER, Arrays.copyOf(encoded.jpeg(), encoded.jpeg().length / 2));
+    }
+
+    /** A JPEG of the editor's picture at the window's size, larger than Viewers take. */
+    private static void feedALargePicture(EditorSession session) {
+        int[] size = new int[2];
+        ByteBuffer[] copy = new ByteBuffer[1];
+        session.readLatestFrame((rgba, width, height) -> {
+            copy[0] = ByteBuffer.allocateDirect(width * height * 4).put(rgba.duplicate().limit(width * height * 4)).flip();
+            size[0] = width;
+            size[1] = height;
+        });
+        WatchedMonitors.picture(WATCHED_OWNER, PictureEncoder.writeJpeg(copy[0], new PictureSize(size[0], size[1]), PictureQuality.FLOOR));
+    }
+
+    /** The run sends no picture, credit or confirmation, and feeds the second player's payloads in by hand, so this runs their codecs. */
+    private static void checkTheCodecs(Minecraft minecraft) {
+        UUID owner = WATCHED_OWNER;
+        byte[] jpeg = encoded.jpeg();
+        roundTrip(minecraft, MonitorStatePayload.CODEC, new MonitorStatePayload(true, 12.5, 2.5, 2.0), Object::equals);
+        roundTrip(minecraft, WatchedMonitorPayload.CODEC, WatchedMonitorPayload.shown(owner, new MonitorState(-30, 3, 4)), Object::equals);
+        roundTrip(minecraft, PictureCreditPayload.CODEC, PictureCreditPayload.INSTANCE, Object::equals);
+        roundTrip(minecraft, MonitorPicturePayload.CODEC, new MonitorPicturePayload(jpeg), (a, b) -> Arrays.equals(a.jpeg(), b.jpeg()));
+        roundTrip(minecraft, PictureReceivedPayload.CODEC, new PictureReceivedPayload(owner), Object::equals);
+        roundTrip(minecraft, WatchedPicturePayload.CODEC, new WatchedPicturePayload(owner, jpeg),
+                (a, b) -> a.owner().equals(b.owner()) && Arrays.equals(a.jpeg(), b.jpeg()));
+        byte[] tooLarge = new byte[WatchRules.MAX_PICTURE_BYTES + 1];
+        RegistryFriendlyByteBuf buffer = RegistryFriendlyByteBuf.decorator(minecraft.level.registryAccess()).apply(Unpooled.buffer());
+        try {
+            MonitorPicturePayload.CODEC.encode(buffer, new MonitorPicturePayload(tooLarge));
+            throw failed("The codec wrote a JPEG over the limit");
+        } catch (EncoderException expected) {
+            // A sending client stops here.
+        }
+        // As a modified client would send it: the length, then the bytes.
+        buffer.clear().writeByteArray(tooLarge);
+        try {
+            MonitorPicturePayload.CODEC.decode(buffer);
+            throw failed("The codec read a JPEG over the limit");
+        } catch (DecoderException expected) {
+            // The server ends that connection.
+        }
+        LOGGER.info("[screenshots] Every Watching payload came back through its codec, which neither writes nor reads a JPEG over the limit");
+    }
+
+    private static <T> void roundTrip(Minecraft minecraft, StreamCodec<? super RegistryFriendlyByteBuf, T> codec, T payload,
+            BiPredicate<T, T> same) {
+        RegistryFriendlyByteBuf buffer = RegistryFriendlyByteBuf.decorator(minecraft.level.registryAccess()).apply(Unpooled.buffer());
+        codec.encode(buffer, payload);
+        T back = codec.decode(buffer);
+        if (!same.test(payload, back) || buffer.readableBytes() != 0) {
+            throw failed("%s changed through its codec into %s".formatted(payload, back));
+        }
     }
 
     /** Between the camera and the second player's panel, at eye height. The player looks north, toward negative z. */

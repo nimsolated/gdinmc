@@ -89,7 +89,7 @@ public final class EditorSession implements AutoCloseable {
     private long creditsSent;
     private @Nullable WindowRect sentWindowRect;
 
-    /** Receives a frame on the render thread; the buffer is only valid during the call. */
+    /** Receives a frame; the buffer is only valid during the call, which holds up the next frame's arrival. */
     @FunctionalInterface
     public interface FrameSink {
         void upload(ByteBuffer rgba, int width, int height);
@@ -184,6 +184,20 @@ public final class EditorSession implements AutoCloseable {
             frontReady = false;
         }
         return true;
+    }
+
+    /**
+     * Hands the newest frame to a second reader, on any thread, and returns its number, or -1 before the first frame. It leaves the
+     * frame for {@link #uploadLatestFrame}, and gives the same frame again until a newer one arrives.
+     */
+    public long readLatestFrame(FrameSink sink) {
+        synchronized (frameLock) {
+            if (frontBuffer == null || frontSize == null) {
+                return -1;
+            }
+            sink.upload(frontBuffer, frontSize.width(), frontSize.height());
+            return framesReceived.get();
+        }
     }
 
     /** Asks the Bridge for another picture, unless {@link #CREDITS_IN_FLIGHT} are already asked for. Render thread only. */
@@ -450,8 +464,9 @@ public final class EditorSession implements AutoCloseable {
             frontBuffer = back;
             frontSize = size;
             frontReady = true;
+            // Inside the lock, so readLatestFrame's number belongs to the buffer it hands out.
+            framesReceived.incrementAndGet();
         }
-        framesReceived.incrementAndGet();
     }
 
     private static void readFully(SocketChannel from, ByteBuffer into) throws IOException {

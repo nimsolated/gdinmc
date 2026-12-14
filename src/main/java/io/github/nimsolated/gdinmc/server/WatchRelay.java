@@ -1,14 +1,19 @@
 package io.github.nimsolated.gdinmc.server;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.WatchRules;
 import io.github.nimsolated.gdinmc.watch.WatchRules.Spot;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -37,6 +42,15 @@ public final class WatchRelay {
     /** The sender is the connection's player: no payload names who sent it. */
     public static void onState(MonitorStatePayload payload, IPayloadContext context) {
         RULES.state(context.player().getUUID(), payload.visible() ? payload.state() : null);
+    }
+
+    /** A picture without a credit, too large or from a player nobody may watch is dropped. */
+    public static void onPicture(MonitorPicturePayload payload, IPayloadContext context) {
+        RULES.picture(context.player().getUUID(), payload.jpeg());
+    }
+
+    public static void onReceived(PictureReceivedPayload payload, IPayloadContext context) {
+        RULES.received(context.player().getUUID(), payload.owner());
     }
 
     /** The state the server holds for an Owner, or null when nobody may see their monitor. For the client test run. */
@@ -68,11 +82,21 @@ public final class WatchRelay {
             public void hide(UUID viewer, UUID owner) {
                 send(server, viewer, WatchedMonitorPayload.hidden(owner));
             }
+
+            @Override
+            public void credit(UUID owner) {
+                send(server, owner, PictureCreditPayload.INSTANCE);
+            }
+
+            @Override
+            public void picture(UUID viewer, UUID owner, byte[] jpeg) {
+                send(server, viewer, new WatchedPicturePayload(owner, jpeg));
+            }
         });
     }
 
-    private static void send(MinecraftServer server, UUID viewer, WatchedMonitorPayload payload) {
-        ServerPlayer player = server.getPlayerList().getPlayer(viewer);
+    private static void send(MinecraftServer server, UUID to, CustomPacketPayload payload) {
+        ServerPlayer player = server.getPlayerList().getPlayer(to);
         if (player != null) {
             PacketDistributor.sendToPlayer(player, payload);
         }

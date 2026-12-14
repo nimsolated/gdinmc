@@ -54,6 +54,27 @@ class EditorSessionTest {
     }
 
     @Test
+    void aSecondReaderGetsTheNewestFrameAgainWithoutTakingItFromTheRenderThread() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
+            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+            assertEquals(-1, session.readLatestFrame((rgba, width, height) -> { }), "no frame yet");
+
+            byte[] pixels = {1, 2, 3, 4};
+            bridge.write(Messages.encodeFrameHeader(new FrameSize(1, 1)));
+            bridge.write(ByteBuffer.wrap(pixels));
+            waitFor(() -> session.framesReceived() == 1);
+
+            byte[] read = new byte[4];
+            assertEquals(1, session.readLatestFrame((rgba, width, height) -> rgba.get(0, read)));
+            assertArrayEquals(pixels, read);
+            assertEquals(1, session.readLatestFrame((rgba, width, height) -> { }), "the same frame, with the same number");
+            assertTrue(session.uploadLatestFrame((rgba, width, height) -> { }), "the render thread still gets it once");
+            assertFalse(session.uploadLatestFrame((rgba, width, height) -> { }));
+        }
+    }
+
+    @Test
     void creditsStopAtTheLimitInFlightAndTheWindowGoesOnlyWhenItChanges() throws Exception {
         try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
             bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
