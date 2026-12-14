@@ -214,7 +214,8 @@ public final class EditorSession implements AutoCloseable {
                     bridge.write(message);
                 }
             } catch (IOException e) {
-                end("Lost the connection to the editor: " + e.getMessage());
+                // The reader thread meets the same broken connection and ends the session. It gives the reason, because a reset from an
+                // editor that then exits with code 0 is a normal close, and only that thread can wait for the exit code.
             }
         }
     }

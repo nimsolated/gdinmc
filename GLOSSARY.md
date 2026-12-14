@@ -41,3 +41,7 @@ _Avoid_: host, streamer
 **Viewer**:
 A player who watches an Owner's Editor Monitor and cannot control it.
 _Avoid_: spectator, watcher, guest
+
+**Watching**:
+The state an Owner turns on, until they turn it off or leave the server, in which the players near them see their Editor Monitor as Viewers.
+_Avoid_: streaming, sharing, broadcast

@@ -1,0 +1,91 @@
+package io.github.nimsolated.gdinmc.server;
+
+import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
+import io.github.nimsolated.gdinmc.watch.MonitorState;
+import io.github.nimsolated.gdinmc.watch.WatchRules;
+import io.github.nimsolated.gdinmc.watch.WatchRules.Spot;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Watching on the server, dedicated or integrated: Owners send where their monitor floats, and {@link WatchRules} decides which
+ * Viewers get it. Everything here runs on the server thread, where NeoForge runs the payload handlers too.
+ */
+@EventBusSubscriber(modid = ModIdentity.MOD_ID)
+public final class WatchRelay {
+
+    private static final WatchRules RULES = new WatchRules();
+    /** Reused every tick. */
+    private static final Map<UUID, Spot> PLAYERS = new HashMap<>();
+
+    private WatchRelay() {
+    }
+
+    /** The sender is the connection's player: no payload names who sent it. */
+    public static void onState(MonitorStatePayload payload, IPayloadContext context) {
+        RULES.state(context.player().getUUID(), payload.visible() ? payload.state() : null);
+    }
+
+    /** The state the server holds for an Owner, or null when nobody may see their monitor. For the client test run. */
+    public static @Nullable MonitorState watchedState(UUID owner) {
+        return RULES.watched(owner);
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        if (RULES.isEmpty()) {
+            return;
+        }
+        MinecraftServer server = event.getServer();
+        PLAYERS.clear();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.connection.hasChannel(WatchedMonitorPayload.TYPE)) {
+                // A panel would give away where a spectator or an invisible player is.
+                PLAYERS.put(player.getUUID(), new Spot(player.level(), player.getX(), player.getY(), player.getZ(),
+                        !player.isSpectator() && !player.isInvisible()));
+            }
+        }
+        RULES.tick(PLAYERS, new WatchRules.Out() {
+            @Override
+            public void show(UUID viewer, UUID owner, MonitorState state) {
+                send(server, viewer, WatchedMonitorPayload.shown(owner, state));
+            }
+
+            @Override
+            public void hide(UUID viewer, UUID owner) {
+                send(server, viewer, WatchedMonitorPayload.hidden(owner));
+            }
+        });
+    }
+
+    private static void send(MinecraftServer server, UUID viewer, WatchedMonitorPayload payload) {
+        ServerPlayer player = server.getPlayerList().getPlayer(viewer);
+        if (player != null) {
+            PacketDistributor.sendToPlayer(player, payload);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        RULES.logout(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        RULES.clear();
+        PLAYERS.clear();
+    }
+}

@@ -43,7 +43,8 @@ import org.lwjgl.opengl.GL11;
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class EditorMonitor {
 
-    private static final int FACE_COLOUR = 0xFF141414;
+    /** The dark face, which the client test run looks for. */
+    static final int FACE_COLOUR = 0xFF141414;
     private static final int TEXT_COLOUR = 0xFFFFFFFF;
     /** Blocks per font unit for the status text, unless the text is too long for the panel. */
     private static final float TEXT_SCALE = 0.01f;
@@ -96,6 +97,12 @@ public final class EditorMonitor {
     /** Whether the panel has finished moving into Focus, for the client test run. */
     static boolean inFullFocus() {
         return focus == 1f && previousFocus == 1f;
+    }
+
+    /** Whether the panel is in the world: out, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */
+    static boolean inWorld(Minecraft minecraft) {
+        return out && EditorSessions.current() != null && minecraft.player != null
+                && (minecraft.screen == null || minecraft.screen.getClass() != EditorScreen.class);
     }
 
     /** Puts the monitor out, straight in front of the player. */
@@ -166,7 +173,8 @@ public final class EditorMonitor {
             EditorTexture texture = EditorSessions.texture(minecraft);
             boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
                     && texture.width() > 0;
-            draw(minecraft, event, lastPanel, texture, showsPicture || session == null ? null : EditorScreen.status(session));
+            draw(minecraft, event, lastPanel, showsPicture ? texture : null,
+                    showsPicture || session == null ? null : EditorScreen.status(session), false);
         }
     }
 
@@ -174,9 +182,7 @@ public final class EditorMonitor {
     private static boolean place(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         EditorSession session = EditorSessions.current();
-        // The open Editor Screen covers the window and asks for frames itself.
-        if (!out || session == null || minecraft.player == null
-                || minecraft.screen != null && minecraft.screen.getClass() == EditorScreen.class) {
+        if (!inWorld(minecraft) || session == null) {
             return false;
         }
         EditorTexture texture = EditorSessions.texture(minecraft);
@@ -300,16 +306,17 @@ public final class EditorMonitor {
 
     /**
      * After the entities, where nothing nearer was drawn. The hand and, outside Focus, the HUD draw over it. The back is a dark face;
-     * the front is the picture, or a dark face with {@code status} on it.
+     * the front is {@code picture}, or without one a dark face with {@code status} on it, if any. The Owner's own panel put its depth
+     * in earlier; another player's panel writes it here, so whatever is drawn later in front of it covers it.
      */
-    private static void draw(Minecraft minecraft, RenderLevelStageEvent event, MonitorPanel panel, EditorTexture texture,
-            @Nullable Component status) {
+    static void draw(Minecraft minecraft, RenderLevelStageEvent event, MonitorPanel panel, @Nullable EditorTexture picture,
+            @Nullable Component status, boolean writeDepth) {
         Matrix4f toView = toView(event, panel);
         float right = (float) panel.width() / 2;
         float top = (float) panel.height() / 2;
         Matrix4fStack modelView = enterPanelSpace();
         RenderSystem.enableDepthTest();
-        RenderSystem.depthMask(false);
+        RenderSystem.depthMask(writeDepth);
         RenderSystem.disableBlend();
         RenderSystem.enableCull();
 
@@ -320,7 +327,7 @@ public final class EditorMonitor {
         faces.addVertex(toView, right, top, 0).setColor(FACE_COLOUR);
         faces.addVertex(toView, right, -top, 0).setColor(FACE_COLOUR);
         faces.addVertex(toView, -right, -top, 0).setColor(FACE_COLOUR);
-        if (status != null) {
+        if (picture == null) {
             // Counter-clockwise as the viewer in front sees it.
             faces.addVertex(toView, -right, top, 0).setColor(FACE_COLOUR);
             faces.addVertex(toView, -right, -top, 0).setColor(FACE_COLOUR);
@@ -329,18 +336,18 @@ public final class EditorMonitor {
         }
         BufferUploader.drawWithShader(faces.buildOrThrow());
 
-        if (status == null) {
+        if (picture != null) {
             // The panel shows the picture at half to nine tenths of its size, where linear filtering keeps text from breaking up.
-            texture.filter(true);
+            picture.filter(true);
             RenderSystem.setShader(GameRenderer::getPositionTexShader);
-            RenderSystem.setShaderTexture(0, EditorTexture.ID);
-            BufferBuilder picture = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-            picture.addVertex(toView, -right, top, 0).setUv(0f, 0f);
-            picture.addVertex(toView, -right, -top, 0).setUv(0f, 1f);
-            picture.addVertex(toView, right, -top, 0).setUv(1f, 1f);
-            picture.addVertex(toView, right, top, 0).setUv(1f, 0f);
-            BufferUploader.drawWithShader(picture.buildOrThrow());
-        } else {
+            RenderSystem.setShaderTexture(0, picture.getId());
+            BufferBuilder image = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+            image.addVertex(toView, -right, top, 0).setUv(0f, 0f);
+            image.addVertex(toView, -right, -top, 0).setUv(0f, 1f);
+            image.addVertex(toView, right, -top, 0).setUv(1f, 1f);
+            image.addVertex(toView, right, top, 0).setUv(1f, 0f);
+            BufferUploader.drawWithShader(image.buildOrThrow());
+        } else if (status != null) {
             drawStatus(minecraft.font, minecraft.renderBuffers().bufferSource(), toView, (float) panel.width(), status);
         }
 
