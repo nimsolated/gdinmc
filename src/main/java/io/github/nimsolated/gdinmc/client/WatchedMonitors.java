@@ -99,16 +99,6 @@ public final class WatchedMonitors {
         }
     }
 
-    static int count() {
-        return WATCHED.size();
-    }
-
-    /** The size of an Owner's picture on this client, or null before the first. For the client test run. */
-    static @Nullable PictureSize pictureSize(UUID owner) {
-        Watched watched = WATCHED.get(owner);
-        return watched == null || watched.picture == null ? null : new PictureSize(watched.picture.width(), watched.picture.height());
-    }
-
     /** A picture of an Owner's editor, on the client thread. It shows once decoded, if the same panel is still there. */
     public static void picture(UUID owner, byte[] jpeg) {
         Watched watched = WATCHED.get(owner);

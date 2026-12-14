@@ -40,8 +40,8 @@ class MessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(3, "abc123", 0x000a0b2cL))));
-        assertEquals(new Hello(3, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(4, "abc123", 0x000a0b2cL))));
+        assertEquals(new Hello(4, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -84,6 +84,11 @@ class MessagesTest {
     }
 
     @Test
+    void pictureScaleMatchesTheExample() {
+        assertArrayEquals(examples.get("picture_scale"), bytes(Messages.encodePictureScale(2)));
+    }
+
+    @Test
     void mouseModeMatchesTheExample() throws ProtocolException {
         assertTrue(Messages.decodeMouseMode(payload("mouse_mode")));
         assertThrows(ProtocolException.class, () -> Messages.decodeMouseMode(ByteBuffer.allocate(2)));
@@ -94,14 +99,6 @@ class MessagesTest {
         assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.wrap(new byte[] {17})));
-    }
-
-    @Test
-    void testMessagesMatchTheExamples() throws ProtocolException {
-        assertArrayEquals(examples.get("test_command"), bytes(Messages.encodeTestCommand("state")));
-        assertEquals("{\"text\":\"abc\"}", Messages.decodeTestState(payload("test_state")));
-        ByteBuffer cut = payload("test_state");
-        assertThrows(ProtocolException.class, () -> Messages.decodeTestState(cut.slice(0, cut.remaining() - 1)));
     }
 
     @Test
