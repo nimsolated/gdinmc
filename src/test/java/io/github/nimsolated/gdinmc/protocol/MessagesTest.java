@@ -90,6 +90,13 @@ class MessagesTest {
     }
 
     @Test
+    void cursorShapeMatchesTheExample() throws ProtocolException {
+        assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.wrap(new byte[] {17})));
+    }
+
+    @Test
     void testMessagesMatchTheExamples() throws ProtocolException {
         assertArrayEquals(examples.get("test_command"), bytes(Messages.encodeTestCommand("state")));
         assertEquals("{\"text\":\"abc\"}", Messages.decodeTestState(payload("test_state")));

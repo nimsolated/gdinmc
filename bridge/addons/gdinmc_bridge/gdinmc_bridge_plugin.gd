@@ -25,6 +25,8 @@ var _test_probe: TestProbe
 var _test_scene_pending := false
 ## What the mod last heard about Godot's mouse capture.
 var _reported_capture := false
+## The pointer shape the mod last heard of. Godot's GUI sets it as the pointer moves over controls.
+var _reported_shape := DisplayServer.CURSOR_ARROW
 ## The editor window's vsync, put back when the player gets the window back.
 var _vsync_mode := DisplayServer.VSYNC_ENABLED
 ## The editor window's placement before it followed Minecraft's.
@@ -86,6 +88,10 @@ func _process(_delta: float) -> void:
 	if captured != _reported_capture:
 		_reported_capture = captured
 		_connection.send(BridgeProtocol.encode_mouse_mode(captured))
+	var shape := DisplayServer.cursor_get_shape()
+	if shape != _reported_shape:
+		_reported_shape = shape
+		_connection.send(BridgeProtocol.encode_cursor_shape(shape))
 
 
 func _notification(what: int) -> void:

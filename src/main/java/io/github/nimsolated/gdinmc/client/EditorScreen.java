@@ -78,12 +78,20 @@ public class EditorScreen extends Screen {
         }
     }
 
-    /** Every frame in either view: the key press still waiting for its character, and Minecraft's pointer lock following Godot's capture. */
+    /**
+     * Every frame in either view: the key press still waiting for its character, Minecraft's pointer lock following Godot's capture,
+     * and the pointer's shape following Godot's while it is over the picture.
+     */
     protected final void keepUp() {
         sendPendingPress();
         if (session.mouseCaptured() != mouseLocked) {
             lockMouse(session.mouseCaptured());
         }
+        Window window = minecraft.getWindow();
+        boolean overPicture = !mouseLocked && session.state() == EditorSession.State.CONNECTED
+                && onPicture((int) (minecraft.mouseHandler.xpos() * window.getWidth() / window.getScreenWidth()),
+                        (int) (minecraft.mouseHandler.ypos() * window.getHeight() / window.getScreenHeight()));
+        EditorCursor.show(window.getWindow(), overPicture ? session.cursorShape() : EditorCursor.ARROW);
     }
 
     /** The editor pixel a window pixel shows, or the nearest one when it is off the picture. The Editor Screen draws the picture 1:1. */
@@ -212,6 +220,7 @@ public class EditorScreen extends Screen {
     @Override
     public void removed() {
         EditorSessions.editorScreenClosed(session);
+        EditorCursor.show(minecraft.getWindow().getWindow(), EditorCursor.ARROW);
         if (mouseLocked) {
             lockMouse(false);
         }

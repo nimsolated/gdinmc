@@ -68,6 +68,10 @@ func test_quit_request_matches_the_example() -> void:
 	assert_dict(BridgeProtocol.decode(_examples["quit_request"])).is_equal({&"type": BridgeProtocol.MessageType.QUIT_REQUEST})
 
 
+func test_cursor_shape_matches_the_example() -> void:
+	assert_array(BridgeProtocol.encode_cursor_shape(DisplayServer.CURSOR_IBEAM)).is_equal(_examples["cursor_shape"])
+
+
 func test_mouse_mode_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_mouse_mode(true)).is_equal(_examples["mouse_mode"])
 

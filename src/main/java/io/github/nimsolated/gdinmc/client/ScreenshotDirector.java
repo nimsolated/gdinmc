@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
@@ -8,6 +9,7 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
+import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -80,6 +82,9 @@ public final class ScreenshotDirector {
     private static final int TICKS_BETWEEN_QUESTIONS = 10;
     /** Long enough for the editor to draw its last frame, so it has nothing left to draw. */
     private static final int TICKS_TO_GO_IDLE = 40;
+    /** Godot's DisplayServer.CURSOR_IBEAM. */
+    private static final int GODOT_IBEAM = 1;
+
     /** Values unlike the defaults, so the check sees the config reach the panel. */
     private static final double MONITOR_WIDTH = 4.0;
     private static final double MONITOR_DISTANCE = 3.0;
@@ -87,7 +92,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        GOING_IDLE, CHECKING_THE_CHANGE, CHECKING_THE_MONITOR_SIZE, QUITTING, DONE
+        GOING_IDLE, CHECKING_THE_CHANGE, POINTING_AT_THE_TEXT_FIELD, CHECKING_THE_TEXT_BEAM, CHECKING_THE_ARROW, CHECKING_THE_MONITOR_SIZE,
+        QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -193,6 +199,27 @@ public final class ScreenshotDirector {
                         state -> "x".equals(state.get("text").getAsString()) && state.get("pending_reads").getAsInt() == 0,
                         "the changed text with no picture reads left waiting")) {
                     LOGGER.info("[screenshots] The picture of a change on an idle editor went out within {} ticks", ticksInPhase);
+                    enter(Phase.POINTING_AT_THE_TEXT_FIELD);
+                }
+            }
+            case POINTING_AT_THE_TEXT_FIELD -> {
+                if (godotReports(session, state -> state.has("text_field_centre"), "where its text field is")) {
+                    JsonArray centre = lastAnswer.getAsJsonArray("text_field_centre");
+                    session.send(Messages.encodeMouseMotion(new Messages.MouseMotion(0, centre.get(0).getAsInt(), centre.get(1).getAsInt())));
+                    enter(Phase.CHECKING_THE_TEXT_BEAM);
+                }
+            }
+            case CHECKING_THE_TEXT_BEAM -> {
+                if (waitUntil(EditorCursor.shown() == GODOT_IBEAM, "Godot's text beam on Minecraft's pointer")) {
+                    // The 3D view fills the picture's middle.
+                    session.send(Messages.encodeMouseMotion(new Messages.MouseMotion(0, minecraft.getWindow().getWidth() / 2,
+                            minecraft.getWindow().getHeight() / 2)));
+                    enter(Phase.CHECKING_THE_ARROW);
+                }
+            }
+            case CHECKING_THE_ARROW -> {
+                if (waitUntil(EditorCursor.shown() == EditorCursor.ARROW, "Godot's arrow again over the 3D view")) {
+                    LOGGER.info("[screenshots] Minecraft's pointer took Godot's text beam over the text field and its arrow over the 3D view");
                     minecraft.setScreen(null);
                     ClientConfig.MONITOR_WIDTH.set(MONITOR_WIDTH);
                     ClientConfig.MONITOR_DISTANCE.set(MONITOR_DISTANCE);

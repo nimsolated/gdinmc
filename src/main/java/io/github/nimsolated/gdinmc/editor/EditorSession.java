@@ -73,6 +73,7 @@ public final class EditorSession implements AutoCloseable {
     private volatile @Nullable SocketChannel channel;
     private volatile @Nullable String testState;
     private volatile boolean mouseCaptured;
+    private volatile int cursorShape;
     private volatile long editorWindow;
     private @Nullable Process process;
     private @Nullable Path project;
@@ -148,6 +149,11 @@ public final class EditorSession implements AutoCloseable {
     /** Whether Godot captures the mouse, as its freelook does. */
     public boolean mouseCaptured() {
         return mouseCaptured;
+    }
+
+    /** The shape Godot gives its pointer, as DisplayServer.CursorShape numbers it. */
+    public int cursorShape() {
+        return cursorShape;
     }
 
     /** The editor window's native handle, an HWND on Windows; 0 until the Bridge connects or when it has none. */
@@ -268,6 +274,10 @@ public final class EditorSession implements AutoCloseable {
                     ByteBuffer payload = ByteBuffer.allocate(1);
                     readFully(bridge, payload);
                     mouseCaptured = Messages.decodeMouseMode(payload.flip());
+                } else if (type == Messages.CURSOR_SHAPE && payloadLength == 1) {
+                    ByteBuffer payload = ByteBuffer.allocate(1);
+                    readFully(bridge, payload);
+                    cursorShape = Messages.decodeCursorShape(payload.flip());
                 } else if (type == Messages.TEST_STATE && payloadLength >= 0 && payloadLength <= Messages.MAX_TEST_STATE_BYTES) {
                     ByteBuffer payload = ByteBuffer.allocate(payloadLength);
                     readFully(bridge, payload);
