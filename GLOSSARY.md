@@ -14,6 +14,12 @@ _Avoid_: Godot instance, embedded editor, Godot window
 The Godot editor addon inside the Editor Process that sends the editor's picture to Minecraft and takes Minecraft's input.
 _Avoid_: plugin, connector, agent
 
+### The game
+
+**Game Process**:
+The Owner's Godot game, started with one of Godot's Play buttons in the Editor Process and run by Godot as its own program. While it runs, its 3D objects appear in the Minecraft world. It ends with Stop, or when the Editor Process closes or the Owner leaves the world.
+_Avoid_: running game, game window, F5 game, play mode
+
 ### Views in Minecraft
 
 **Editor Screen**:
