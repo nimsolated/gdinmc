@@ -7,7 +7,9 @@ import io.github.nimsolated.gdinmc.server.WatchRelay;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
+import io.github.nimsolated.gdinmc.watch.WatchRules;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.FriendlyByteBuf;
@@ -36,16 +38,21 @@ public final class WatchPayloads {
     private WatchPayloads() {
     }
 
-    /** From an Owner: where their monitor floats, or {@code visible} false when Viewers must not see it. The server knows the sender. */
-    public record MonitorStatePayload(boolean visible, double anchorYaw, double width, double distance) implements CustomPacketPayload {
-        public static final Type<MonitorStatePayload> TYPE = new Type<>(id("monitor_state"));
+    /**
+     * From an Owner: where their monitor floats and whether it is in Focus, or {@code visible} false when Viewers must not see it. The
+     * server knows the sender.
+     */
+    public record MonitorStatePayload(boolean visible, double anchorYaw, double width, double distance, boolean focused)
+            implements CustomPacketPayload {
+        public static final Type<MonitorStatePayload> TYPE = new Type<>(id("monitor_state_focus"));
         public static final StreamCodec<RegistryFriendlyByteBuf, MonitorStatePayload> CODEC = StreamCodec.composite(ByteBufCodecs.BOOL,
                 MonitorStatePayload::visible, ByteBufCodecs.DOUBLE, MonitorStatePayload::anchorYaw, ByteBufCodecs.DOUBLE,
-                MonitorStatePayload::width, ByteBufCodecs.DOUBLE, MonitorStatePayload::distance, MonitorStatePayload::new);
-        public static final MonitorStatePayload HIDDEN = new MonitorStatePayload(false, 0, 0, 0);
+                MonitorStatePayload::width, ByteBufCodecs.DOUBLE, MonitorStatePayload::distance, ByteBufCodecs.BOOL,
+                MonitorStatePayload::focused, MonitorStatePayload::new);
+        public static final MonitorStatePayload HIDDEN = new MonitorStatePayload(false, 0, 0, 0, false);
 
         public MonitorState state() {
-            return new MonitorState(anchorYaw, width, distance);
+            return new MonitorState(anchorYaw, width, distance, focused);
         }
 
         @Override
@@ -55,28 +62,54 @@ public final class WatchPayloads {
     }
 
     /** To a Viewer: show an Owner's monitor with this state, or hide it when {@code visible} is false. */
-    public record WatchedMonitorPayload(UUID owner, boolean visible, double anchorYaw, double width, double distance)
+    public record WatchedMonitorPayload(UUID owner, boolean visible, double anchorYaw, double width, double distance, boolean focused)
             implements CustomPacketPayload {
-        public static final Type<WatchedMonitorPayload> TYPE = new Type<>(id("watched_monitor"));
+        public static final Type<WatchedMonitorPayload> TYPE = new Type<>(id("watched_monitor_focus"));
         public static final StreamCodec<RegistryFriendlyByteBuf, WatchedMonitorPayload> CODEC = StreamCodec.composite(UUIDUtil.STREAM_CODEC,
                 WatchedMonitorPayload::owner, ByteBufCodecs.BOOL, WatchedMonitorPayload::visible, ByteBufCodecs.DOUBLE,
                 WatchedMonitorPayload::anchorYaw, ByteBufCodecs.DOUBLE, WatchedMonitorPayload::width, ByteBufCodecs.DOUBLE,
-                WatchedMonitorPayload::distance, WatchedMonitorPayload::new);
+                WatchedMonitorPayload::distance, ByteBufCodecs.BOOL, WatchedMonitorPayload::focused, WatchedMonitorPayload::new);
 
         public static WatchedMonitorPayload shown(UUID owner, MonitorState state) {
-            return new WatchedMonitorPayload(owner, true, state.anchorYaw(), state.width(), state.distance());
+            return new WatchedMonitorPayload(owner, true, state.anchorYaw(), state.width(), state.distance(), state.focused());
         }
 
         public static WatchedMonitorPayload hidden(UUID owner) {
-            return new WatchedMonitorPayload(owner, false, 0, 0, 0);
+            return new WatchedMonitorPayload(owner, false, 0, 0, 0, false);
         }
 
         public MonitorState state() {
-            return new MonitorState(anchorYaw, width, distance);
+            return new MonitorState(anchorYaw, width, distance, focused);
         }
 
         @Override
         public Type<WatchedMonitorPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** From a Viewer: whether they see other players' monitors. The server assumes they do until told otherwise. */
+    public record ViewerPreferencePayload(boolean showOthers) implements CustomPacketPayload {
+        public static final Type<ViewerPreferencePayload> TYPE = new Type<>(id("viewer_preference"));
+        public static final StreamCodec<FriendlyByteBuf, ViewerPreferencePayload> CODEC = StreamCodec.composite(ByteBufCodecs.BOOL,
+                ViewerPreferencePayload::showOthers, ViewerPreferencePayload::new);
+
+        @Override
+        public Type<ViewerPreferencePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** From an Owner: the players who may see their monitor. Empty lets everyone. The server checks each name again. */
+    public record WatchAllowListPayload(List<String> names) implements CustomPacketPayload {
+        public static final Type<WatchAllowListPayload> TYPE = new Type<>(id("watch_allow_list"));
+        // A longer name or list fails to decode, which drops the client that sent it.
+        public static final StreamCodec<FriendlyByteBuf, WatchAllowListPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(16).apply(ByteBufCodecs.list(WatchRules.MAX_ALLOWED_VIEWERS)), WatchAllowListPayload::names,
+                WatchAllowListPayload::new);
+
+        @Override
+        public Type<WatchAllowListPayload> type() {
             return TYPE;
         }
     }
@@ -145,6 +178,18 @@ public final class WatchPayloads {
         }
     }
 
+    /** To an Owner: how many Viewers see their monitor, sent when it changes. */
+    public record WatcherCountPayload(int count) implements CustomPacketPayload {
+        public static final Type<WatcherCountPayload> TYPE = new Type<>(id("watcher_count"));
+        public static final StreamCodec<FriendlyByteBuf, WatcherCountPayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT,
+                WatcherCountPayload::count, WatcherCountPayload::new);
+
+        @Override
+        public Type<WatcherCountPayload> type() {
+            return TYPE;
+        }
+    }
+
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         // optional() returns a copy, so the returned registrar is the one to use.
@@ -152,11 +197,15 @@ public final class WatchPayloads {
         registrar.playToServer(MonitorStatePayload.TYPE, MonitorStatePayload.CODEC, WatchRelay::onState);
         // A lambda, not a method reference: a dedicated server must never load the client class it calls.
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
+        registrar.playToServer(ViewerPreferencePayload.TYPE, ViewerPreferencePayload.CODEC, WatchRelay::onViewerPreference);
+        registrar.playToServer(WatchAllowListPayload.TYPE, WatchAllowListPayload.CODEC, WatchRelay::onAllowList);
         registrar.playToServer(MonitorPicturePayload.TYPE, MonitorPicturePayload.CODEC, WatchRelay::onPicture);
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
         registrar.playToClient(WatchedPicturePayload.TYPE, WatchedPicturePayload.CODEC,
                 (payload, context) -> WatchedMonitors.picture(payload.owner(), payload.jpeg()));
         registrar.playToClient(PictureCreditPayload.TYPE, PictureCreditPayload.CODEC, (payload, context) -> Watching.credit(payload));
+        registrar.playToClient(WatcherCountPayload.TYPE, WatcherCountPayload.CODEC,
+                (payload, context) -> Watching.watchers(payload.count()));
     }
 
     private static ResourceLocation id(String path) {

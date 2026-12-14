@@ -6,6 +6,9 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorPicturePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatcherCountPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedPicturePayload;
 import io.github.nimsolated.gdinmc.watch.MonitorState;
@@ -25,7 +28,6 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * Watching on the server, dedicated or integrated: Owners send where their monitor floats, and {@link WatchRules} decides which
@@ -46,6 +48,14 @@ public final class WatchRelay {
         RULES.state(context.player().getUUID(), payload.visible() ? payload.state() : null);
     }
 
+    public static void onViewerPreference(ViewerPreferencePayload payload, IPayloadContext context) {
+        RULES.showOthers(context.player().getUUID(), payload.showOthers());
+    }
+
+    public static void onAllowList(WatchAllowListPayload payload, IPayloadContext context) {
+        RULES.allowedViewers(context.player().getUUID(), payload.names());
+    }
+
     /** A picture without a credit, too large or from a player nobody may watch is dropped. */
     public static void onPicture(MonitorPicturePayload payload, IPayloadContext context) {
         RULES.picture(context.player().getUUID(), payload.jpeg());
@@ -53,11 +63,6 @@ public final class WatchRelay {
 
     public static void onReceived(PictureReceivedPayload payload, IPayloadContext context) {
         RULES.received(context.player().getUUID(), payload.owner());
-    }
-
-    /** The state the server holds for an Owner, or null when nobody may see their monitor. For the client test run. */
-    public static @Nullable MonitorState watchedState(UUID owner) {
-        return RULES.watched(owner);
     }
 
     @SubscribeEvent
@@ -73,7 +78,7 @@ public final class WatchRelay {
             if (player.connection.hasChannel(WatchedMonitorPayload.TYPE)) {
                 // A panel would give away where a spectator or an invisible player is.
                 PLAYERS.put(player.getUUID(), new Spot(player.level(), player.getX(), player.getY(), player.getZ(),
-                        !player.isSpectator() && !player.isInvisible()));
+                        !player.isSpectator() && !player.isInvisible(), player.getGameProfile().getName()));
             }
         }
         RULES.tick(PLAYERS, new WatchRules.Out() {
@@ -95,6 +100,15 @@ public final class WatchRelay {
             @Override
             public void picture(UUID viewer, UUID owner, byte[] jpeg) {
                 send(server, viewer, new WatchedPicturePayload(owner, jpeg));
+            }
+
+            @Override
+            public void viewers(UUID owner, int count) {
+                ServerPlayer player = server.getPlayerList().getPlayer(owner);
+                // An Owner on an older GDinMC lacks this channel, and sending on a missing channel throws.
+                if (player != null && player.connection.hasChannel(WatcherCountPayload.TYPE)) {
+                    PacketDistributor.sendToPlayer(player, new WatcherCountPayload(count));
+                }
             }
         });
     }

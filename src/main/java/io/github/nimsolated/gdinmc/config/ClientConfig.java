@@ -1,6 +1,8 @@
 package io.github.nimsolated.gdinmc.config;
 
 import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
+import io.github.nimsolated.gdinmc.watch.WatchRules;
+import java.util.List;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /** Set in Mods, GDinMC, Config. */
@@ -10,6 +12,8 @@ public final class ClientConfig {
     public static final ModConfigSpec.ConfigValue<String> GODOT_EXECUTABLE;
     public static final ModConfigSpec.DoubleValue MONITOR_WIDTH;
     public static final ModConfigSpec.DoubleValue MONITOR_DISTANCE;
+    public static final ModConfigSpec.BooleanValue SHOW_OTHER_MONITORS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> ALLOWED_VIEWERS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -21,6 +25,12 @@ public final class ClientConfig {
         MONITOR_DISTANCE = builder.comment("How far the Editor Monitor floats from your eyes, in blocks.")
                 .defineInRange("monitorDistance", MonitorPlacement.DEFAULT_DISTANCE, MonitorPlacement.MIN_DISTANCE,
                         MonitorPlacement.MAX_DISTANCE);
+        SHOW_OTHER_MONITORS = builder.comment("Whether you see other players' Editor Monitors. Off, the server sends you none of them.")
+                .define("showOtherMonitors", true);
+        // A new entry starts blank, and the screen keeps Done off until it is a valid name.
+        ALLOWED_VIEWERS = builder.comment("The players who may see your Editor Monitor while Watching is on. Empty lets everyone near you.")
+                .defineList(List.of("allowedViewers"), List::of, () -> "", WatchRules::isPlayerName,
+                        ModConfigSpec.Range.of(0, WatchRules.MAX_ALLOWED_VIEWERS));
         SPEC = builder.build();
     }
 

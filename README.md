@@ -62,9 +62,21 @@ Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZER
 join a world or a server, and the action bar says when it turns on or off. The server needs GDinMC too. On a server without it,
 `J` says so and nothing is sent.
 
+While Watching is on, an Ender Eye in the top-left corner shows it, with the number of players who see your monitor beside it. It
+shows in Focus too, where the rest of the HUD is hidden. `F1` hides it with the HUD, and the Editor Screen covers it.
+
 Players with GDinMC within 16 blocks of you (the server's `watchRange`), in the same dimension, see your monitor where it floats in
 front of you, also while you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a
-spectator or invisible. Blocks hide other players' monitors. Viewers cannot control your editor.
+spectator or invisible. Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers
+see a blue frame round your monitor.
+
+To see no other players' monitors, turn off Show other players' Editor Monitors in Mods, GDinMC, Config. The panels you see go at
+once, and the server sends you none of them, nor their pictures. Turned on again, the monitors of players near you come back.
+
+To let only some players watch, add their names to Players who may watch in the same Config screen. The list is empty by default,
+and an empty list lets everyone near you watch. Names are compared without case. Up to 64 names fit, each a valid Minecraft name of
+up to 16 letters, digits or underscores. The server checks each name again. A player you take off the list loses your monitor on
+the server's next tick.
 
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see

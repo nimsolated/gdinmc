@@ -1,10 +1,15 @@
 package io.github.nimsolated.gdinmc.watch;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -19,8 +24,14 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class WatchRules {
 
-    /** A player as the rules see them. Levels are only compared; {@code watchable} is false for spectators and invisible players. */
-    public record Spot(Object level, double x, double y, double z, boolean watchable) {
+    public static final int MAX_ALLOWED_VIEWERS = 64;
+    private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
+
+    /**
+     * A player as the rules see them. Levels are only compared; {@code watchable} is false for spectators and invisible players. The
+     * name is the one an Owner's allow list holds.
+     */
+    public record Spot(Object level, double x, double y, double z, boolean watchable, String name) {
     }
 
     /** What the relay sends. {@code show} carries the state, so a changed state goes out through it too. */
@@ -33,6 +44,9 @@ public final class WatchRules {
         void credit(UUID owner, WatchLimits limits);
 
         void picture(UUID viewer, UUID owner, byte[] jpeg);
+
+        /** How many Viewers see an Owner's panel, sent only when it changed, and 0 once the last one went. */
+        void viewers(UUID owner, int count);
     }
 
     /** A watched Owner. */
@@ -59,6 +73,15 @@ public final class WatchRules {
     private final Map<UUID, Watched> watched = new HashMap<>();
     /** Per Owner, the Viewers who were told to show the panel and not yet told to hide it. */
     private final Map<UUID, Map<UUID, Shown>> shownTo = new HashMap<>();
+    /** Viewers who turned other players' monitors off. Everyone else sees them, as after each join. */
+    private final Set<UUID> optedOut = new HashSet<>();
+    /** Per Owner who chose them, the Viewers who may see the panel. Names compare without case, as Minecraft's do. */
+    private final Map<UUID, Set<String>> allowed = new HashMap<>();
+    /**
+     * The Viewer count each Owner was last sent, kept apart from {@link #watched} because the 0 must still go out after the Owner's
+     * entry went. Only Owners with Viewers are in it.
+     */
+    private final Map<UUID, Integer> viewersSent = new HashMap<>();
     private long tick;
     private WatchLimits limits = WatchLimits.DEFAULT;
 
@@ -80,6 +103,38 @@ public final class WatchRules {
                 entry.changed = true;
             }
         }
+    }
+
+    /** A Viewer's choice. Off, the next tick hides every panel they were shown, and nothing more goes to them. */
+    public void showOthers(UUID viewer, boolean show) {
+        if (show) {
+            optedOut.remove(viewer);
+        } else {
+            optedOut.add(viewer);
+        }
+    }
+
+    /** Whether a name could be a Minecraft player's. A name that could not is never allowed, so it matches nobody. */
+    public static boolean isPlayerName(Object name) {
+        return name instanceof String text && PLAYER_NAME.matcher(text).matches();
+    }
+
+    /**
+     * The players an Owner lets see their panel. Empty lets everyone. A list whose names are all invalid lets nobody, since the Owner
+     * meant to limit who sees it. The next tick hides the panel from a Viewer no longer on the list.
+     */
+    public void allowedViewers(UUID owner, List<String> names) {
+        if (names.isEmpty()) {
+            allowed.remove(owner);
+            return;
+        }
+        Set<String> viewers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (String name : names) {
+            if (viewers.size() < MAX_ALLOWED_VIEWERS && isPlayerName(name)) {
+                viewers.add(name);
+            }
+        }
+        allowed.put(owner, viewers);
     }
 
     public @Nullable MonitorState watched(UUID owner) {
@@ -160,11 +215,29 @@ public final class WatchRules {
                 out.credit(owner, limits);
             }
         }
+        for (Iterator<UUID> owners = viewersSent.keySet().iterator(); owners.hasNext(); ) {
+            UUID owner = owners.next();
+            if (!shownTo.containsKey(owner)) {
+                owners.remove();
+                if (players.containsKey(owner)) {
+                    out.viewers(owner, 0);
+                }
+            }
+        }
+        for (Map.Entry<UUID, Map<UUID, Shown>> entry : shownTo.entrySet()) {
+            Integer count = entry.getValue().size();
+            if (!count.equals(viewersSent.put(entry.getKey(), count))) {
+                out.viewers(entry.getKey(), count);
+            }
+        }
     }
 
     /** Forgets a player who left, as an Owner and as a Viewer. Their Viewers are told at the next tick. */
     public void logout(UUID player) {
         watched.remove(player);
+        optedOut.remove(player);
+        allowed.remove(player);
+        viewersSent.remove(player);
         for (Map<UUID, Shown> viewers : shownTo.values()) {
             viewers.remove(player);
         }
@@ -173,6 +246,9 @@ public final class WatchRules {
     public void clear() {
         watched.clear();
         shownTo.clear();
+        optedOut.clear();
+        allowed.clear();
+        viewersSent.clear();
     }
 
     /** True when nobody is watched and no Viewer still has a panel to hide, so the relay's tick has nothing to do. */
@@ -183,8 +259,12 @@ public final class WatchRules {
     private boolean sees(Map<UUID, Spot> players, UUID owner, UUID viewer) {
         Spot from = players.get(owner);
         Spot at = players.get(viewer);
-        if (owner.equals(viewer) || !watched.containsKey(owner) || from == null || at == null || !from.watchable()
-                || !Objects.equals(from.level(), at.level())) {
+        if (owner.equals(viewer) || !watched.containsKey(owner) || optedOut.contains(viewer) || from == null || at == null
+                || !from.watchable() || !Objects.equals(from.level(), at.level())) {
+            return false;
+        }
+        Set<String> names = allowed.get(owner);
+        if (names != null && !names.contains(at.name())) {
             return false;
         }
         double dx = from.x() - at.x();

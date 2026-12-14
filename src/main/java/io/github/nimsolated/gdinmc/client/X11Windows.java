@@ -19,7 +19,6 @@ final class X11Windows {
     private static final X11 XLIB = X11.INSTANCE;
     /** Window managers do what a pager asks, while focus stealing prevention may refuse an application. */
     private static final long FROM_A_PAGER = 2;
-    private static final long ABOVE = 0;
     private static final long BELOW = 1;
     private static final long NO_WINDOW = 0;
     /** Far more windows than a desktop has, so the stacking list is never cut. */
@@ -43,25 +42,14 @@ final class X11Windows {
         }
     }
 
-    /** Whether the window manager was asked to put the editor window back. */
-    static boolean keepBehind(long minecraftWindow, long editorWindow) {
+    static void keepBehind(long minecraftWindow, long editorWindow) {
         long[] order = rootProperty(STACKING_ORDER);
         long minecraft = minecraft(minecraftWindow);
         // A window the window manager does not manage yet is not in its list, and without a window manager there is no list.
         if (indexOf(order, editorWindow) < 0 || indexOf(order, minecraft) < 0 || isBehind(order, minecraft, editorWindow)) {
-            return false;
+            return;
         }
         askWindowManager(RESTACK_WINDOW, editorWindow, FROM_A_PAGER, minecraft, BELOW);
-        return true;
-    }
-
-    static boolean isBehind(long minecraftWindow, long editorWindow) {
-        return isBehind(rootProperty(STACKING_ORDER), minecraft(minecraftWindow), editorWindow);
-    }
-
-    static void raiseForTestRun(long editorWindow) {
-        // No sibling: the top of the stack.
-        askWindowManager(RESTACK_WINDOW, editorWindow, FROM_A_PAGER, NO_WINDOW, ABOVE);
     }
 
     static @Nullable int[] pointer() {
