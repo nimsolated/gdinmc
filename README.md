@@ -83,12 +83,26 @@ sleeps. Each block becomes a static body with the block's collision shape, so a 
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Up to 32768 blocks
 around the game's bodies are solid. Past that, Minecraft writes one warning to its log and the other blocks are air.
 
-You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak. The
-game's bodies land on you and bump into you, but they do not push you. While you are dead or a spectator, you have no body in the game.
+You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak.
+While you are dead or a spectator, you have no body in the game.
+
+The game's bodies are solid to you too. You stand on them, walk up their slopes of up to 45 degrees, ride them while they move or
+turn, and they push you when they move into you. Steeper faces stop you. Minecraft steps you up onto blocks only, so the edge of a
+game body stops you like a wall until you jump. A RigidBody3D stops you as well, and your body in the game keeps going where you
+would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
+
+What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
+cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,
+and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
+
+On a dedicated server, standing on a game body looks like flying to the server, and it kicks a player who flies without
+permission. Set `allow-flight=true` in the server's `server.properties`. Singleplayer worlds and worlds open to LAN allow flight
+already.
 
 The blocks and your body are on collision layer 32 (`1 << 31` in code). The Bridge adds layer 32 to the collision mask of every
 physics body, CSG node with collision, GridMap, RayCast3D and ShapeCast3D in the game's world, when the node enters the tree and
-again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not notice blocks or you. A
+again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not notice blocks or you
+unless you put layer 32 in their mask yourself. A
 ray, cast or slide that hits a block reports the `MinecraftBlocks` node as its collider, and one that hits you reports
 `MinecraftOwner`. These names may still change. Rays hit only the blocks near a RigidBody3D or a CharacterBody3D, so a ray far
 from every such body passes through blocks.
@@ -184,12 +198,16 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor. It waits for the sample scene's seven Game Objects, for a ball to rest
+starts a game that closes the screen and hides the monitor. It waits for the sample scene's 23 Game Objects, for a ball to rest
 on the ground and for a CharacterBody3D that falls with `move_and_slide` to stand on it. Then it sets the block under the ball to
 air on the integrated server and waits for the ball to rest one block lower, and for a second ball to rest on the player's head.
-It takes the pictures from four views. The test world stays from run to run, so each run first puts that block back. It checks
-that the spinning sphere's blue shows at the window's centre and that the hidden box is not drawn. Minecraft's pause menu holds
-the sphere still, and it turns again after. `F5` in Focus restarts the game, `F8` stops it and leaves no object, buffer or texture
+The test world stays from run to run, so each run first puts that block back. It checks that the spinning sphere's blue shows at
+the window's centre and that the hidden box is not drawn. Minecraft's pause menu holds the sphere still, and it turns again after.
+Then it checks that the game's bodies are solid to the player. For each check it sets the player in place on the integrated
+server, and it walks the player by holding the forward key. The player stops short of a tilted box, rides a platform up and
+sideways to its end, is pushed by a sliding wall to the wall's end, walks through an Area3D, and falls three blocks onto a floor
+piece made of triangles, where it stands with no fall distance. Standing there, it takes the pictures from four views. `F5` in
+Focus restarts the game, `F8` stops it and leaves no object, buffer or texture
 behind, leaving the world stops it, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit,
 checks that the screen reports a normal close, and closes the game.
 

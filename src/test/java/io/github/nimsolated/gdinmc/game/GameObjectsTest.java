@@ -2,8 +2,12 @@ package io.github.nimsolated.gdinmc.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.nimsolated.gdinmc.game.GameMessages.Body;
+import io.github.nimsolated.gdinmc.game.GameMessages.BodyShape;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
@@ -49,6 +53,25 @@ class GameObjectsTest {
         replay();
         assertFalse(objects.live(3));
         assertEquals(0, objects.count());
+    }
+
+    @Test
+    void aBodyIsPlacedButDrawsNothingUntilItsIdIsFreed() throws ProtocolException {
+        Body body = new Body(4, 1, 0, new BodyShape[] {new BodyShape(GameMessages.SHAPE_SPHERE, new float[12], new float[] {1})});
+        inbox.add(body);
+        inbox.addTransforms(transforms(4, 1, 2, 3));
+        replay();
+        assertSame(body, objects.body(4));
+        assertTrue(objects.placed(4));
+        assertFalse(objects.visible(4) || objects.draws(4));
+        assertEquals(1f, objects.transform(4, 9));
+
+        inbox.add(new Free(GameMessages.FREE_OBJECT, 4));
+        replay();
+        assertNull(objects.body(4));
+        inbox.add(new GameObject(4, 0, true, new int[0]));
+        replay();
+        assertNull(objects.body(4), "An OBJECT that reuses the id is no body");
     }
 
     @Test

@@ -29,6 +29,22 @@ class PlacementTest {
     }
 
     @Test
+    void aDirectionTurnsAsTheDifferenceOfTwoPointsDoes() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            double[] from = {0.5, 1, 2};
+            double[] to = {1.5, 0.75, -1};
+            placement.toGame(from);
+            placement.toGame(to);
+            double[] direction = {1, -0.25, -3};
+            placement.turnToGame(direction);
+            assertArrayEquals(new double[] {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, direction, 1e-12);
+            placement.turnToWorld(direction);
+            assertArrayEquals(new double[] {1, -0.25, -3}, direction, 1e-12);
+        }
+    }
+
+    @Test
     void aRoundTripReturnsTheSamePoint() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
             Placement placement = new Placement(3.7, -5.2, 8.1, yaw);

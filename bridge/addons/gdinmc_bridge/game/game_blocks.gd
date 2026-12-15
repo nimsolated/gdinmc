@@ -101,7 +101,7 @@ func take(message: Dictionary) -> void:
 		GameProtocol.MessageType.BLOCK_CELLS:
 			_set_cells(message[&"cells"])
 		GameProtocol.MessageType.OWNER:
-			_move_owner(message[&"present"], message[&"box"])
+			_move_owner(message[&"present"], message[&"box"], message[&"lead"])
 
 
 func _process(_delta: float) -> void:
@@ -249,7 +249,9 @@ func _wake(cells: PackedInt32Array) -> void:
 				break
 
 
-func _move_owner(present: bool, box: AABB) -> void:
+## The box gives the body's size and [param lead] its place: the box's centre, but ahead of it while the Owner
+## pushes a moving rigid body, so the body pushes it out of the Owner's way.
+func _move_owner(present: bool, box: AABB, lead: Vector3) -> void:
 	if not present:
 		if _owner_present:
 			_owner_present = false
@@ -259,15 +261,14 @@ func _move_owner(present: bool, box: AABB) -> void:
 		_owner_size = box.size
 		PhysicsServer3D.shape_set_data(_owner_shape, box.size / 2)
 	var now := _owner_from.lerp(_owner_to, _owner_seconds / TICK_SECONDS)
-	var centre := box.get_center()
-	if not _owner_present or now.distance_to(centre) > TELEPORT_BLOCKS:
-		now = centre
-		_place_owner(centre)
+	if not _owner_present or now.distance_to(lead) > TELEPORT_BLOCKS:
+		now = lead
+		_place_owner(lead)
 	if not _owner_present:
 		_owner_present = true
 		PhysicsServer3D.body_set_space(_owner_body, _space)
 	_owner_from = now
-	_owner_to = centre
+	_owner_to = lead
 	_owner_seconds = 0.0
 
 

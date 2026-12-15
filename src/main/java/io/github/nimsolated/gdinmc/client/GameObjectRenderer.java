@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Material;
@@ -386,7 +387,10 @@ public final class GameObjectRenderer {
                     }
                 }
             }
+            // Only the store and the Owner's collision need these.
             case GameObject object -> {
+            }
+            case Body body -> {
             }
         }
     }

@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import com.mojang.logging.LogUtils;
+import io.github.nimsolated.gdinmc.collision.OwnerCollision;
 import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
@@ -15,14 +16,15 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
- * Makes the world's blocks solid in the running game and gives the Owner a body there (ADR 0006). Each client tick it reads the
- * blocks in the regions the game asked for, sends the new shapes and the cells that changed, then the Owner's box when it moved.
- * Main thread only.
+ * Makes the world's blocks solid in the running game and gives the Owner a body there (ADR 0006), and makes the game's bodies
+ * solid for the Owner. Each client tick it reads the blocks in the regions the game asked for, sends the new shapes and the cells
+ * that changed, then the Owner's box and lead when they moved. Main thread only.
  */
 final class GameBlocks {
 
@@ -30,6 +32,11 @@ final class GameBlocks {
     private static final LevelReader READER = new LevelReader();
     private static final double[] OWNER_BOX = new double[6];
     private static final double[] SENT_OWNER_BOX = new double[6];
+    private static final double[] OWNER_LEAD = new double[3];
+    private static final double[] SENT_OWNER_LEAD = new double[3];
+    private static final OwnerCollision COLLISION = new OwnerCollision();
+    private static final double[] MOVING_BOX = new double[6];
+    private static final double[] MOVE = new double[3];
 
     private static GameLink.@Nullable Game game;
     private static @Nullable Placement placement;
@@ -52,6 +59,7 @@ final class GameBlocks {
         shapesSent = 0;
         warned = false;
         ownerSent = false;
+        COLLISION.clear();
     }
 
     /** Forgets the game, at every ending. The game's own bodies go with its process. */
@@ -59,6 +67,7 @@ final class GameBlocks {
         game = null;
         placement = null;
         cells = null;
+        COLLISION.clear();
     }
 
     static void tick(ClientLevel level, LocalPlayer player) {
@@ -85,9 +94,41 @@ final class GameBlocks {
             game.send(cellsMessage);
         }
         sendOwner(player);
+        // After the lead went out, so the next tick's move meets the bodies where they are now.
+        COLLISION.update(GameObjectRenderer.objects());
     }
 
-    /** The Owner's box in the game, sent when it changed. A dead or spectating Owner has no body there. */
+    /**
+     * The Owner's movement this tick, changed so it ends out of the game's bodies and rides the one it stands on. Minecraft clips
+     * what this gives against blocks. A new Vec3 only when the bodies changed the movement.
+     */
+    static Vec3 collide(LocalPlayer player, Vec3 movement) {
+        if (placement == null) {
+            return movement;
+        }
+        AABB box = player.getBoundingBox();
+        MOVING_BOX[0] = box.minX;
+        MOVING_BOX[1] = box.minY;
+        MOVING_BOX[2] = box.minZ;
+        MOVING_BOX[3] = box.maxX;
+        MOVING_BOX[4] = box.maxY;
+        MOVING_BOX[5] = box.maxZ;
+        placement.boxToGame(MOVING_BOX);
+        MOVE[0] = movement.x;
+        MOVE[1] = movement.y;
+        MOVE[2] = movement.z;
+        placement.turnToGame(MOVE);
+        COLLISION.adjust(MOVING_BOX, MOVE);
+        placement.turnToWorld(MOVE);
+        if (MOVE[0] == movement.x && MOVE[1] == movement.y && MOVE[2] == movement.z) {
+            return movement;
+        }
+        return new Vec3(MOVE[0], MOVE[1], MOVE[2]);
+    }
+
+    /**
+     * The Owner's box in the game and where its body goes, sent when either changed. A dead or spectating Owner has no body there.
+     */
     private static void sendOwner(LocalPlayer player) {
         boolean present = !player.isDeadOrDying() && !player.isSpectator();
         AABB box = player.getBoundingBox();
@@ -98,13 +139,18 @@ final class GameBlocks {
         OWNER_BOX[4] = box.maxY;
         OWNER_BOX[5] = box.maxZ;
         placement.boxToGame(OWNER_BOX);
-        if (ownerSent && present == ownerPresent && Arrays.equals(OWNER_BOX, SENT_OWNER_BOX)) {
+        for (int i = 0; i < 3; i++) {
+            OWNER_LEAD[i] = (OWNER_BOX[i] + OWNER_BOX[3 + i]) / 2 + COLLISION.lead[i];
+        }
+        if (ownerSent && present == ownerPresent && Arrays.equals(OWNER_BOX, SENT_OWNER_BOX)
+                && Arrays.equals(OWNER_LEAD, SENT_OWNER_LEAD)) {
             return;
         }
         ownerSent = true;
         ownerPresent = present;
         System.arraycopy(OWNER_BOX, 0, SENT_OWNER_BOX, 0, 6);
-        ownerMessage = GameMessages.encodeOwner(ownerMessage, present, OWNER_BOX);
+        System.arraycopy(OWNER_LEAD, 0, SENT_OWNER_LEAD, 0, 3);
+        ownerMessage = GameMessages.encodeOwner(ownerMessage, present, OWNER_BOX, OWNER_LEAD);
         game.send(ownerMessage);
     }
 

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
@@ -169,7 +170,33 @@ class GameMessagesTest {
     @Test
     void ownerMatchesTheExample() {
         double[] box = {0.2, 0, 0.2, 0.8, 1.8, 0.8};
-        assertArrayEquals(examples.get("owner"), bytes(GameMessages.encodeOwner(ByteBuffer.allocate(0), true, box)));
+        double[] lead = {0.5, 0.9, 0.5};
+        assertArrayEquals(examples.get("owner"), bytes(GameMessages.encodeOwner(ByteBuffer.allocate(0), true, box, lead)));
+    }
+
+    @Test
+    void bodyMatchesTheExample() throws ProtocolException {
+        Body body = (Body) decode("body");
+        assertEquals(4, body.id());
+        assertEquals(0x80000001, body.mask());
+        assertEquals(GameMessages.MOVING_RIGID_BODY, body.flags());
+        assertEquals(2, body.shapes().length);
+        assertEquals(GameMessages.SHAPE_BOX, body.shapes()[0].type());
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5f, 0}, body.shapes()[0].transform());
+        assertArrayEquals(new float[] {1, 2, 3}, body.shapes()[0].values());
+        assertEquals(GameMessages.SHAPE_SPHERE, body.shapes()[1].type());
+        assertArrayEquals(new float[] {0.5f}, body.shapes()[1].values());
+    }
+
+    @Test
+    void aShapeWithTheWrongValueCountOrAnUnknownTypeIsRefused() {
+        // The first shape's type, after id, mask, flags and count: the box's 3 values do not make a sphere.
+        ByteBuffer sphere = copy("body");
+        sphere.put(13, (byte) GameMessages.SHAPE_SPHERE);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.BODY, sphere));
+        ByteBuffer unknown = copy("body");
+        unknown.put(13, (byte) 8);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.BODY, unknown));
     }
 
     @Test

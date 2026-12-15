@@ -16,7 +16,10 @@ const REGION_BYTES := 6 * 4
 const BOX_BYTES := 6 * 4
 ## A cell is x, y, z then its shape id, as i32.
 const CELL_BYTES := 4 * 4
-const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 6 * 4
+## Whether the Owner is in the game, its box, then where its body goes.
+const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 9 * 4
+## BODY's flag for a RigidBody3D that is not frozen: the Owner's body leads into it, so the Owner pushes it.
+const MOVING_RIGID_BODY := 1
 
 enum MessageType {
 	HELLO = 1,
@@ -28,11 +31,23 @@ enum MessageType {
 	FREE = 8,
 	TRANSFORMS = 9,
 	BLOCK_REGIONS = 10,
-	# 11 is kept for BODY.
+	BODY = 11,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
 	OWNER = 104,
+}
+
+## BODY's shape types. Each carries Godot's own values: a box's size, a sphere's radius, a capsule's and a
+## cylinder's radius then height, a hull's points, triangles as 3 points each, and a plane's normal then distance.
+enum ShapeType {
+	BOX = 1,
+	SPHERE = 2,
+	CAPSULE = 3,
+	CYLINDER = 4,
+	HULL = 5,
+	TRIANGLES = 6,
+	PLANE = 7,
 }
 
 enum FreeKind {
@@ -136,6 +151,27 @@ static func encode_free(kind: FreeKind, id: int) -> PackedByteArray:
 	return _end(message)
 
 
+## A collision object's shapes. [param shapes] holds one [code][ShapeType, Transform3D, PackedFloat32Array][/code] per
+## shape: its type, its place in the body and its values.
+static func encode_body(id: int, mask: int, flags: int, shapes: Array[Array]) -> PackedByteArray:
+	var message := _begin(MessageType.BODY)
+	message.put_u32(id)
+	message.put_u32(mask)
+	message.put_u8(flags)
+	message.put_u32(shapes.size())
+	for shape in shapes:
+		var place: Transform3D = shape[1]
+		var values: PackedFloat32Array = shape[2]
+		message.put_u8(shape[0])
+		for axis: Vector3 in [place.basis.x, place.basis.y, place.basis.z, place.origin]:
+			message.put_float(axis.x)
+			message.put_float(axis.y)
+			message.put_float(axis.z)
+		message.put_u32(values.size())
+		message.put_data(values.to_byte_array())
+	return _end(message)
+
+
 ## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. put_data sends a
 ## whole array, so it is exactly the message's size. Taken from [param pool], so a warm pool allocates nothing: a
 ## PackedByteArray grows its buffer to the larger of the new size and 1.5 times the old buffer, and moves to a smaller one
@@ -196,8 +232,8 @@ static func finish_block_regions(bytes: PackedByteArray, count: int) -> void:
 
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
 ## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
-## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code]
-## and [code]&"box"[/code].
+## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
+## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -218,7 +254,8 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				return {}
 			var low := Vector3(message.decode_float(6), message.decode_float(10), message.decode_float(14))
 			var high := Vector3(message.decode_float(18), message.decode_float(22), message.decode_float(26))
-			return {&"type": type, &"present": message[5] != 0, &"box": AABB(low, high - low)}
+			var lead := Vector3(message.decode_float(30), message.decode_float(34), message.decode_float(38))
+			return {&"type": type, &"present": message[5] != 0, &"box": AABB(low, high - low), &"lead": lead}
 	return {}
 
 

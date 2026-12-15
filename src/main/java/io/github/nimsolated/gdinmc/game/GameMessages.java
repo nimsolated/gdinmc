@@ -27,6 +27,7 @@ public final class GameMessages {
     public static final byte FREE = 8;
     public static final byte TRANSFORMS = 9;
     public static final byte BLOCK_REGIONS = 10;
+    public static final byte BODY = 11;
 
     // Mod to game.
     public static final byte WELCOME = 101;
@@ -40,7 +41,7 @@ public final class GameMessages {
     public static final int CELL_INTS = 4;
     /** BLOCK_CELLS's shape id for a cell that holds no block any more. */
     public static final int NO_BLOCK = -1;
-    private static final int OWNER_BYTES = 1 + 6 * Float.BYTES;
+    private static final int OWNER_BYTES = 1 + 9 * Float.BYTES;
 
     /** Bounds what one message can make the mod allocate. A 2048 x 2048 texture is 16 MiB. */
     public static final int MAX_MESSAGE_BYTES = 1 << 26;
@@ -74,6 +75,20 @@ public final class GameMessages {
 
     /** A transform is basis.x, basis.y, basis.z and origin, columns first. */
     public static final int TRANSFORM_FLOATS = 12;
+
+    // BODY shape types. Each holds Godot's own values: a box's size, a sphere's radius, a capsule's and a cylinder's radius then
+    // height, a hull's points, triangles as 3 points each (a HeightMapShape3D comes as triangles), and a plane's normal then distance.
+    public static final int SHAPE_BOX = 1;
+    public static final int SHAPE_SPHERE = 2;
+    public static final int SHAPE_CAPSULE = 3;
+    public static final int SHAPE_CYLINDER = 4;
+    public static final int SHAPE_HULL = 5;
+    public static final int SHAPE_TRIANGLES = 6;
+    public static final int SHAPE_PLANE = 7;
+    /** BODY's flag for a RigidBody3D that is not frozen. */
+    public static final int MOVING_RIGID_BODY = 1;
+    /** A shape's type, transform and value count. */
+    private static final int SHAPE_HEADER_BYTES = 1 + TRANSFORM_FLOATS * Float.BYTES + 4;
     private static final int TRANSFORM_ENTRY_BYTES = 4 + TRANSFORM_FLOATS * Float.BYTES;
     private static final int MATERIAL_BYTES = 4 + 16 + 4 + 1 + 4 + 1 + 1 + 16;
 
@@ -82,7 +97,7 @@ public final class GameMessages {
     }
 
     /** A message the reader queues for the render thread. TRANSFORMS is not one: it goes straight into a batch. */
-    public sealed interface Message permits Mesh, Texture, Material, GameObject, Free {
+    public sealed interface Message permits Mesh, Texture, Material, GameObject, Free, Body {
     }
 
     /** One triangle surface: x, y, z per vertex for positions and normals, u, v for UVs, r, g, b, a bytes or none for colours. */
@@ -113,6 +128,17 @@ public final class GameMessages {
     }
 
     public record Free(int kind, int id) implements Message {
+    }
+
+    /** One shape of a body: a {@code SHAPE_} type, its place in the body as a transform, and its values. */
+    public record BodyShape(int type, float[] transform, float[] values) {
+    }
+
+    /**
+     * A collision object's whole shape set, sent again when it changes. Its transform rides in TRANSFORMS as an object's does. The
+     * mask is its collision mask; flags are {@link #MOVING_RIGID_BODY}.
+     */
+    public record Body(int id, int mask, int flags, BodyShape[] shapes) implements Message {
     }
 
     private GameMessages() {
@@ -154,6 +180,7 @@ public final class GameMessages {
             case MATERIAL -> decodeMaterial(payload);
             case OBJECT -> decodeObject(payload);
             case FREE -> decodeFree(payload);
+            case BODY -> decodeBody(payload);
             case HELLO -> throw new ProtocolException("The game sent a second HELLO");
             default -> throw new ProtocolException("The game sent message type %d, which this GDinMC does not read".formatted(type));
         };
@@ -235,10 +262,16 @@ public final class GameMessages {
         return message.flip();
     }
 
-    /** An OWNER message, written into {@code reuse} when it is big enough: whether the Owner is in the game, and its box there. */
-    public static ByteBuffer encodeOwner(ByteBuffer reuse, boolean present, double[] box) {
+    /**
+     * An OWNER message, written into {@code reuse} when it is big enough: whether the Owner is in the game, its box there, and the lead
+     * position x, y, z its body moves to, the box's centre but while the Owner pushes a moving rigid body.
+     */
+    public static ByteBuffer encodeOwner(ByteBuffer reuse, boolean present, double[] box, double[] lead) {
         ByteBuffer message = message(reuse, OWNER, OWNER_BYTES).put((byte) (present ? 1 : 0));
         for (double value : box) {
+            message.putFloat((float) value);
+        }
+        for (double value : lead) {
             message.putFloat((float) value);
         }
         return message.flip();
@@ -345,6 +378,41 @@ public final class GameMessages {
             throw new ProtocolException("The game freed kind %d".formatted(kind));
         }
         return new Free(kind, id(payload, "freed"));
+    }
+
+    private static Body decodeBody(ByteBuffer payload) throws ProtocolException {
+        need(payload, 13, "BODY");
+        int id = id(payload, "body");
+        int mask = payload.getInt();
+        int flags = Byte.toUnsignedInt(payload.get());
+        long count = Integer.toUnsignedLong(payload.getInt());
+        need(payload, count * SHAPE_HEADER_BYTES, "BODY");
+        BodyShape[] shapes = new BodyShape[(int) count];
+        for (int s = 0; s < count; s++) {
+            need(payload, SHAPE_HEADER_BYTES, "BODY");
+            int type = Byte.toUnsignedInt(payload.get());
+            float[] transform = floats(payload, TRANSFORM_FLOATS);
+            long values = Integer.toUnsignedLong(payload.getInt());
+            need(payload, values * Float.BYTES, "BODY");
+            if (!fits(type, values)) {
+                throw new ProtocolException("The game's body %d has a shape of type %d with %d values".formatted(id, type, values));
+            }
+            shapes[s] = new BodyShape(type, transform, floats(payload, (int) values));
+        }
+        return new Body(id, mask, flags, shapes);
+    }
+
+    /** Whether a shape of {@code type} can have {@code values} values. */
+    private static boolean fits(int type, long values) {
+        return switch (type) {
+            case SHAPE_BOX -> values == 3;
+            case SHAPE_SPHERE -> values == 1;
+            case SHAPE_CAPSULE, SHAPE_CYLINDER -> values == 2;
+            case SHAPE_HULL -> values > 0 && values % 3 == 0;
+            case SHAPE_TRIANGLES -> values % 9 == 0;
+            case SHAPE_PLANE -> values == 4;
+            default -> false;
+        };
     }
 
     /** Checked before anything is allocated, so a count cannot make the mod allocate more than the message holds. */

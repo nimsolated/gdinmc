@@ -112,3 +112,12 @@ func test_owner_matches_the_example() -> void:
 	var box: AABB = message[&"box"]
 	assert_vector(box.position).is_equal_approx(Vector3(0.2, 0, 0.2), Vector3.ONE * 1e-6)
 	assert_vector(box.end).is_equal_approx(Vector3(0.8, 1.8, 0.8), Vector3.ONE * 1e-6)
+	assert_vector(message[&"lead"]).is_equal_approx(Vector3(0.5, 0.9, 0.5), Vector3.ONE * 1e-6)
+
+
+func test_body_matches_the_example() -> void:
+	var shapes: Array[Array] = [
+		[GameProtocol.ShapeType.BOX, Transform3D(Basis.IDENTITY, Vector3(0, 0.5, 0)), PackedFloat32Array([1, 2, 3])],
+		[GameProtocol.ShapeType.SPHERE, Transform3D.IDENTITY, PackedFloat32Array([0.5])],
+	]
+	assert_array(GameProtocol.encode_body(4, 0x80000001, GameProtocol.MOVING_RIGID_BODY, shapes)).is_equal(_examples["body"])
