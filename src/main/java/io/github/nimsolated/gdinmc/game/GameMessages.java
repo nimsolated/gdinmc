@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -25,9 +26,21 @@ public final class GameMessages {
     public static final byte OBJECT = 5;
     public static final byte FREE = 8;
     public static final byte TRANSFORMS = 9;
+    public static final byte BLOCK_REGIONS = 10;
 
     // Mod to game.
     public static final byte WELCOME = 101;
+    public static final byte BLOCK_SHAPES = 102;
+    public static final byte BLOCK_CELLS = 103;
+    public static final byte OWNER = 104;
+
+    /** A region is min x, y, z then max x, y, z in whole cells, the max past the last cell. */
+    public static final int REGION_INTS = 6;
+    /** A cell is x, y, z then its shape id, or -1 for no block. */
+    public static final int CELL_INTS = 4;
+    /** BLOCK_CELLS's shape id for a cell that holds no block any more. */
+    public static final int NO_BLOCK = -1;
+    private static final int OWNER_BYTES = 1 + 6 * Float.BYTES;
 
     /** Bounds what one message can make the mod allocate. A 2048 x 2048 texture is 16 MiB. */
     public static final int MAX_MESSAGE_BYTES = 1 << 26;
@@ -175,6 +188,62 @@ public final class GameMessages {
         }
     }
 
+    /** Checks a BLOCK_REGIONS payload and returns its region count, leaving the payload at the first region. */
+    public static int regionCount(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        need(payload, 4, "BLOCK_REGIONS");
+        long count = Integer.toUnsignedLong(payload.getInt());
+        if (count * REGION_INTS * Integer.BYTES != payload.remaining()) {
+            throw new ProtocolException("The game's BLOCK_REGIONS count does not match its bytes");
+        }
+        return (int) count;
+    }
+
+    /** Reads the regions after {@link #regionCount} into {@code regions}, 6 ints each, allocating nothing. */
+    public static void decodeRegions(ByteBuffer payload, int count, int[] regions) {
+        for (int i = 0; i < count * REGION_INTS; i++) {
+            regions[i] = payload.getInt();
+        }
+    }
+
+    /** A BLOCK_SHAPES message for the shapes from id {@code from} on: per shape its id, its box count and its boxes as floats. */
+    public static ByteBuffer encodeBlockShapes(List<double[]> shapes, int from) {
+        int bytes = 4;
+        for (int id = from; id < shapes.size(); id++) {
+            bytes += 4 + 2 + shapes.get(id).length * Float.BYTES;
+        }
+        ByteBuffer message = message(BLOCK_SHAPES, bytes).putInt(shapes.size() - from);
+        for (int id = from; id < shapes.size(); id++) {
+            double[] boxes = shapes.get(id);
+            message.putInt(id).putShort((short) (boxes.length / 6));
+            for (double value : boxes) {
+                message.putFloat((float) value);
+            }
+        }
+        return message.flip();
+    }
+
+    /**
+     * A BLOCK_CELLS message for the first {@code count} cells of {@code cells}, written into {@code reuse} when it is big enough,
+     * so a tick that sends cells allocates nothing once the buffer has grown. Returns the message, ready to send.
+     */
+    public static ByteBuffer encodeBlockCells(ByteBuffer reuse, int[] cells, int count) {
+        ByteBuffer message = message(reuse, BLOCK_CELLS, 4 + count * CELL_INTS * Integer.BYTES).putInt(count);
+        for (int i = 0; i < count * CELL_INTS; i++) {
+            message.putInt(cells[i]);
+        }
+        return message.flip();
+    }
+
+    /** An OWNER message, written into {@code reuse} when it is big enough: whether the Owner is in the game, and its box there. */
+    public static ByteBuffer encodeOwner(ByteBuffer reuse, boolean present, double[] box) {
+        ByteBuffer message = message(reuse, OWNER, OWNER_BYTES).put((byte) (present ? 1 : 0));
+        for (double value : box) {
+            message.putFloat((float) value);
+        }
+        return message.flip();
+    }
+
     private static Mesh decodeMesh(ByteBuffer payload) throws ProtocolException {
         need(payload, 8, "MESH");
         int id = id(payload, "mesh");
@@ -312,5 +381,12 @@ public final class GameMessages {
     private static ByteBuffer message(byte type, int payloadBytes) {
         ByteBuffer message = ByteBuffer.allocate(Messages.HEADER_BYTES + payloadBytes).order(ByteOrder.LITTLE_ENDIAN);
         return message.putInt(1 + payloadBytes).put(type);
+    }
+
+    private static ByteBuffer message(ByteBuffer reuse, byte type, int payloadBytes) {
+        if (reuse.capacity() < Messages.HEADER_BYTES + payloadBytes) {
+            return message(type, payloadBytes);
+        }
+        return reuse.clear().limit(Messages.HEADER_BYTES + payloadBytes).order(ByteOrder.LITTLE_ENDIAN).putInt(1 + payloadBytes).put(type);
     }
 }

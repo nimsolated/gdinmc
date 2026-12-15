@@ -1,0 +1,201 @@
+extends GdUnitTestSuite
+## Minecraft's blocks and the Owner as bodies in the game's physics, the mask rule, and every RID freed at the end.
+## The Bridge project sets no physics engine, so these run on Godot's default, GodotPhysics3D.
+
+const GameBlocks := preload("res://addons/gdinmc_bridge/game/game_blocks.gd")
+const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
+const BLOCK_LAYER := 1 << 31
+## BLOCK_CELLS's shape id for a cell that holds no block any more.
+const NO_BLOCK := -1
+const RADIUS := 0.4
+## Godot's physics lets a resting body sink this far into what holds it.
+const REST_TOLERANCE := 0.03
+const MAX_FRAMES := 600
+
+var _connection: FakeConnection
+var _blocks: GameBlocks
+
+
+func after_test() -> void:
+	if is_instance_valid(_blocks):
+		_blocks.free()
+	_blocks = null
+	_connection = null
+
+
+func test_a_ball_lands_on_a_block_and_falls_when_the_block_goes() -> void:
+	_start()
+	_cells([0, -1, 0, 0, 0, -3, 0, 0])
+	var ball := _ball(Vector3(0.5, 2, 0.5))
+	assert_bool(await _until(func() -> bool: return ball.sleeping)).is_true()
+	assert_float(ball.position.y).is_equal_approx(RADIUS, REST_TOLERANCE)
+	# Asleep, so only the wake makes it fall.
+	_cells([0, -1, 0, NO_BLOCK])
+	assert_bool(await _until(func() -> bool: return ball.position.y < -1 and ball.sleeping)).is_true()
+	assert_float(ball.position.y).is_equal_approx(-2 + RADIUS, REST_TOLERANCE)
+
+
+func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() -> void:
+	var body: RigidBody3D = _add(RigidBody3D.new())
+	body.collision_mask = 5
+	var none: StaticBody3D = _add(StaticBody3D.new())
+	none.collision_mask = 0
+	var area: Area3D = _add(Area3D.new())
+	area.collision_mask = 3
+	var ray: RayCast3D = _add(RayCast3D.new())
+	_start()
+	var late: CharacterBody3D = _add(CharacterBody3D.new())
+	assert_int(body.collision_mask).is_equal(5 | BLOCK_LAYER)
+	assert_int(none.collision_mask).is_zero()
+	assert_int(area.collision_mask).is_equal(3)
+	assert_int(ray.collision_mask).is_equal(1 | BLOCK_LAYER)
+	assert_int(late.collision_mask).is_equal(1 | BLOCK_LAYER)
+	# A mask set after the node came gets the layer at the next state poll.
+	none.collision_mask = 2
+	await _frames(10)
+	assert_int(none.collision_mask).is_equal(2 | BLOCK_LAYER)
+	assert_int(area.collision_mask).is_equal(3)
+
+
+func test_rays_that_hit_a_block_or_the_owner_report_a_node() -> void:
+	_start()
+	_cells([0, -1, 0, 0])
+	_owner(true, Vector3(3, 0.9, 0))
+	var down: RayCast3D = _add(RayCast3D.new())
+	down.position = Vector3(0.5, 2, 0.5)
+	down.target_position = Vector3(0, -5, 0)
+	var across: RayCast3D = _add(RayCast3D.new())
+	across.position = Vector3(0, 1, 0)
+	across.target_position = Vector3(6, 0, 0)
+	await _frames(2)
+	down.force_raycast_update()
+	across.force_raycast_update()
+	assert_object(down.get_collider()).is_same(_blocks)
+	assert_str((across.get_collider() as Node).name).is_equal("MinecraftOwner")
+	# A dead or spectating Owner leaves the game's space.
+	_owner(false, Vector3(3, 0.9, 0))
+	await _frames(2)
+	across.force_raycast_update()
+	assert_object(across.get_collider()).is_null()
+
+
+func test_the_owner_moves_across_a_tick_and_snaps_past_the_teleport_distance() -> void:
+	_start()
+	_owner(true, Vector3(0, 0.9, 0))
+	var owner: Node3D = _blocks.get_node(^"MinecraftOwner")
+	assert_vector(owner.position).is_equal(Vector3(0, 0.9, 0))
+	_owner(true, Vector3(1, 0.9, 0))
+	# physics_frame comes before the frame's _physics_process, so the second one follows one step.
+	await _frames(2)
+	assert_float(owner.position.x).is_between(0.01, 0.99)
+	await _frames(6)
+	assert_vector(owner.position).is_equal(Vector3(1, 0.9, 0))
+	_owner(true, Vector3(20, 0.9, 0))
+	assert_vector(owner.position).is_equal(Vector3(20, 0.9, 0))
+
+
+func test_moving_bodies_with_a_mask_send_their_regions() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	var unmasked := _ball(Vector3(10, 10, 10))
+	unmasked.collision_mask = 0
+	var wall: StaticBody3D = _add(StaticBody3D.new())
+	wall.add_child(_sphere())
+	_start()
+	await _frames(3)
+	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
+	assert_int(regions.size()).is_greater(0)
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(regions[-1]).is_equal(expected)
+
+
+## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
+## The errors they print are expected.
+func test_leaving_the_tree_frees_every_physics_rid() -> void:
+	_start()
+	_cells([0, -1, 0, 0, 2, -1, 0, 1])
+	_owner(true, Vector3(5, 0.9, 0))
+	await _frames(2)
+	var bodies: Array[RID] = [_hit(Vector3(0.5, 2, 0.5), Vector3.DOWN), _hit(Vector3(2.5, 2, 0.5), Vector3.DOWN),
+			_hit(Vector3(5, 3, 0), Vector3.DOWN)]
+	var shapes: Array[RID] = []
+	for body in bodies:
+		assert_int(PhysicsServer3D.body_get_shape_count(body)).is_greater(0)
+		shapes.append(PhysicsServer3D.body_get_shape(body, 0))
+	# One cell's body goes to the pool, which is freed too.
+	_cells([2, -1, 0, NO_BLOCK])
+	get_tree().root.remove_child(_blocks)
+	for body in bodies:
+		assert_int(PhysicsServer3D.body_get_shape_count(body)).is_equal(-1)
+	for shape in shapes:
+		assert_int(PhysicsServer3D.shape_get_type(shape)).is_equal(PhysicsServer3D.SHAPE_CUSTOM)
+
+
+func _start() -> void:
+	_connection = FakeConnection.new()
+	_blocks = GameBlocks.new(_connection)
+	get_tree().root.add_child(_blocks)
+	var shapes: Dictionary[int, PackedFloat32Array] = {
+		0: PackedFloat32Array([0, 0, 0, 1, 1, 1]),
+		1: PackedFloat32Array([0, 0, 0, 1, 0.5, 1]),
+	}
+	_blocks.take({&"type": GameProtocol.MessageType.BLOCK_SHAPES, &"shapes": shapes})
+
+
+func _cells(cells: Array[int]) -> void:
+	_blocks.take({&"type": GameProtocol.MessageType.BLOCK_CELLS, &"cells": PackedInt32Array(cells)})
+
+
+func _owner(present: bool, centre: Vector3) -> void:
+	var size := Vector3(0.6, 1.8, 0.6)
+	_blocks.take({&"type": GameProtocol.MessageType.OWNER, &"present": present, &"box": AABB(centre - size / 2, size)})
+
+
+func _ball(at: Vector3) -> RigidBody3D:
+	var ball: RigidBody3D = auto_free(RigidBody3D.new())
+	ball.add_child(_sphere())
+	ball.position = at
+	get_tree().root.add_child(ball)
+	return ball
+
+
+func _sphere() -> CollisionShape3D:
+	var shape := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = RADIUS
+	shape.shape = sphere
+	return shape
+
+
+func _add(node: Node3D) -> Node3D:
+	get_tree().root.add_child(auto_free(node))
+	return node
+
+
+## The body a ray from [param from] along [param direction] hits first, on layer 32.
+func _hit(from: Vector3, direction: Vector3) -> RID:
+	var query := PhysicsRayQueryParameters3D.create(from, from + direction * 10, BLOCK_LAYER)
+	return _blocks.get_world_3d().direct_space_state.intersect_ray(query).get(&"rid", RID())
+
+
+func _frames(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame
+
+
+## Waits physics frames until [param condition] holds, and tells whether it did before MAX_FRAMES.
+func _until(condition: Callable) -> bool:
+	for i in MAX_FRAMES:
+		if condition.call():
+			return true
+		await get_tree().physics_frame
+	return false
+
+
+class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd":
+	var sent: Array[PackedByteArray] = []
+
+	func send(bytes: PackedByteArray) -> void:
+		sent.append(bytes.duplicate())

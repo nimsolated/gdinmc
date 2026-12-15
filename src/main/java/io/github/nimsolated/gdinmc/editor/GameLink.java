@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.editor;
 
+import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameObjects;
@@ -31,7 +32,7 @@ import org.slf4j.LoggerFactory;
  * live: a connection that arrives during a game is closed at once, which leaves Run Instance 2 and up out of Minecraft.
  *
  * <p>Its threads never call into Minecraft. They queue what happened, and the main thread takes it with {@link #drain}, so a restart's
- * end and start arrive in order. What a game sends goes into that game's own {@link GameObjects.Inbox}, which the start hands over.
+ * end and start arrive in order. What a game sends goes into that game's own {@link Game}, which the start hands over.
  */
 public final class GameLink implements AutoCloseable {
 
@@ -47,8 +48,8 @@ public final class GameLink implements AutoCloseable {
 
     /** Receives what happened on the game link, on the thread that drains it. */
     public interface GameSink {
-        /** {@code inbox} fills with what this game sends until it ends. */
-        void gameStarted(GameObjects.Inbox inbox);
+        /** {@code game} fills with what this game sends until it ends. */
+        void gameStarted(Game game);
 
         void gameEnded(String reason);
     }
@@ -56,7 +57,7 @@ public final class GameLink implements AutoCloseable {
     private sealed interface Event {
     }
 
-    private record Started(GameObjects.Inbox inbox) implements Event {
+    private record Started(Game game) implements Event {
     }
 
     private record Ended(String reason) implements Event {
@@ -83,7 +84,7 @@ public final class GameLink implements AutoCloseable {
     void drain(GameSink sink) {
         for (Event event = events.poll(); event != null; event = events.poll()) {
             switch (event) {
-                case Started(GameObjects.Inbox inbox) -> sink.gameStarted(inbox);
+                case Started(Game game) -> sink.gameStarted(game);
                 case Ended(String reason) -> sink.gameEnded(reason);
             }
         }
@@ -202,14 +203,14 @@ public final class GameLink implements AutoCloseable {
             EditorSession.closeQuietly(game);
         }
         LOGGER.info("A game connected");
-        GameObjects.Inbox inbox = new GameObjects.Inbox();
-        events.add(new Started(inbox));
-        Thread reader = new Thread(() -> read(game, inbox), "GDinMC game reader");
+        Game started = new Game(game);
+        events.add(new Started(started));
+        Thread reader = new Thread(() -> read(game, started), "GDinMC game reader");
         reader.setDaemon(true);
         reader.start();
     }
 
-    private void read(SocketChannel game, GameObjects.Inbox inbox) {
+    private void read(SocketChannel game, Game started) {
         ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         // Grows to the largest message and stays, so the game's every-frame TRANSFORMS read into it without allocating.
         ByteBuffer payload = ByteBuffer.allocate(0);
@@ -228,9 +229,11 @@ public final class GameLink implements AutoCloseable {
                 payload.flip();
                 byte type = header.get(Messages.LENGTH_BYTES);
                 if (type == GameMessages.TRANSFORMS) {
-                    inbox.addTransforms(payload);
+                    started.inbox.addTransforms(payload);
+                } else if (type == GameMessages.BLOCK_REGIONS) {
+                    started.regions.add(payload);
                 } else {
-                    inbox.add(GameMessages.decode(type, payload));
+                    started.inbox.add(GameMessages.decode(type, payload));
                 }
             }
         } catch (EOFException e) {
@@ -243,6 +246,43 @@ public final class GameLink implements AutoCloseable {
         // Before the slot frees, so a next game's start queues after this end.
         events.add(new Ended(reason));
         live = null;
+    }
+
+    /** One game, from its HELLO to its end: what it sends, and the way to answer it. */
+    public static final class Game {
+
+        private final SocketChannel channel;
+        private final GameObjects.Inbox inbox = new GameObjects.Inbox();
+        private final BlockCells.Regions regions = new BlockCells.Regions();
+
+        private Game(SocketChannel channel) {
+            this.channel = channel;
+        }
+
+        /** What the game sends to draw, for the render thread. */
+        public GameObjects.Inbox inbox() {
+            return inbox;
+        }
+
+        /** The regions the game asks for blocks in, for the client tick. */
+        public BlockCells.Regions regions() {
+            return regions;
+        }
+
+        /**
+         * Sends a message to this game, and to no later game. Main thread only. A game that has ended drops it: the reader meets
+         * the same end and reports it. shortcut: the write waits while the game's socket buffer is full, as when the game stops at a
+         * breakpoint and the Owner keeps moving for minutes; move writes to a thread if that shows.
+         */
+        public void send(ByteBuffer message) {
+            try {
+                while (message.hasRemaining()) {
+                    channel.write(message);
+                }
+            } catch (IOException e) {
+                // Reported by the reader.
+            }
+        }
     }
 
     private static void refuse(SocketChannel candidate) {

@@ -28,6 +28,7 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -36,6 +37,8 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -56,8 +59,10 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor. The sample's four Game Objects arrive, one of them hidden, and the run takes their
- * pictures from four views once the Slider is at rest, finds the Spinner's blue at its centre and no magenta where the hidden box is.
+ * a game that closes the screen and hides the monitor. The sample's seven Game Objects arrive, one of them hidden. Minecraft's blocks are
+ * solid in the game: a ball in front lands on the ground and a character with {@code move_and_slide} stands on it. The run takes the
+ * block from under the ball on the integrated server and waits for the ball to rest one block lower, and for a third ball to rest on the
+ * Owner's head. Then it takes the pictures from four views, finds the Spinner's blue at its centre and no magenta where the hidden box is.
  * Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus restarts the game, F8 stops it and leaves no object,
  * buffer or texture behind, leaving the world stops it, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal
@@ -97,19 +102,35 @@ public final class ScreenshotDirector {
     /** Where {@code bridge/sample/main.tscn} puts the Slider when it comes to rest and the Spinner, in the game's units. */
     private static final double[] SLIDER_REST = {1.5, 0.5, -5};
     private static final double[] SPINNER = {0, 1.5, -5};
+    /**
+     * Where the sample's bodies come to rest on the flat world, the ground being the game's 0. The front ball's radius is 0.4, the
+     * character's mesh is centred half its height of 1 above its feet, and the Owner's box is 1.8 high. None of them is between the
+     * Owner's eyes and the Spinner or the hidden box.
+     */
+    private static final double[] FRONT_BALL_REST = {1.5, 0.4, -2.5};
+    private static final double[] CHARACTER_REST = {-1.5, 0.5, -2.5};
+    private static final double[] FRONT_BALL_IN_THE_HOLE = {1.5, -0.6, -2.5};
+    private static final double[] OVERHEAD_BALL_REST = {0.5, 2.2, 0.5};
+    /** The cell under the front ball, in the game's units, which facing north are the world's from the Owner's block. */
+    private static final int[] HOLE = {1, -1, -3};
+    private static final int OBJECTS = 7;
+    /** An object placed by the game itself is exactly where it was put; one resting on a body sinks into it by Godot's margin. */
+    private static final double EXACTLY = 1e-4;
+    private static final double AT_REST = 0.05;
 
     private record View(String shot, CameraType camera, float pitch) {
     }
 
-    private static final List<View> OBJECT_VIEWS = List.of(new View("01_objects_first_person.png", CameraType.FIRST_PERSON, 0f),
-            new View("02_objects_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
-            new View("03_objects_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
+    private static final List<View> BLOCK_VIEWS = List.of(new View("01_blocks_first_person.png", CameraType.FIRST_PERSON, 0f),
+            new View("02_blocks_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
+            new View("03_blocks_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
             // Tilted, not straight down: straight down, the objects five blocks ahead would be out of the picture.
-            new View("04_objects_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
+            new View("04_blocks_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, TAKING_THE_OBJECT_PICTURES, LOOKING_AT_THE_SPHERE,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_BALLS, TAKING_THE_BLOCK_PICTURES,
+        LOOKING_AT_THE_SPHERE,
         LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
         REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
@@ -128,6 +149,7 @@ public final class ScreenshotDirector {
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
     private static int hiddenBox;
+    private static BlockPos hole;
     private static long heldChanges;
     private static int ticksHeld;
 
@@ -235,23 +257,34 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 GameObjects objects = GameObjectRenderer.objects();
-                if (waitUntil(objects.count() == 4 && objectAt(objects, SLIDER_REST) >= 0, "the sample's four objects, the Slider at rest")) {
+                if (waitUntil(objects.count() == OBJECTS && objectAt(objects, SLIDER_REST, EXACTLY) >= 0
+                        && objectAt(objects, FRONT_BALL_REST, AT_REST) >= 0 && objectAt(objects, CHARACTER_REST, AT_REST) >= 0,
+                        "the sample's seven objects, the Slider, the front ball and the character at rest")) {
                     hiddenBox = hiddenObject(objects);
                     if (hiddenBox < 0) {
                         throw failed("None of the sample's objects is hidden");
                     }
-                    view = 0;
-                    enter(Phase.TAKING_THE_OBJECT_PICTURES);
+                    setTheHole(minecraft, Blocks.AIR.defaultBlockState());
+                    enter(Phase.WAITING_FOR_THE_BALLS);
                 }
             }
-            case TAKING_THE_OBJECT_PICTURES -> {
-                camera = OBJECT_VIEWS.get(view).camera();
-                pitch = OBJECT_VIEWS.get(view).pitch();
-                if (!shotSaved(OBJECT_VIEWS.get(view).shot())) {
+            case WAITING_FOR_THE_BALLS -> {
+                GameObjects objects = GameObjectRenderer.objects();
+                if (waitUntil(objectAt(objects, FRONT_BALL_IN_THE_HOLE, AT_REST) >= 0 && objectAt(objects, OVERHEAD_BALL_REST, AT_REST) >= 0,
+                        "the front ball to rest in the hole and the other ball on the Owner's head")) {
+                    LOGGER.info("[screenshots] The game's bodies rest on Minecraft's blocks and the Owner, and fell when a block went");
+                    view = 0;
+                    enter(Phase.TAKING_THE_BLOCK_PICTURES);
+                }
+            }
+            case TAKING_THE_BLOCK_PICTURES -> {
+                camera = BLOCK_VIEWS.get(view).camera();
+                pitch = BLOCK_VIEWS.get(view).pitch();
+                if (!shotSaved(BLOCK_VIEWS.get(view).shot())) {
                     return;
                 }
-                if (++view < OBJECT_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_OBJECT_PICTURES);
+                if (++view < BLOCK_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_BLOCK_PICTURES);
                     return;
                 }
                 if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
@@ -260,7 +293,7 @@ public final class ScreenshotDirector {
                 // The crosshair inverts the centre pixel, and the hand covers the view's corner.
                 minecraft.options.hideGui = true;
                 camera = CameraType.FIRST_PERSON;
-                lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), objectAt(GameObjectRenderer.objects(), SPINNER)));
+                lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), objectAt(GameObjectRenderer.objects(), SPINNER, EXACTLY)));
                 enter(Phase.LOOKING_AT_THE_SPHERE);
             }
             case LOOKING_AT_THE_SPHERE -> {
@@ -443,10 +476,10 @@ public final class ScreenshotDirector {
         pitch = minecraft.player.getXRot();
     }
 
-    /** The live object whose origin is at {@code point} in the game, or -1. */
-    private static int objectAt(GameObjects objects, double[] point) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
-                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
+    /** The live object whose origin is within {@code within} of {@code point} on each axis in the game, or -1. */
+    private static int objectAt(GameObjects objects, double[] point, double within) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < within
+                && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
     }
 
     private static int hiddenObject(GameObjects objects) {
@@ -570,5 +603,15 @@ public final class ScreenshotDirector {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });
+        // The world stays from run to run, so the block an earlier run took away comes back.
+        hole = minecraft.player.blockPosition().offset(HOLE[0], HOLE[1], HOLE[2]);
+        setTheHole(minecraft, Blocks.GRASS_BLOCK.defaultBlockState());
+    }
+
+    /** Sets the block under the front ball on the integrated server, on its own thread, so the client hears of it as of a player's change. */
+    private static void setTheHole(Minecraft minecraft, BlockState state) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        var dimension = minecraft.level.dimension();
+        server.execute(() -> server.getLevel(dimension).setBlockAndUpdate(hole, state));
     }
 }
