@@ -68,8 +68,10 @@ monitor the game hid comes back when the game ends.
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
 when you leave the world or change dimension. A Play during a game restarts it.
 
-The game's scene starts at the block you stand on when you press Play, turned so that Godot's -Z points the way you face, to the
-nearest quarter turn. One unit in Godot is one block. Minecraft draws the game's MeshInstance3D nodes with their meshes and their
+The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the block under the panel's centre,
+level with the block you stand in, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter
+turn. With the monitor hidden, the scene starts where the panel would float if you showed it, straight ahead of you. One unit in
+Godot is one block. Minecraft draws the game's MeshInstance3D nodes with their meshes and their
 StandardMaterial3D colours and textures. Each object takes the block light and sky light at its centre. A ShaderMaterial draws
 white, and a skinned mesh draws in its rest pose. Alpha scissor and alpha hash cut out, but other transparent materials draw
 opaque for now. Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's
@@ -197,17 +199,20 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor. It waits for the sample scene's 23 Game Objects, for a ball to rest
+until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out and the player
+turned 50 degrees from it, `F5` in the editor starts a game that closes the screen and hides the monitor. The game's origin is the
+block under the monitor, and the game faces the monitor's way. It waits for the sample scene's 23 Game Objects, for a ball to rest
 on the ground and for a CharacterBody3D that falls with `move_and_slide` to stand on it. Then it sets the block under the ball to
 air on the integrated server and waits for the ball to rest one block lower, and for a second ball to rest on the player's head.
-The test world stays from run to run, so each run first puts that block back. It checks that the spinning sphere's blue shows at
-the window's centre and that the hidden box is not drawn. Minecraft's pause menu holds the sphere still, and it turns again after.
-Then it checks that the game's bodies are solid to the player. For each check it sets the player in place on the integrated
+The test world stays from run to run, so each run first puts that block back. With everything at rest, it takes the pictures from
+four views. It checks that the spinning sphere's blue shows at the window's centre and that the hidden box is not drawn.
+Minecraft's pause menu holds the sphere still, and it turns again after. In the Editor Screen, which pauses the game, `F13` has
+the Bridge's test probe change a box's and a ball's position through Godot's debugger, the way the Remote tree's inspector does,
+and both move in Minecraft and stay there. Then it checks that the game's bodies are solid to the player. For each check it sets the player in place on the integrated
 server, and it walks the player by holding the forward key. The player stops short of a tilted box, rides a platform up and
 sideways to its end, is pushed by a sliding wall to the wall's end, walks through an Area3D, and falls three blocks onto a floor
-piece made of triangles, where it stands with no fall distance. Standing there, it takes the pictures from four views. `F5` in
-Focus restarts the game, `F8` stops it and leaves no object, buffer or texture
+piece made of triangles, where it stands with no fall distance. In Focus, with the game running, `F13` moves the box and the ball
+again. `F5` in Focus restarts the game, `F8` stops it and leaves no object, buffer or texture
 behind, leaving the world stops it, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit,
 checks that the screen reports a normal close, and closes the game.
 
