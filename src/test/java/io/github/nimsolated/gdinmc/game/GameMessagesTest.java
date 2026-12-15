@@ -2,13 +2,21 @@ package io.github.nimsolated.gdinmc.game;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.nimsolated.gdinmc.game.GameMessages.Free;
+import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameMessages.Material;
+import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
+import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
+import io.github.nimsolated.gdinmc.game.GameMessages.Texture;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -22,6 +30,8 @@ class GameMessagesTest {
 
     private static final Path EXAMPLES = Path.of("bridge", "test", "game_protocol_examples.txt");
     private static final Map<String, byte[]> examples = new HashMap<>();
+    /** Where the mesh example's third index sits in its payload: after the 17 header bytes and 36 + 36 + 24 + 12 of vertices. */
+    private static final int MESH_THIRD_INDEX = 17 + 36 + 36 + 24 + 12 + 8;
 
     @BeforeAll
     static void readExamples() throws IOException {
@@ -52,9 +62,126 @@ class GameMessagesTest {
         assertThrows(ProtocolException.class, () -> GameMessages.decodeHello(payload.limit(payload.limit() - 1)));
     }
 
+    @Test
+    void meshMatchesTheExample() throws ProtocolException {
+        Mesh mesh = (Mesh) decode("mesh");
+        assertEquals(2, mesh.id());
+        assertEquals(2, mesh.surfaces().length);
+        Surface triangle = mesh.surfaces()[0];
+        assertArrayEquals(new float[] {0, 0, 0, 1, 0, 0, 0, 1, 0}, triangle.positions());
+        assertArrayEquals(new float[] {0, 0, 1, 0, 0, 1, 0, 0, 1}, triangle.normals());
+        assertArrayEquals(new float[] {0, 0, 1, 0, 0, 1}, triangle.uvs());
+        assertArrayEquals(HexFormat.of().parseHex("ff0000ff00ff00ff0000ff80"), triangle.colours());
+        assertArrayEquals(new int[] {0, 1, 2}, triangle.indices());
+        Surface empty = mesh.surfaces()[1];
+        assertEquals(0, empty.vertexCount());
+        assertEquals(0, empty.indices().length);
+        assertNull(empty.colours());
+    }
+
+    @Test
+    void textureMatchesTheExample() throws ProtocolException {
+        Texture texture = (Texture) decode("texture");
+        assertEquals(1, texture.id());
+        assertEquals(2, texture.width());
+        assertEquals(1, texture.height());
+        assertArrayEquals(HexFormat.of().parseHex("ff00008000ff00ff"), texture.rgba());
+    }
+
+    @Test
+    void materialMatchesTheExample() throws ProtocolException {
+        Material material = (Material) decode("material");
+        assertEquals(3, material.id());
+        assertArrayEquals(new float[] {1, 0.5f, 0.25f, 1}, material.albedo());
+        assertEquals(1, material.texture());
+        assertEquals(GameMessages.CUTOUT, material.transparency());
+        assertEquals(0.5f, material.alphaThreshold());
+        assertEquals(GameMessages.CULL_NONE, material.cull());
+        assertEquals(GameMessages.NEAREST | GameMessages.VERTEX_COLOUR, material.flags());
+        assertArrayEquals(new float[] {2, 2, 0.5f, 0}, material.uv());
+    }
+
+    @Test
+    void objectMatchesTheExample() throws ProtocolException {
+        GameObject object = (GameObject) decode("object");
+        assertEquals(7, object.id());
+        assertEquals(2, object.mesh());
+        assertEquals(true, object.visible());
+        assertArrayEquals(new int[] {3, -1}, object.materials());
+    }
+
+    @Test
+    void freeMatchesTheExample() throws ProtocolException {
+        assertEquals(new Free(GameMessages.FREE_OBJECT, 7), decode("free"));
+    }
+
+    @Test
+    void transformsMatchTheExampleFromTheGivenEntry() throws ProtocolException {
+        ByteBuffer payload = payload("transforms");
+        int count = GameMessages.transformCount(payload);
+        assertEquals(2, count);
+        int[] ids = new int[3];
+        float[] values = new float[3 * GameMessages.TRANSFORM_FLOATS];
+        GameMessages.decodeTransforms(payload, count, ids, values, 1);
+        assertArrayEquals(new int[] {0, 7, 9}, ids);
+        assertArrayEquals(new float[] {
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, -3,
+            0, 0, -1, 0, 1, 0, 1, 0, 0, 0.5f, 0, 0}, values);
+    }
+
+    @Test
+    void aMeshWithAnIndexPastItsVerticesIsRefused() {
+        ByteBuffer payload = copy("mesh");
+        payload.putInt(MESH_THIRD_INDEX, 3);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.MESH, payload));
+    }
+
+    @Test
+    void aTextureOfTheWrongSizeIsRefused() {
+        ByteBuffer payload = copy("texture");
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.TEXTURE, payload.limit(payload.limit() - 1)));
+    }
+
+    @Test
+    void anIdAtTheLimitIsRefusedAndOneBelowIsRead() throws ProtocolException {
+        ByteBuffer below = copy("object");
+        below.putInt(0, GameMessages.MAX_ID - 1);
+        assertEquals(GameMessages.MAX_ID - 1, ((GameObject) GameMessages.decode(GameMessages.OBJECT, below)).id());
+        ByteBuffer at = copy("object");
+        at.putInt(0, GameMessages.MAX_ID);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.OBJECT, at));
+    }
+
+    @Test
+    void aCountPastTheRemainingBytesIsRefused() {
+        ByteBuffer mesh = copy("mesh");
+        // Would allocate a billion surfaces if it were believed.
+        mesh.putInt(4, 1 << 30);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.MESH, mesh));
+        ByteBuffer transforms = copy("transforms");
+        transforms.putInt(0, 3);
+        assertThrows(ProtocolException.class, () -> GameMessages.transformCount(transforms));
+    }
+
+    @Test
+    void anUnknownTypeAndASecondHelloAreRefused() {
+        assertThrows(ProtocolException.class, () -> GameMessages.decode((byte) 6, copy("free")));
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.HELLO, payload("hello")));
+    }
+
+    private static GameMessages.Message decode(String name) throws ProtocolException {
+        return GameMessages.decode(examples.get(name)[Messages.LENGTH_BYTES], payload(name));
+    }
+
     private static ByteBuffer payload(String name) {
         byte[] message = examples.get(name);
         return ByteBuffer.wrap(message, Messages.HEADER_BYTES, message.length - Messages.HEADER_BYTES).slice();
+    }
+
+    /** A payload the test may change without changing the example. */
+    private static ByteBuffer copy(String name) {
+        return ByteBuffer.wrap(bytes(payload(name))).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     private static byte[] bytes(ByteBuffer buffer) {

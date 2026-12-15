@@ -1,0 +1,67 @@
+package io.github.nimsolated.gdinmc.game;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+/** The game's forward, -Z, follows the Owner's facing, and its origin is the block the Owner stands in. */
+class PlacementTest {
+
+    @Test
+    void theGamesForwardMapsToEachFacing() {
+        // Minecraft's yaw: 0 faces south (+Z), 90 west (-X), 180 north (-Z), 270 east (+X).
+        assertForward(0f, 0, 0, 1);
+        assertForward(90f, -1, 0, 0);
+        assertForward(180f, 0, 0, -1);
+        assertForward(270f, 1, 0, 0);
+        // Rounded to the nearest quarter turn, and a negative yaw is the same facing.
+        assertForward(-90f, 1, 0, 0);
+        assertForward(-170f, 0, 0, -1);
+        assertForward(44f, 0, 0, 1);
+    }
+
+    @Test
+    void theOriginIsTheBlockTheOwnerStandsIn() {
+        double[] point = {0, 0, 0};
+        new Placement(-0.5, 64.9, -10.2, 180f).toWorld(point);
+        assertArrayEquals(new double[] {-1, 64, -11}, point);
+    }
+
+    @Test
+    void aRoundTripReturnsTheSamePoint() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            double[] point = {1.25, -2.5, 3.75};
+            placement.toWorld(point);
+            placement.toGame(point);
+            assertArrayEquals(new double[] {1.25, -2.5, 3.75}, point, 1e-12);
+        }
+    }
+
+    @Test
+    void aBoxStaysAxisAligned() {
+        // Facing west, the game's +X is the world's -Z and its +Z the world's +X, so each corner maps to a mix of the two.
+        double[] box = {1, 2, 3, 4, 5, 6};
+        new Placement(10, 20, 30, 90f).boxToWorld(box);
+        assertArrayEquals(new double[] {10 + 3, 22, 30 - 4, 10 + 6, 25, 30 - 1}, box);
+    }
+
+    @Test
+    void theMatrixMapsLikeThePoints() {
+        Placement placement = new Placement(10, 20, 30, 270f);
+        float[] m = new float[16];
+        placement.gameToWorld(m);
+        double[] point = {1, 2, 3};
+        placement.toWorld(point);
+        assertEquals(point[0], m[0] * 1 + m[4] * 2 + m[8] * 3 + m[12], 1e-6);
+        assertEquals(point[1], m[1] * 1 + m[5] * 2 + m[9] * 3 + m[13], 1e-6);
+        assertEquals(point[2], m[2] * 1 + m[6] * 2 + m[10] * 3 + m[14], 1e-6);
+    }
+
+    private static void assertForward(float yaw, double x, double y, double z) {
+        double[] forward = {0, 0, -1};
+        new Placement(0, 0, 0, yaw).toWorld(forward);
+        assertArrayEquals(new double[] {x, y, z}, forward, 1e-12, "yaw " + yaw);
+    }
+}

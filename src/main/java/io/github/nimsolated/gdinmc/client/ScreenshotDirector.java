@@ -1,16 +1,21 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
+import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.IntPredicate;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
@@ -22,6 +27,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -32,6 +38,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -49,7 +56,10 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor, F5 in Focus restarts it, F8 stops it, leaving the world stops it, and the game's
+ * a game that closes the screen and hides the monitor. The sample's four Game Objects arrive, one of them hidden, and the run takes their
+ * pictures from four views once the Slider is at rest, finds the Spinner's blue at its centre and no magenta where the hidden box is.
+ * Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus restarts the game, F8 stops it and leaves no object,
+ * buffer or texture behind, leaving the world stops it, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal
  * close. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
  * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
@@ -80,11 +90,28 @@ public final class ScreenshotDirector {
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
+    private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
+    /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
+    private static final float START_YAW = 180f;
+    private static final int TICKS_TO_HOLD_STILL = 20;
+    /** Where {@code bridge/sample/main.tscn} puts the Slider when it comes to rest and the Spinner, in the game's units. */
+    private static final double[] SLIDER_REST = {1.5, 0.5, -5};
+    private static final double[] SPINNER = {0, 1.5, -5};
+
+    private record View(String shot, CameraType camera, float pitch) {
+    }
+
+    private static final List<View> OBJECT_VIEWS = List.of(new View("01_objects_first_person.png", CameraType.FIRST_PERSON, 0f),
+            new View("02_objects_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
+            new View("03_objects_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
+            // Tilted, not straight down: straight down, the objects five blocks ahead would be out of the picture.
+            new View("04_objects_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        STARTING_THE_GAME, GAME_STARTED, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE, REMOVING_THE_AUTOLOAD,
-        QUITTING, DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, TAKING_THE_OBJECT_PICTURES, LOOKING_AT_THE_SPHERE,
+        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
+        REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -93,6 +120,16 @@ public final class ScreenshotDirector {
     private static String pendingShot;
     /** {@link GamePlay#starts()} before a Play, so a restart is told from the game that already ran. */
     private static int startsBefore;
+    private static CameraType camera = CameraType.FIRST_PERSON;
+    private static float yaw = START_YAW;
+    private static float pitch;
+    private static int view;
+    private static boolean pendingPixel;
+    /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
+    private static int centrePixel;
+    private static int hiddenBox;
+    private static long heldChanges;
+    private static int ticksHeld;
 
     private ScreenshotDirector() {
     }
@@ -173,6 +210,12 @@ public final class ScreenshotDirector {
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    enter(Phase.WAITING_FOR_THE_FIRST_SCAN);
+                }
+            }
+            case WAITING_FOR_THE_FIRST_SCAN -> {
+                // The editor's first scan of the fresh project can end after its first picture, and Play does nothing until then.
+                if (ticksInPhase >= TICKS_FOR_THE_FIRST_SCAN) {
                     // Out before the Play, so the check sees the game hide it.
                     EditorMonitor.show(minecraft);
                     play(minecraft, GLFW.GLFW_KEY_F5);
@@ -188,7 +231,76 @@ public final class ScreenshotDirector {
                 if (minecraft.screen != null || EditorMonitor.inWorld(minecraft)) {
                     throw failed("The game started, but it left " + (minecraft.screen != null ? "the screen open" : "the monitor in the world"));
                 }
-                if (shotSaved("01_game_started_first_person.png")) {
+                enter(Phase.WAITING_FOR_THE_OBJECTS);
+            }
+            case WAITING_FOR_THE_OBJECTS -> {
+                GameObjects objects = GameObjectRenderer.objects();
+                if (waitUntil(objects.count() == 4 && objectAt(objects, SLIDER_REST) >= 0, "the sample's four objects, the Slider at rest")) {
+                    hiddenBox = hiddenObject(objects);
+                    if (hiddenBox < 0) {
+                        throw failed("None of the sample's objects is hidden");
+                    }
+                    view = 0;
+                    enter(Phase.TAKING_THE_OBJECT_PICTURES);
+                }
+            }
+            case TAKING_THE_OBJECT_PICTURES -> {
+                camera = OBJECT_VIEWS.get(view).camera();
+                pitch = OBJECT_VIEWS.get(view).pitch();
+                if (!shotSaved(OBJECT_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < OBJECT_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_OBJECT_PICTURES);
+                    return;
+                }
+                if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
+                    throw failed("The renderer holds no buffer or no texture for the sample's objects");
+                }
+                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                minecraft.options.hideGui = true;
+                camera = CameraType.FIRST_PERSON;
+                lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), objectAt(GameObjectRenderer.objects(), SPINNER)));
+                enter(Phase.LOOKING_AT_THE_SPHERE);
+            }
+            case LOOKING_AT_THE_SPHERE -> {
+                if (pixelRead()) {
+                    float hue = hue(centrePixel);
+                    if (hue < 200 || hue > 250) {
+                        throw failed("The Spinner's centre should be the sample's blue, hue 225, but it is %08x, hue %.0f".formatted(centrePixel, hue));
+                    }
+                    lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), hiddenBox));
+                    enter(Phase.LOOKING_AT_THE_HIDDEN_BOX);
+                }
+            }
+            case LOOKING_AT_THE_HIDDEN_BOX -> {
+                if (pixelRead()) {
+                    float hue = hue(centrePixel);
+                    if (hue >= 280 && hue <= 320) {
+                        throw failed("The hidden box is drawn: its centre is magenta, %08x".formatted(centrePixel));
+                    }
+                    LOGGER.info("[screenshots] The Spinner shows its blue and the hidden box is not drawn");
+                    minecraft.options.hideGui = false;
+                    yaw = START_YAW;
+                    pitch = 0f;
+                    minecraft.pauseGame(false);
+                    heldChanges = GameObjectRenderer.objects().transformChanges();
+                    ticksHeld = 0;
+                    enter(Phase.PAUSING);
+                }
+            }
+            case PAUSING -> {
+                long changes = GameObjectRenderer.objects().transformChanges();
+                ticksHeld = changes == heldChanges ? ticksHeld + 1 : 0;
+                heldChanges = changes;
+                if (waitUntil(ticksHeld >= TICKS_TO_HOLD_STILL, "the Spinner to stop in Minecraft's pause")) {
+                    minecraft.setScreen(null);
+                    enter(Phase.RESUMING);
+                }
+            }
+            case RESUMING -> {
+                if (waitUntil(GameObjectRenderer.objects().transformChanges() != heldChanges, "the Spinner to turn again after the pause")) {
+                    LOGGER.info("[screenshots] The game held still in Minecraft's pause and went on after it");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_RESTART);
                 }
@@ -216,8 +328,9 @@ public final class ScreenshotDirector {
                 }
             }
             case STOPPING -> {
-                if (waitUntil(!GamePlay.playing(), "F8 to stop the game")) {
-                    LOGGER.info("[screenshots] F8 stopped the game");
+                if (waitUntil(!GamePlay.playing() && GameObjectRenderer.objects().count() == 0 && GameObjectRenderer.openBuffers() == 0
+                        && GameObjectRenderer.openTextures() == 0, "F8 to stop the game and clear its objects")) {
+                    LOGGER.info("[screenshots] F8 stopped the game, and its objects, buffers and textures are gone");
                     // Focus stays open after a Stop, so the next F5 goes to the editor too.
                     play(minecraft, GLFW.GLFW_KEY_F5);
                     enter(Phase.STARTING_TO_LEAVE);
@@ -256,15 +369,41 @@ public final class ScreenshotDirector {
         }
     }
 
+    /** Holds the camera still for the whole run, so every picture and every Play's placement is the same from run to run. */
+    @SubscribeEvent
+    public static void onRenderFramePre(RenderFrameEvent.Pre event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!ENABLED || minecraft.player == null || phase.compareTo(Phase.SETTLING_IN_THE_WORLD) < 0 || phase == Phase.DONE) {
+            return;
+        }
+        minecraft.options.setCameraType(camera);
+        minecraft.player.setYRot(yaw);
+        minecraft.player.setXRot(pitch);
+        minecraft.player.yRotO = yaw;
+        minecraft.player.xRotO = pitch;
+        minecraft.player.yHeadRot = yaw;
+        minecraft.player.yHeadRotO = yaw;
+        minecraft.player.yBodyRot = yaw;
+        minecraft.player.yBodyRotO = yaw;
+    }
+
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || pendingShot == null) {
+        if (!ENABLED || (pendingShot == null && !pendingPixel)) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
-                message -> LOGGER.info("[screenshots] {}", message.getString()));
-        pendingShot = null;
+        if (pendingShot != null) {
+            Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
+                    message -> LOGGER.info("[screenshots] {}", message.getString()));
+            pendingShot = null;
+        }
+        if (pendingPixel) {
+            try (NativeImage image = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                centrePixel = image.getPixelRGBA(image.getWidth() / 2, image.getHeight() / 2);
+            }
+            pendingPixel = false;
+        }
     }
 
     /** Asks for a picture once the phase has settled, and tells when it is saved. */
@@ -273,6 +412,66 @@ public final class ScreenshotDirector {
             pendingShot = name;
         }
         return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
+    }
+
+    /** Asks for the window's centre pixel once the phase has settled, and tells when {@link #centrePixel} holds it. */
+    private static boolean pixelRead() {
+        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
+            pendingPixel = true;
+        }
+        return ticksInPhase > TICKS_BEFORE_THE_SHOT && !pendingPixel;
+    }
+
+    /** The hue of a pixel in degrees, or -1 for a pixel too grey to have one. */
+    private static float hue(int pixel) {
+        int red = pixel & 0xFF;
+        int green = pixel >> 8 & 0xFF;
+        int blue = pixel >> 16 & 0xFF;
+        int max = Math.max(red, Math.max(green, blue));
+        float range = max - Math.min(red, Math.min(green, blue));
+        if (range < max / 2f) {
+            return -1;
+        }
+        float sixths = max == red ? (green - blue) / range : max == green ? 2 + (blue - red) / range : 4 + (red - green) / range;
+        return (sixths * 60 + 360) % 360;
+    }
+
+    /** Turns the camera to look at {@code target} from the player's eyes. */
+    private static void lookAt(Minecraft minecraft, Vec3 target) {
+        minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
+        yaw = minecraft.player.getYRot();
+        pitch = minecraft.player.getXRot();
+    }
+
+    /** The live object whose origin is at {@code point} in the game, or -1. */
+    private static int objectAt(GameObjects objects, double[] point) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
+                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
+    }
+
+    private static int hiddenObject(GameObjects objects) {
+        return firstObject(objects, id -> !objects.visible(id));
+    }
+
+    /** The first live object that passes {@code test}, or -1. */
+    private static int firstObject(GameObjects objects, IntPredicate test) {
+        for (int id = 0; id < objects.capacity(); id++) {
+            if (objects.live(id) && test.test(id)) {
+                return id;
+            }
+        }
+        return -1;
+    }
+
+    /** Where in the world the game puts object {@code id}'s origin. */
+    private static Vec3 worldOrigin(GameObjects objects, int id) {
+        Placement placement = GamePlay.placement();
+        if (id < 0 || placement == null) {
+            throw failed("The game or the object to look at is gone");
+        }
+        double[] point = {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)};
+        placement.toWorld(point);
+        return new Vec3(point[0], point[1], point[2]);
     }
 
     /** Presses a key into the open Editor Screen, which hands it to Godot. */

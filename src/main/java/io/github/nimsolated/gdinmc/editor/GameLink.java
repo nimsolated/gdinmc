@@ -2,7 +2,9 @@ package io.github.nimsolated.gdinmc.editor;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -29,7 +31,7 @@ import org.slf4j.LoggerFactory;
  * live: a connection that arrives during a game is closed at once, which leaves Run Instance 2 and up out of Minecraft.
  *
  * <p>Its threads never call into Minecraft. They queue what happened, and the main thread takes it with {@link #drain}, so a restart's
- * end and start arrive in order.
+ * end and start arrive in order. What a game sends goes into that game's own {@link GameObjects.Inbox}, which the start hands over.
  */
 public final class GameLink implements AutoCloseable {
 
@@ -45,7 +47,8 @@ public final class GameLink implements AutoCloseable {
 
     /** Receives what happened on the game link, on the thread that drains it. */
     public interface GameSink {
-        void gameStarted();
+        /** {@code inbox} fills with what this game sends until it ends. */
+        void gameStarted(GameObjects.Inbox inbox);
 
         void gameEnded(String reason);
     }
@@ -53,7 +56,7 @@ public final class GameLink implements AutoCloseable {
     private sealed interface Event {
     }
 
-    private record Started() implements Event {
+    private record Started(GameObjects.Inbox inbox) implements Event {
     }
 
     private record Ended(String reason) implements Event {
@@ -80,7 +83,7 @@ public final class GameLink implements AutoCloseable {
     void drain(GameSink sink) {
         for (Event event = events.poll(); event != null; event = events.poll()) {
             switch (event) {
-                case Started started -> sink.gameStarted();
+                case Started(GameObjects.Inbox inbox) -> sink.gameStarted(inbox);
                 case Ended(String reason) -> sink.gameEnded(reason);
             }
         }
@@ -199,18 +202,37 @@ public final class GameLink implements AutoCloseable {
             EditorSession.closeQuietly(game);
         }
         LOGGER.info("A game connected");
-        events.add(new Started());
-        Thread reader = new Thread(() -> read(game), "GDinMC game reader");
+        GameObjects.Inbox inbox = new GameObjects.Inbox();
+        events.add(new Started(inbox));
+        Thread reader = new Thread(() -> read(game, inbox), "GDinMC game reader");
         reader.setDaemon(true);
         reader.start();
     }
 
-    private void read(SocketChannel game) {
+    private void read(SocketChannel game, GameObjects.Inbox inbox) {
         ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        // Grows to the largest message and stays, so the game's every-frame TRANSFORMS read into it without allocating.
+        ByteBuffer payload = ByteBuffer.allocate(0);
         String reason;
         try {
-            EditorSession.readFully(game, header);
-            reason = "The game sent message type %d, which this GDinMC does not read".formatted(header.get(Messages.LENGTH_BYTES));
+            while (true) {
+                EditorSession.readFully(game, header.clear());
+                int length = header.getInt(0);
+                if (length < 1 || length > GameMessages.MAX_MESSAGE_BYTES) {
+                    throw new ProtocolException("The game sent a message of %s bytes".formatted(Integer.toUnsignedString(length)));
+                }
+                if (payload.capacity() < length - 1) {
+                    payload = ByteBuffer.allocate(length - 1);
+                }
+                EditorSession.readFully(game, payload.clear().limit(length - 1));
+                payload.flip();
+                byte type = header.get(Messages.LENGTH_BYTES);
+                if (type == GameMessages.TRANSFORMS) {
+                    inbox.addTransforms(payload);
+                } else {
+                    inbox.add(GameMessages.decode(type, payload));
+                }
+            }
         } catch (EOFException e) {
             reason = "The game stopped";
         } catch (IOException e) {

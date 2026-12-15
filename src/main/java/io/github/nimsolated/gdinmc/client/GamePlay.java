@@ -3,6 +3,8 @@ package io.github.nimsolated.gdinmc.client;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.ResourceKey;
@@ -22,8 +24,8 @@ public final class GamePlay {
 
     private static final GameLink.GameSink SINK = new GameLink.GameSink() {
         @Override
-        public void gameStarted() {
-            started(Minecraft.getInstance());
+        public void gameStarted(GameObjects.Inbox inbox) {
+            started(Minecraft.getInstance(), inbox);
         }
 
         @Override
@@ -39,6 +41,8 @@ public final class GamePlay {
     /** Whether the game was last told to pause. A game starts running. */
     private static boolean paused;
     private static boolean hidesMonitor;
+    /** Where the game's space sits in the world, fixed at Play, or null while no game runs. */
+    private static @Nullable Placement placement;
     /** Games started since Minecraft started, so the test run can tell a restart from the game before. */
     private static int starts;
 
@@ -60,6 +64,10 @@ public final class GamePlay {
 
     static int starts() {
         return starts;
+    }
+
+    static @Nullable Placement placement() {
+        return placement;
     }
 
     @SubscribeEvent
@@ -97,7 +105,7 @@ public final class GamePlay {
         }
     }
 
-    private static void started(Minecraft minecraft) {
+    private static void started(Minecraft minecraft, GameObjects.Inbox inbox) {
         EditorSession session = EditorSessions.current();
         if (minecraft.player == null) {
             // Play pressed in the editor's own window while Minecraft shows its menus: no world to play in.
@@ -105,7 +113,11 @@ public final class GamePlay {
             return;
         }
         playingOn = session;
-        dimension = minecraft.player.level().dimension();
+        LocalPlayer player = minecraft.player;
+        dimension = player.level().dimension();
+        // Fixed at Play, so the game's objects stay put while the Owner walks among them.
+        placement = new Placement(player.getX(), player.getY(), player.getZ(), player.getYRot());
+        GameObjectRenderer.start(inbox, placement);
         paused = false;
         hidesMonitor = EditorMonitor.isOut();
         starts++;
@@ -119,5 +131,7 @@ public final class GamePlay {
         playingOn = null;
         dimension = null;
         hidesMonitor = false;
+        placement = null;
+        GameObjectRenderer.clear();
     }
 }

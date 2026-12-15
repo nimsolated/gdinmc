@@ -7,9 +7,28 @@ extends RefCounted
 const GAME_PROTOCOL_VERSION := 1
 const HEADER_BYTES := 5
 
+## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
+const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
+const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
+
 enum MessageType {
 	HELLO = 1,
+	MESH = 2,
+	TEXTURE = 3,
+	MATERIAL = 4,
+	OBJECT = 5,
+	# 6 and 7 are kept for SPRITE and INSTANCES.
+	FREE = 8,
+	TRANSFORMS = 9,
+	# 10 and 11 are kept for BLOCK_REGIONS and BODY.
 	WELCOME = 101,
+}
+
+enum FreeKind {
+	MESH = 1,
+	TEXTURE = 2,
+	MATERIAL = 3,
+	OBJECT = 4,
 }
 
 
@@ -24,6 +43,125 @@ static func encode_hello(token: String) -> PackedByteArray:
 	return message.data_array
 
 
+## [param surfaces] holds one array per surface in [method Mesh.surface_get_arrays]'s layout, with the vertex, normal, UV
+## and index arrays filled and the colour array null when the surface has none; an empty array is a surface sent empty.
+static func encode_mesh(id: int, surfaces: Array[Array]) -> PackedByteArray:
+	var message := _begin(MessageType.MESH)
+	message.put_u32(id)
+	message.put_u32(surfaces.size())
+	for surface in surfaces:
+		if surface.is_empty():
+			message.put_u32(0)
+			message.put_u32(0)
+			message.put_u8(0)
+			continue
+		var vertices: PackedVector3Array = surface[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = surface[Mesh.ARRAY_NORMAL]
+		var uvs: PackedVector2Array = surface[Mesh.ARRAY_TEX_UV]
+		var indices: PackedInt32Array = surface[Mesh.ARRAY_INDEX]
+		var colors: Variant = surface[Mesh.ARRAY_COLOR]
+		message.put_u32(vertices.size())
+		message.put_u32(indices.size())
+		message.put_u8(0 if colors == null else 1)
+		message.put_data(vertices.to_byte_array())
+		message.put_data(normals.to_byte_array())
+		message.put_data(uvs.to_byte_array())
+		if colors != null:
+			for color: Color in colors:
+				message.put_u8(color.r8)
+				message.put_u8(color.g8)
+				message.put_u8(color.b8)
+				message.put_u8(color.a8)
+		message.put_data(indices.to_byte_array())
+	return _end(message)
+
+
+## [param rgba] is [code]width * height * 4[/code] bytes, row 0 at the top.
+static func encode_texture(id: int, width: int, height: int, rgba: PackedByteArray) -> PackedByteArray:
+	var message := _begin(MessageType.TEXTURE)
+	message.put_u32(id)
+	message.put_u16(width)
+	message.put_u16(height)
+	message.put_data(rgba)
+	return _end(message)
+
+
+## Writes a whole MATERIAL message into [param bytes] in place, so polling a material allocates nothing.
+static func write_material(bytes: PackedByteArray, id: int, albedo: Color, texture_id: int, transparency: int,
+		alpha_threshold: float, cull: int, flags: int, uv_scale: Vector2, uv_offset: Vector2) -> void:
+	bytes.resize(MATERIAL_MESSAGE_BYTES)
+	bytes.encode_u32(0, MATERIAL_MESSAGE_BYTES - 4)
+	bytes[4] = MessageType.MATERIAL
+	bytes.encode_u32(5, id)
+	bytes.encode_float(9, albedo.r)
+	bytes.encode_float(13, albedo.g)
+	bytes.encode_float(17, albedo.b)
+	bytes.encode_float(21, albedo.a)
+	bytes.encode_s32(25, texture_id)
+	bytes[29] = transparency
+	bytes.encode_float(30, alpha_threshold)
+	bytes[34] = cull
+	bytes[35] = flags
+	bytes.encode_float(36, uv_scale.x)
+	bytes.encode_float(40, uv_scale.y)
+	bytes.encode_float(44, uv_offset.x)
+	bytes.encode_float(48, uv_offset.y)
+
+
+static func encode_object(id: int, mesh_id: int, visible: bool, material_ids: PackedInt32Array) -> PackedByteArray:
+	var message := _begin(MessageType.OBJECT)
+	message.put_u32(id)
+	message.put_32(mesh_id)
+	message.put_u8(1 if visible else 0)
+	message.put_u16(material_ids.size())
+	message.put_data(material_ids.to_byte_array())
+	return _end(message)
+
+
+static func encode_free(kind: FreeKind, id: int) -> PackedByteArray:
+	var message := _begin(MessageType.FREE)
+	message.put_u8(kind)
+	message.put_u32(id)
+	return _end(message)
+
+
+## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. put_data sends a
+## whole array, so it is exactly the message's size. Taken from [param pool], so a warm pool allocates nothing: a
+## PackedByteArray grows its buffer to the larger of the new size and 1.5 times the old buffer, and moves to a smaller one
+## only below a quarter of it (both measured in Godot 4.8). One array per power-of-two band of counts keeps every resize
+## inside those bounds, where one array for every count would move whenever the count dropped to a quarter.
+static func transforms_buffer(pool: Array[PackedByteArray], count: int) -> PackedByteArray:
+	var band := 0
+	while count >> (band + 1) > 0:
+		band += 1
+	while pool.size() <= band:
+		pool.append(PackedByteArray())
+	var bytes := pool[band]
+	bytes.resize(HEADER_BYTES + 4 + count * TRANSFORM_ENTRY_BYTES)
+	bytes.encode_u32(0, bytes.size() - 4)
+	bytes[4] = MessageType.TRANSFORMS
+	bytes.encode_u32(HEADER_BYTES, count)
+	return bytes
+
+
+## Entry [param index] of a [method transforms_buffer] message: [param transform]'s columns, then its origin.
+static func write_transform(bytes: PackedByteArray, index: int, id: int, transform: Transform3D) -> void:
+	var at := HEADER_BYTES + 4 + index * TRANSFORM_ENTRY_BYTES
+	bytes.encode_u32(at, id)
+	bytes.encode_float(at + 4, transform.basis.x.x)
+	bytes.encode_float(at + 8, transform.basis.x.y)
+	bytes.encode_float(at + 12, transform.basis.x.z)
+	bytes.encode_float(at + 16, transform.basis.y.x)
+	bytes.encode_float(at + 20, transform.basis.y.y)
+	bytes.encode_float(at + 24, transform.basis.y.z)
+	bytes.encode_float(at + 28, transform.basis.z.x)
+	bytes.encode_float(at + 32, transform.basis.z.y)
+	bytes.encode_float(at + 36, transform.basis.z.z)
+	bytes.encode_float(at + 40, transform.origin.x)
+	bytes.encode_float(at + 44, transform.origin.y)
+	bytes.encode_float(at + 48, transform.origin.z)
+
+
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
 ## it is malformed or of a type this game does not read.
 static func decode(message: PackedByteArray) -> Dictionary:
@@ -36,3 +174,17 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				return {}
 			return {&"type": type}
 	return {}
+
+
+static func _begin(type: MessageType) -> StreamPeerBuffer:
+	var message := StreamPeerBuffer.new()
+	message.put_u32(0)
+	message.put_u8(type)
+	return message
+
+
+## Writes the length once the payload is in, so the payload is never copied into a second array.
+static func _end(message: StreamPeerBuffer) -> PackedByteArray:
+	message.seek(0)
+	message.put_u32(message.get_size() - 4)
+	return message.data_array
