@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
+import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
@@ -56,10 +57,12 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor. The sample's four Game Objects arrive, one of them hidden, and the run takes their
- * pictures from four views once the Slider is at rest, finds the Spinner's blue at its centre and no magenta where the hidden box is.
- * Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus restarts the game, F8 stops it and leaves no object,
- * buffer or texture behind, leaving the world stops it, and the game's
+ * a game that closes the screen and hides the monitor. The sample's thirteen Game Objects arrive, one of them hidden: meshes, a CSG
+ * shape, a MultiMesh, a GridMap's two cells and two sprites. Once the Slider is at rest and the AnimatedSprite3D shows its second
+ * frame, the run takes their pictures from four views, finds the Spinner's blue at its centre and no magenta where the hidden box is.
+ * It finds the opaque box through the half-transparent one, the sprite's yellow centre, the world through the sprite's transparent
+ * corner, and the box with a ShaderMaterial white. Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus
+ * restarts the game, F8 stops it and leaves no object, buffer or texture behind, leaving the world stops it, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal
  * close. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
  * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
@@ -97,20 +100,29 @@ public final class ScreenshotDirector {
     /** Where {@code bridge/sample/main.tscn} puts the Slider when it comes to rest and the Spinner, in the game's units. */
     private static final double[] SLIDER_REST = {1.5, 0.5, -5};
     private static final double[] SPINNER = {0, 1.5, -5};
+    private static final int SAMPLE_OBJECTS = 13;
+    /** The rest of the sample's objects the run looks at, each where main.tscn puts it, in the game's units. */
+    private static final double[] SEE_THROUGH_BOX = {4.5, 0.5, -8};
+    private static final double[] SPRITE = {-2, 3, -9};
+    /** Inside the sprite's quad, near its top left corner, where its round texture has faded out. */
+    private static final double[] SPRITE_CORNER = {-2.4, 3.4, -9};
+    private static final double[] ANIMATED_SPRITE = {-5.5, 2.5, -9};
+    private static final double[] SHADER_BOX = {7, 0.5, -9};
 
     private record View(String shot, CameraType camera, float pitch) {
     }
 
-    private static final List<View> OBJECT_VIEWS = List.of(new View("01_objects_first_person.png", CameraType.FIRST_PERSON, 0f),
-            new View("02_objects_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
-            new View("03_objects_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
+    private static final List<View> OBJECT_VIEWS = List.of(new View("01_kinds_first_person.png", CameraType.FIRST_PERSON, 0f),
+            new View("02_kinds_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
+            new View("03_kinds_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
             // Tilted, not straight down: straight down, the objects five blocks ahead would be out of the picture.
-            new View("04_objects_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
+            new View("04_kinds_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, TAKING_THE_OBJECT_PICTURES, LOOKING_AT_THE_SPHERE,
-        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
+        LOOKING_AT_THE_HIDDEN_BOX, LOOKING_THROUGH_THE_SEE_THROUGH_BOX, LOOKING_AT_THE_SPRITE, LOOKING_AT_THE_SPRITE_CORNER,
+        LOOKING_AT_THE_SHADER_BOX, PAUSING, RESUMING, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
         REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
@@ -235,7 +247,8 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 GameObjects objects = GameObjectRenderer.objects();
-                if (waitUntil(objects.count() == 4 && objectAt(objects, SLIDER_REST) >= 0, "the sample's four objects, the Slider at rest")) {
+                if (waitUntil(objects.count() == SAMPLE_OBJECTS && objectAt(objects, SLIDER_REST) >= 0 && onItsSecondFrame(objects),
+                        "the sample's objects, the Slider at rest and the AnimatedSprite3D on its second frame")) {
                     hiddenBox = hiddenObject(objects);
                     if (hiddenBox < 0) {
                         throw failed("None of the sample's objects is hidden");
@@ -280,6 +293,54 @@ public final class ScreenshotDirector {
                         throw failed("The hidden box is drawn: its centre is magenta, %08x".formatted(centrePixel));
                     }
                     LOGGER.info("[screenshots] The Spinner shows its blue and the hidden box is not drawn");
+                    lookAt(minecraft, worldPoint(SEE_THROUGH_BOX));
+                    enter(Phase.LOOKING_THROUGH_THE_SEE_THROUGH_BOX);
+                }
+            }
+            case LOOKING_THROUGH_THE_SEE_THROUGH_BOX -> {
+                if (pixelRead()) {
+                    // Half red over the green box behind: 60, yellow. All red or all green would be 0 or 120.
+                    float hue = hue(centrePixel);
+                    if (hue < 30 || hue > 90) {
+                        throw failed("The green box should show through the half-transparent red one, a mix of hue 60, but the centre is "
+                                + "%08x, hue %.0f".formatted(centrePixel, hue));
+                    }
+                    lookAt(minecraft, worldPoint(SPRITE));
+                    enter(Phase.LOOKING_AT_THE_SPRITE);
+                }
+            }
+            case LOOKING_AT_THE_SPRITE -> {
+                if (pixelRead()) {
+                    float hue = hue(centrePixel);
+                    if (hue < 40 || hue > 80) {
+                        throw failed("The sprite's centre should be its yellow, hue 60, but it is %08x, hue %.0f".formatted(centrePixel, hue));
+                    }
+                    lookAt(minecraft, worldPoint(SPRITE_CORNER));
+                    enter(Phase.LOOKING_AT_THE_SPRITE_CORNER);
+                }
+            }
+            case LOOKING_AT_THE_SPRITE_CORNER -> {
+                if (pixelRead()) {
+                    // The sky is bluer than it is red; the faded corner's colour is red.
+                    if ((centrePixel >> 16 & 0xFF) <= (centrePixel & 0xFF)) {
+                        throw failed("The sprite's transparent corner should show the sky, but it is %08x".formatted(centrePixel));
+                    }
+                    lookAt(minecraft, worldPoint(SHADER_BOX));
+                    enter(Phase.LOOKING_AT_THE_SHADER_BOX);
+                }
+            }
+            case LOOKING_AT_THE_SHADER_BOX -> {
+                if (pixelRead()) {
+                    int red = centrePixel & 0xFF;
+                    int green = centrePixel >> 8 & 0xFF;
+                    int blue = centrePixel >> 16 & 0xFF;
+                    int least = Math.min(red, Math.min(green, blue));
+                    // Lit white is a light grey; the shader's own colour, which the mod does not run, is green.
+                    if (least < 100 || Math.max(red, Math.max(green, blue)) - least > 40) {
+                        throw failed("The box with a ShaderMaterial should be white, but it is %08x".formatted(centrePixel));
+                    }
+                    LOGGER.info("[screenshots] The green box shows through the red one, the sprite's corner is see-through and the shader "
+                            + "box is white");
                     minecraft.options.hideGui = false;
                     yaw = START_YAW;
                     pitch = 0f;
@@ -465,13 +526,28 @@ public final class ScreenshotDirector {
 
     /** Where in the world the game puts object {@code id}'s origin. */
     private static Vec3 worldOrigin(GameObjects objects, int id) {
-        Placement placement = GamePlay.placement();
-        if (id < 0 || placement == null) {
-            throw failed("The game or the object to look at is gone");
+        if (id < 0) {
+            throw failed("The object to look at is gone");
         }
-        double[] point = {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)};
+        return worldPoint(new double[] {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)});
+    }
+
+    /** Where in the world the game puts its point {@code gamePoint}. */
+    private static Vec3 worldPoint(double[] gamePoint) {
+        Placement placement = GamePlay.placement();
+        if (placement == null) {
+            throw failed("The game is gone");
+        }
+        double[] point = gamePoint.clone();
         placement.toWorld(point);
         return new Vec3(point[0], point[1], point[2]);
+    }
+
+    /** Whether the AnimatedSprite3D shows its second frame: the 64 pixel one, one block wide at the sample's pixel size. */
+    private static boolean onItsSecondFrame(GameObjects objects) {
+        int id = objectAt(objects, ANIMATED_SPRITE);
+        Sprite sprite = id >= 0 ? objects.sprite(id) : null;
+        return sprite != null && Math.abs(sprite.rect()[2] - 1f) < 1e-4f;
     }
 
     /** Presses a key into the open Editor Screen, which hands it to Godot. */

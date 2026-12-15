@@ -1,5 +1,6 @@
 extends GdUnitTestSuite
-## Godot's meshes, textures and materials come out as the wire wants them, under --headless as the Game Process runs.
+## Godot's meshes, textures, materials, sprites and MultiMeshes come out as the wire wants them, under --headless as the
+## Game Process runs.
 
 const ResourceEncoder := preload("res://addons/gdinmc_bridge/game/resource_encoder.gd")
 
@@ -79,3 +80,97 @@ func test_a_texture_too_big_shrinks_and_keeps_its_aspect() -> void:
 	var image := ResourceEncoder.texture_image(texture)
 	assert_int(image.get_width()).is_equal(2048)
 	assert_int(image.get_height()).is_equal(4)
+
+
+func test_a_sprite_frame_gives_its_quad_and_its_place_in_the_texture() -> void:
+	var sprite: Sprite3D = auto_free(Sprite3D.new())
+	sprite.texture = _gradient(64, 32)
+	sprite.hframes = 2
+	sprite.frame = 1
+	sprite.offset = Vector2(4, 2)
+	sprite.pixel_size = 0.5
+	sprite.flip_h = true
+	var bytes := PackedByteArray()
+	ResourceEncoder.write_sprite(bytes, 3, sprite, 7)
+	assert_int(bytes.size()).is_equal(46)
+	assert_int(bytes.decode_s32(9)).is_equal(7)
+	assert_int(bytes[13]).is_equal(Vector3.AXIS_Z)
+	# Frame 1 of 2 across is the texture's right 32 by 32 half, centred on the offset: from (4 - 16, 2 - 16) in pixels of 0.5.
+	assert_array(_floats(bytes, 14, 4)).is_equal([-6.0, -7.0, 16.0, 16.0])
+	# Flipped, the quad's left edge takes the frame's right edge: u from 1 back to 0.5.
+	assert_array(_floats(bytes, 30, 4)).is_equal([-0.5, 1.0, 1.0, 0.0])
+	sprite.centered = false
+	ResourceEncoder.write_sprite(bytes, 3, sprite, 7)
+	assert_array(_floats(bytes, 14, 2)).is_equal([2.0, 1.0])
+
+
+func test_an_atlas_frame_shows_its_region_and_keeps_a_top_margin_at_the_top() -> void:
+	var frame := AtlasTexture.new()
+	frame.atlas = _gradient(64, 32)
+	frame.region = Rect2(16, 0, 16, 16)
+	frame.margin = Rect2(0, 4, 0, 4)
+	var sprite: Sprite3D = auto_free(Sprite3D.new())
+	sprite.texture = frame
+	sprite.pixel_size = 1
+	var bytes := PackedByteArray()
+	ResourceEncoder.write_sprite(bytes, 0, sprite, 0)
+	assert_object(ResourceEncoder.sprite_texture(sprite)).is_same(frame.atlas)
+	# The frame is 16 by 20 with its 4 empty rows on top, so the region's 16 rows fill the quad's lower part.
+	assert_array(_floats(bytes, 14, 4)).is_equal([-8.0, -10.0, 16.0, 16.0])
+	assert_array(_floats(bytes, 30, 4)).is_equal([0.25, 0.5, 0.25, 0.0])
+
+
+func test_a_sprite_takes_its_look_from_its_flags() -> void:
+	var sprite: Sprite3D = auto_free(Sprite3D.new())
+	sprite.modulate = Color(1, 0.5, 0.25, 0.75)
+	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	var bytes := PackedByteArray()
+	ResourceEncoder.write_sprite_material(bytes, 2, sprite)
+	assert_float(bytes.decode_float(21)).is_equal(0.75)
+	assert_int(bytes[29]).is_equal(1)
+	assert_int(bytes[34]).is_equal(BaseMaterial3D.CULL_DISABLED)
+	# Nearest as set, and unshaded as a new Sprite3D is.
+	assert_int(bytes[35]).is_equal(1 | 8)
+	sprite.transparent = false
+	ResourceEncoder.write_sprite_material(bytes, 2, sprite)
+	assert_int(bytes[29]).is_equal(0)
+
+
+func test_instance_floats_hold_twelve_floats_an_instance_and_four_more_with_colours() -> void:
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.instance_count = 3
+	multimesh.buffer = _counted(3 * 12)
+	assert_int(ResourceEncoder.instance_floats(multimesh).size()).is_equal(3 * 12)
+	assert_int(ResourceEncoder.instance_flags(multimesh)).is_equal(0)
+	multimesh.instance_count = 0
+	multimesh.use_colors = true
+	multimesh.instance_count = 3
+	multimesh.buffer = _counted(3 * 16)
+	assert_int(ResourceEncoder.instance_floats(multimesh).size()).is_equal(3 * 16)
+	assert_int(ResourceEncoder.instance_flags(multimesh)).is_equal(1)
+	multimesh.visible_instance_count = 2
+	assert_array(ResourceEncoder.instance_floats(multimesh)).is_equal(_counted(2 * 16))
+
+
+func _gradient(width: int, height: int) -> GradientTexture2D:
+	var texture := GradientTexture2D.new()
+	texture.gradient = Gradient.new()
+	texture.width = width
+	texture.height = height
+	return texture
+
+
+func _floats(bytes: PackedByteArray, at: int, count: int) -> Array[float]:
+	var floats: Array[float] = []
+	for i in count:
+		floats.append(bytes.decode_float(at + i * 4))
+	return floats
+
+
+func _counted(count: int) -> PackedFloat32Array:
+	var floats := PackedFloat32Array()
+	for i in count:
+		floats.append(i)
+	return floats

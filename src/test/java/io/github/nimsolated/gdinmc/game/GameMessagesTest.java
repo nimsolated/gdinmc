@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameMessages.Instances;
 import io.github.nimsolated.gdinmc.game.GameMessages.Material;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
+import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.game.GameMessages.Texture;
 import io.github.nimsolated.gdinmc.protocol.Messages;
@@ -111,6 +113,49 @@ class GameMessagesTest {
     }
 
     @Test
+    void spriteMatchesTheExample() throws ProtocolException {
+        Sprite sprite = (Sprite) decode("sprite");
+        assertEquals(4, sprite.id());
+        assertEquals(1, sprite.texture());
+        assertEquals(2, sprite.axis());
+        assertArrayEquals(new float[] {-0.5f, -0.25f, 1, 0.5f}, sprite.rect());
+        assertArrayEquals(new float[] {-0.5f, 1, 1, 0}, sprite.uv());
+    }
+
+    @Test
+    void instancesMatchTheExampleWithTheirRowsTurnedToColumns() throws ProtocolException {
+        Instances instances = (Instances) decode("instances");
+        assertEquals(5, instances.id());
+        assertEquals(2, instances.count());
+        assertArrayEquals(new float[] {
+            1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, 3,
+            0, 0, -1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, instances.transforms());
+        assertArrayEquals(new float[] {1, 0, 0, 1, 1, 1, 1, 0.5f}, instances.colours());
+    }
+
+    @Test
+    void instancesSkipCustomData() throws ProtocolException {
+        // One unturned instance at (1, 2, 3), then 4 floats of custom data.
+        ByteBuffer payload = ByteBuffer.allocate(9 + 16 * 4).order(ByteOrder.LITTLE_ENDIAN).putInt(5).putInt(1)
+                .put((byte) GameMessages.INSTANCE_CUSTOM_DATA);
+        for (float value : new float[] {1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 9, 9, 9, 9}) {
+            payload.putFloat(value);
+        }
+        Instances instances = (Instances) GameMessages.decode(GameMessages.INSTANCES, payload.flip());
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, 3}, instances.transforms());
+        assertNull(instances.colours());
+    }
+
+    @Test
+    void aSpriteOffItsThreeAxesAndInstancesShortOfTheirCountAreRefused() {
+        ByteBuffer sprite = copy("sprite");
+        sprite.put(8, (byte) 3);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.SPRITE, sprite));
+        ByteBuffer instances = copy("instances");
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.INSTANCES, instances.limit(instances.limit() - 4)));
+    }
+
+    @Test
     void freeMatchesTheExample() throws ProtocolException {
         assertEquals(new Free(GameMessages.FREE_OBJECT, 7), decode("free"));
     }
@@ -166,7 +211,7 @@ class GameMessagesTest {
 
     @Test
     void anUnknownTypeAndASecondHelloAreRefused() {
-        assertThrows(ProtocolException.class, () -> GameMessages.decode((byte) 6, copy("free")));
+        assertThrows(ProtocolException.class, () -> GameMessages.decode((byte) 99, copy("free")));
         assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.HELLO, payload("hello")));
     }
 

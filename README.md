@@ -69,13 +69,17 @@ The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when 
 when you leave the world or change dimension. A Play during a game restarts it.
 
 The game's scene starts at the block you stand on when you press Play, turned so that Godot's -Z points the way you face, to the
-nearest quarter turn. One unit in Godot is one block. Minecraft draws the game's MeshInstance3D nodes with their meshes and their
-StandardMaterial3D colours and textures. Each object takes the block light and sky light at its centre. A ShaderMaterial draws
-white, and a skinned mesh draws in its rest pose. Alpha scissor and alpha hash cut out, but other transparent materials draw
-opaque for now. Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's
-UI. CSG, MultiMesh, GridMap and sprites come next: issue #63 tracks the rest of milestone 4.
+nearest quarter turn. One unit in Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D,
+GridMap, Sprite3D and AnimatedSprite3D nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites'
+frames. Each object takes the block light and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in
+its rest pose. Alpha scissor and alpha hash cut out, and other transparent materials blend. Water and stained glass behind a
+transparent object draw over it. A billboard sprite does not turn to face you. A MultiMesh shows the instances saved in the scene or
+written to its `buffer`, but one filled by script with `set_instance_transform` shows nothing, because Godot ignores that call in a
+game with no window. Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's UI. Issue #63 tracks the
+rest of milestone 4.
 
-Minecraft draws each Game Object on its own, so a game with thousands of objects lowers your frame rate.
+Minecraft draws each Game Object, GridMap cell and MultiMesh instance on its own, so a game with thousands of them lowers your
+frame rate.
 
 A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
 Minecraft: with Godot's Run Instances above 1, the other instances quit.
@@ -168,9 +172,10 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor. It waits for the sample scene's four Game Objects and takes their
-pictures from four views. It checks that the spinning sphere's blue shows at the window's centre and that the hidden box is not
-drawn. Minecraft's pause menu holds the sphere still, and it turns again after. `F5` in Focus restarts the game, `F8` stops it and
+starts a game that closes the screen and hides the monitor. It waits for the sample scene's thirteen Game Objects, with a mesh, a
+CSG shape, a MultiMesh, a GridMap and two sprites among them, and takes their pictures from four views. It checks the window's
+centre: the spinning sphere's blue, no hidden box, a green box through a half-transparent red one, a sprite's yellow centre and
+the sky through its transparent corner, and a box with a ShaderMaterial in white. Minecraft's pause menu holds the sphere still, and it turns again after. `F5` in Focus restarts the game, `F8` stops it and
 leaves no object, buffer or texture behind, leaving the world stops it, and `project.godot` holds no game autoload afterwards.
 Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 

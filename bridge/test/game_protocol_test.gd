@@ -59,6 +59,18 @@ func test_object_matches_the_example() -> void:
 	assert_array(GameProtocol.encode_object(7, 2, true, PackedInt32Array([3, -1]))).is_equal(_examples["object"])
 
 
+func test_sprite_matches_the_example() -> void:
+	var bytes := PackedByteArray()
+	GameProtocol.write_sprite(bytes, 4, 1, Vector3.AXIS_Z, Rect2(-0.5, -0.25, 1, 0.5), Vector2(-0.5, 1), Vector2(1, 0))
+	assert_array(bytes).is_equal(_examples["sprite"])
+
+
+func test_instances_match_the_example() -> void:
+	var floats := PackedFloat32Array([1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 1, 0, 0, 1,
+			0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 1, 1, 1, 0.5])
+	assert_array(GameProtocol.encode_instances(5, floats, 1)).is_equal(_examples["instances"])
+
+
 func test_free_matches_the_example() -> void:
 	assert_array(GameProtocol.encode_free(GameProtocol.FreeKind.OBJECT, 7)).is_equal(_examples["free"])
 
