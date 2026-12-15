@@ -130,7 +130,10 @@ public final class OwnerCollision {
             }
         }
         for (int i = 0; i < 3; i++) {
-            move[i] = end[i] - start[i];
+            double moved = end[i] - start[i];
+            // end - start rounds in the last bits, and vanilla takes any change in y for a landing, so an axis nothing pushed or
+            // carried keeps its move exactly.
+            move[i] = Math.abs(moved - own[i]) < Penetration.TOUCHING ? own[i] : moved;
             lead[i] = touchedRigid ? endWithoutRigid[i] - end[i] : 0;
         }
     }

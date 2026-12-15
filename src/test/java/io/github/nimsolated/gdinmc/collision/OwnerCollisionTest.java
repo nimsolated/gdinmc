@@ -83,6 +83,18 @@ class OwnerCollisionTest {
     }
 
     @Test
+    void anAxisNothingStopsKeepsItsMoveToTheLastBit() {
+        // Vanilla takes any change in a move's y, however small, for a landing, and stops the fall.
+        double fall = GRAVITY * 0.98;
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.5f, 0), box(2, 1, 2));
+        assertArrayEquals(new double[] {0.1, fall, 0.2}, tick(owner(0, 4, 0), 0.1, fall, 0.2), 0);
+        body(1, OwnerCollision.OWNER_LAYER, 0, at(5.5f, 5, 0), box(0.2f, 4, 4));
+        double[] move = tick(owner(5, 4, 0), 0.3, fall, 0);
+        assertEquals(fall, move[1], 0, "falling along the wall");
+        assertTrue(move[0] < 0.3, "the wall cuts the move into it");
+    }
+
+    @Test
     void aMoveLongerThanOneSubstepDoesNotPassAThinWall() {
         body(0, OwnerCollision.OWNER_LAYER, 0, at(1, 1, 0), box(0.05f, 4, 4));
         assertArrayEquals(new double[] {0.975 - 0.3, 0, 0}, tick(owner(0, 0, 0), 2, 0, 0), CLOSE);
@@ -126,7 +138,8 @@ class OwnerCollisionTest {
         body(3, OwnerCollision.OWNER_LAYER, 0, NOT_MOVED, new BodyShape(GameMessages.SHAPE_PLANE, NOT_MOVED, new float[] {0, 1, 0, 0}));
         // The triangle floor rises and drops, so the box walks into its edge, steps onto it and rides it.
         float[] platform = at(1, 0, 1);
-        double[] box = owner(0.5, 0, 0.5);
+        double[] start = owner(0.5, 0, 0.5);
+        double[] box = start.clone();
         double[] move = new double[3];
         com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         long before = 0;
@@ -138,13 +151,19 @@ class OwnerCollisionTest {
             platform[10] = (i % 40) * 0.01f;
             objects.applyTransform(0, platform, 0);
             collision.update(objects);
-            // Round and round a circle 3 blocks wide, through the bodies.
-            move[0] = Math.cos(i * 0.1) * 0.3;
+            // Round a circle 3 blocks wide, through the bodies. Each lap starts again from the same spot, because the box stuck in a
+            // corner shifts the rest of its lap away from them.
+            int step = i % 63;
+            if (step == 0) {
+                System.arraycopy(start, 0, box, 0, 6);
+            }
+            move[0] = Math.cos(step * 0.1) * 0.3;
             move[1] = GRAVITY;
-            move[2] = Math.sin(i * 0.1) * 0.3;
+            move[2] = Math.sin(step * 0.1) * 0.3;
             double x = move[0];
+            double z = move[2];
             collision.adjust(box, move);
-            if (i >= 300 && move[0] != x) {
+            if (i >= 300 && (move[0] != x || move[2] != z)) {
                 pushedAside++;
             }
             moveBy(box, move);
