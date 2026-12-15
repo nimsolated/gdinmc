@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Starts the Editor Process. The mod never stops it: the player closes Godot, so no unsaved work is lost. */
 public final class GodotLauncher {
@@ -25,7 +26,8 @@ public final class GodotLauncher {
         return command;
     }
 
-    static Process launch(Path godotExecutable, Path project, int port, String token, Path logFile, boolean testRun) throws IOException {
+    static Process launch(Path godotExecutable, Path project, int port, int gamePort, String token, Path logFile, boolean testRun)
+            throws IOException {
         Files.createDirectories(logFile.getParent());
         List<String> command = command(godotExecutable, project, System.getProperty("os.name"));
         String renderer = System.getProperty("gdinmc.testRenderer", "");
@@ -37,11 +39,17 @@ public final class GodotLauncher {
                 .directory(project.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile());
-        builder.environment().put("GDINMC_PORT", Integer.toString(port));
-        builder.environment().put("GDINMC_TOKEN", token);
-        if (testRun) {
-            builder.environment().put("GDINMC_TEST", "1");
-        }
+        putConnection(builder.environment(), port, gamePort, token, testRun);
         return builder.start();
+    }
+
+    /** The Game Processes the editor starts inherit its environment, so they find the game link's port and the token here too. */
+    static void putConnection(Map<String, String> environment, int port, int gamePort, String token, boolean testRun) {
+        environment.put("GDINMC_PORT", Integer.toString(port));
+        environment.put("GDINMC_GAME_PORT", Integer.toString(gamePort));
+        environment.put("GDINMC_TOKEN", token);
+        if (testRun) {
+            environment.put("GDINMC_TEST", "1");
+        }
     }
 }

@@ -49,6 +49,36 @@ class ProjectGodotFileTest {
     }
 
     @Test
+    void theBridgesAutoloadAndItsEmptySectionGo() {
+        String before = "[application]\r\n\r\nconfig/name=\"Game\"\r\n\r\n";
+        String after = "[editor_plugins]\r\n\r\nenabled=PackedStringArray(\"" + BRIDGE + "\")\r\n";
+        String autoload = "[autoload]\r\n\r\nGDinMCGame=\"*res://addons/gdinmc_bridge/game/gdinmc_game.gd\"\r\n\r\n";
+        assertEquals(before + after, ProjectGodotFile.withoutBridgeAutoload(before + autoload + after));
+    }
+
+    @Test
+    void aLastAutoloadSectionGoesAndTheFileStillEndsInANewline() {
+        assertEquals("config_version=5\n", ProjectGodotFile.withoutBridgeAutoload(
+                "config_version=5\n\n[autoload]\n\nGDinMCGame=\"*res://addons/gdinmc_bridge/game/gdinmc_game.gd\"\n"));
+        assertEquals("config_version=5\n", ProjectGodotFile.withoutBridgeAutoload(
+                "config_version=5\n[autoload]\nGDinMCGame=\"*res://addons/gdinmc_bridge/game/gdinmc_game.gd\"\n"));
+    }
+
+    @Test
+    void otherAutoloadsStay() {
+        assertEquals("[autoload]\n\nScore=\"*res://score.gd\"\n\n[x]\n", ProjectGodotFile.withoutBridgeAutoload(
+                "[autoload]\n\nScore=\"*res://score.gd\"\nGDinMCGame=\"*res://addons/gdinmc_bridge/game/gdinmc_game.gd\"\n\n[x]\n"));
+    }
+
+    @Test
+    void aFileWithoutTheBridgesAutoloadIsLeftAsItIs() {
+        String text = "[autoload]\n\nScore=\"*res://score.gd\"\n";
+        assertSame(text, ProjectGodotFile.withoutBridgeAutoload(text));
+        String none = "config_version=5\n";
+        assertSame(none, ProjectGodotFile.withoutBridgeAutoload(none));
+    }
+
+    @Test
     void theNameComesFromTheApplicationSection() {
         assertEquals("Nimmy \"at\" Home", ProjectGodotFile.name("[x]\nconfig/name=\"No\"\n[application]\nconfig/name=\"Nimmy \\\"at\\\" Home\"\n"));
         assertNull(ProjectGodotFile.name("config_version=5\n"));

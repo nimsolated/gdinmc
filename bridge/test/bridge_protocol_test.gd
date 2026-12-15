@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(4)
+	assert_int(hello[&"version"]).is_equal(5)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -94,3 +94,10 @@ func test_a_broken_stream_is_refused() -> void:
 	assert_int(BridgeProtocol.complete_message_size(PackedByteArray([0, 0, 0, 0, 7]), 1024)).is_equal(-1)
 	assert_dict(BridgeProtocol.decode(PackedByteArray([2, 0, 0, 0, 101, 0]))).is_empty()
 	assert_dict(BridgeProtocol.decode(_examples["frame"].slice(0, 13))).is_empty()
+
+
+func test_game_control_matches_the_examples() -> void:
+	assert_dict(BridgeProtocol.decode(_examples["stop_game"])).is_equal({&"type": BridgeProtocol.MessageType.STOP_GAME})
+	assert_dict(BridgeProtocol.decode(_examples["game_suspend"])).is_equal({
+		&"type": BridgeProtocol.MessageType.GAME_SUSPEND, &"suspended": true,
+	})

@@ -90,9 +90,9 @@ public final class EditorMonitor {
         return PLACEMENT.anchorYaw();
     }
 
-    /** Whether the panel is in the world: out, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */
+    /** Whether the panel is in the world: out, not hidden by a game, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */
     static boolean inWorld(Minecraft minecraft) {
-        return out && EditorSessions.current() != null && minecraft.player != null
+        return out && !GamePlay.hidesMonitor() && EditorSessions.current() != null && minecraft.player != null
                 && (minecraft.screen == null || minecraft.screen.getClass() != EditorScreen.class);
     }
 
@@ -111,7 +111,9 @@ public final class EditorMonitor {
             if (minecraft.screen != null || minecraft.level == null) {
                 continue;
             }
-            if (out) {
+            if (GamePlay.hidesMonitor()) {
+                GamePlay.showMonitor();
+            } else if (out) {
                 out = false;
             } else if (EditorSessions.running()) {
                 show(minecraft);

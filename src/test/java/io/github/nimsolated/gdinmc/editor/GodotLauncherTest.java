@@ -3,7 +3,9 @@ package io.github.nimsolated.gdinmc.editor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class GodotLauncherTest {
@@ -16,6 +18,13 @@ class GodotLauncherTest {
     void godotRunsOnX11OnLinux() {
         assertEquals(List.of("godot", "-e", "--path", "project", "--single-window", "--display-driver", "x11"),
                 GodotLauncher.command(GODOT, PROJECT, "Linux"));
+    }
+
+    @Test
+    void theEditorAndItsGamesGetBothPortsAndTheToken() {
+        Map<String, String> environment = new HashMap<>();
+        GodotLauncher.putConnection(environment, 4000, 4001, "abc", false);
+        assertEquals(Map.of("GDINMC_PORT", "4000", "GDINMC_GAME_PORT", "4001", "GDINMC_TOKEN", "abc"), environment);
     }
 
     @Test

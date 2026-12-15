@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 4;
+    public static final int PROTOCOL_VERSION = 5;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -37,6 +37,10 @@ public final class Messages {
     public static final byte QUIT_REQUEST = 108;
     /** The divisor of each side of the frames that follow: 1 for full size, 2 for half. */
     public static final byte PICTURE_SCALE = 109;
+    /** Asks the editor to stop the running game, as its Stop button would. */
+    public static final byte STOP_GAME = 110;
+    /** Whether the running game is paused with the world: 1 to pause, 0 to go on. */
+    public static final byte GAME_SUSPEND = 111;
 
     /** Godot's last DisplayServer.CursorShape, CURSOR_HELP. */
     public static final int MAX_CURSOR_SHAPE = 16;
@@ -126,6 +130,14 @@ public final class Messages {
 
     public static ByteBuffer encodePictureScale(int divisor) {
         return message(PICTURE_SCALE, 1).put((byte) divisor).flip();
+    }
+
+    public static ByteBuffer encodeStopGame() {
+        return message(STOP_GAME, 0).flip();
+    }
+
+    public static ByteBuffer encodeGameSuspend(boolean suspended) {
+        return message(GAME_SUSPEND, 1).put((byte) (suspended ? 1 : 0)).flip();
     }
 
     public static ByteBuffer encodeMouseRelative(MouseRelative motion) {

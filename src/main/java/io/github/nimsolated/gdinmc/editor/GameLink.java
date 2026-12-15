@@ -1,0 +1,230 @@
+package io.github.nimsolated.gdinmc.editor;
+
+import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.protocol.Messages;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Iterator;
+import java.util.Objects;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The game link: the loopback connection from the Game Process that Play in the editor starts. Every Play starts a new Game Process,
+ * so the port stays open for the whole editor session, and the Game Process finds it in {@code GDINMC_GAME_PORT}. At most one game is
+ * live: a connection that arrives during a game is closed at once, which leaves Run Instance 2 and up out of Minecraft.
+ *
+ * <p>Its threads never call into Minecraft. They queue what happened, and the main thread takes it with {@link #drain}, so a restart's
+ * end and start arrive in order.
+ */
+public final class GameLink implements AutoCloseable {
+
+    private static final long ACCEPT_POLL_MILLIS = 100;
+    private static final byte[] IPV4_LOOPBACK = {127, 0, 0, 1};
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(GameLink.class);
+
+    private final String token;
+    private final ServerSocketChannel server;
+    private final Queue<Event> events = new ConcurrentLinkedQueue<>();
+    private volatile @Nullable SocketChannel live;
+
+    /** Receives what happened on the game link, on the thread that drains it. */
+    public interface GameSink {
+        void gameStarted();
+
+        void gameEnded(String reason);
+    }
+
+    private sealed interface Event {
+    }
+
+    private record Started() implements Event {
+    }
+
+    private record Ended(String reason) implements Event {
+    }
+
+    GameLink(String token) throws IOException {
+        this.token = token;
+        // The Game Process dials 127.0.0.1, as the Bridge does.
+        server = ServerSocketChannel.open().bind(new InetSocketAddress(InetAddress.getByAddress(IPV4_LOOPBACK), 0));
+        server.configureBlocking(false);
+    }
+
+    int port() {
+        return ((InetSocketAddress) server.socket().getLocalSocketAddress()).getPort();
+    }
+
+    void start() {
+        Thread acceptor = new Thread(this::accept, "GDinMC game connection");
+        acceptor.setDaemon(true);
+        acceptor.start();
+    }
+
+    /** Hands what happened since the last call to the sink, oldest first. */
+    void drain(GameSink sink) {
+        for (Event event = events.poll(); event != null; event = events.poll()) {
+            switch (event) {
+                case Started started -> sink.gameStarted();
+                case Ended(String reason) -> sink.gameEnded(reason);
+            }
+        }
+    }
+
+    /** Stops listening and drops the live game, which quits when it sees the link go. */
+    @Override
+    public void close() {
+        // Before the live game, so a game the acceptor takes in now finds the port closed and drops itself.
+        EditorSession.closeQuietly(server);
+        EditorSession.closeQuietly(live);
+    }
+
+    private void accept() {
+        try (Selector selector = Selector.open()) {
+            server.register(selector, SelectionKey.OP_ACCEPT);
+            try {
+                while (server.isOpen()) {
+                    selector.select(ACCEPT_POLL_MILLIS);
+                    SocketChannel game = null;
+                    Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
+                    while (game == null && keys.hasNext()) {
+                        SelectionKey key = keys.next();
+                        keys.remove();
+                        if (!key.isValid()) {
+                            continue;
+                        }
+                        if (key.channel() == server) {
+                            welcomeOrClose(server.accept(), selector);
+                        } else {
+                            game = gameOnceItsHelloArrives(key);
+                        }
+                    }
+                    if (game != null) {
+                        // Outside the key loop, as it adds keys: this deregisters the game's cancelled key, so it may block again.
+                        selector.selectNow();
+                        startGame(game);
+                    }
+                }
+            } finally {
+                for (SelectionKey key : selector.keys()) {
+                    if (key.channel() != server) {
+                        EditorSession.closeQuietly(key.channel());
+                    }
+                }
+            }
+        } catch (IOException e) {
+            if (server.isOpen()) {
+                LOGGER.warn("The game link stopped listening", e);
+            }
+        }
+    }
+
+    private void welcomeOrClose(@Nullable SocketChannel candidate, Selector selector) throws IOException {
+        if (candidate == null) {
+            return;
+        }
+        // shortcut: a game that connects before the old game's end is read is refused, and it quits. Godot kills the old
+        // game before it starts a new one, so this needs a stalled reader; end the old game here if a restart shows nothing.
+        if (live != null) {
+            EditorSession.closeQuietly(candidate);
+            return;
+        }
+        candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ, new PendingHello(GameMessages.HELLO));
+    }
+
+    /** The connection, once its whole HELLO carries the session token and this protocol. Null while it is still arriving or after a refusal. */
+    private @Nullable SocketChannel gameOnceItsHelloArrives(SelectionKey key) {
+        SocketChannel candidate = (SocketChannel) key.channel();
+        Hello hello;
+        try {
+            ByteBuffer payload = ((PendingHello) key.attachment()).readFrom(candidate);
+            if (payload == null) {
+                return null;
+            }
+            hello = GameMessages.decodeHello(payload);
+        } catch (IOException e) {
+            refuse(candidate);
+            return null;
+        }
+        if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), hello.token().getBytes(StandardCharsets.UTF_8))) {
+            refuse(candidate);
+            return null;
+        }
+        if (hello.protocolVersion() != GameMessages.GAME_PROTOCOL_VERSION) {
+            LOGGER.warn("Refused a game that speaks game protocol {}, this GDinMC speaks {}", hello.protocolVersion(),
+                    GameMessages.GAME_PROTOCOL_VERSION);
+            EditorSession.closeQuietly(candidate);
+            return null;
+        }
+        // Two instances of one Play can both get here; the second is left out.
+        if (live != null) {
+            EditorSession.closeQuietly(candidate);
+            return null;
+        }
+        key.cancel();
+        return candidate;
+    }
+
+    private void startGame(SocketChannel game) {
+        try {
+            game.configureBlocking(true);
+            game.socket().setTcpNoDelay(true);
+            ByteBuffer welcome = GameMessages.encodeWelcome();
+            while (welcome.hasRemaining()) {
+                game.write(welcome);
+            }
+        } catch (IOException e) {
+            LOGGER.warn("A game connected but could not be welcomed", e);
+            EditorSession.closeQuietly(game);
+            return;
+        }
+        live = game;
+        if (!server.isOpen()) {
+            // close() ran while this game was being welcomed and did not see it.
+            EditorSession.closeQuietly(game);
+        }
+        LOGGER.info("A game connected");
+        events.add(new Started());
+        Thread reader = new Thread(() -> read(game), "GDinMC game reader");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private void read(SocketChannel game) {
+        ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        String reason;
+        try {
+            EditorSession.readFully(game, header);
+            reason = "The game sent message type %d, which this GDinMC does not read".formatted(header.get(Messages.LENGTH_BYTES));
+        } catch (EOFException e) {
+            reason = "The game stopped";
+        } catch (IOException e) {
+            reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+        }
+        EditorSession.closeQuietly(game);
+        LOGGER.info("The game ended: {}", reason);
+        // Before the slot frees, so a next game's start queues after this end.
+        events.add(new Ended(reason));
+        live = null;
+    }
+
+    private static void refuse(SocketChannel candidate) {
+        LOGGER.warn("Refused a connection to the GDinMC game port that did not carry the session token");
+        EditorSession.closeQuietly(candidate);
+    }
+}

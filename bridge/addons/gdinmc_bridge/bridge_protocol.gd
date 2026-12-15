@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: the Bridge is copied into players' projects and must not add global names there.
 
-const PROTOCOL_VERSION := 4
+const PROTOCOL_VERSION := 5
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -26,6 +26,10 @@ enum MessageType {
 	QUIT_REQUEST = 108,
 	## The divisor of each side of the frames that follow: 1 for full size, 2 for half.
 	PICTURE_SCALE = 109,
+	## Minecraft ends the game the editor is running, as Godot's Stop button does.
+	STOP_GAME = 110,
+	## Minecraft paused or resumed: the running game pauses with the world.
+	GAME_SUSPEND = 111,
 }
 
 
@@ -102,7 +106,7 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != FRAME_HEADER_BYTES + width * height * 4:
 				return {}
 			return {&"type": type, &"size": Vector2i(width, height), &"pixels": message.slice(FRAME_HEADER_BYTES)}
-		MessageType.FRAME_CREDIT, MessageType.QUIT_REQUEST:
+		MessageType.FRAME_CREDIT, MessageType.QUIT_REQUEST, MessageType.STOP_GAME:
 			if message.size() != HEADER_BYTES:
 				return {}
 			return {&"type": type}
@@ -156,6 +160,10 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != HEADER_BYTES + 1:
 				return {}
 			return {&"type": type, &"divisor": reader.get_u8()}
+		MessageType.GAME_SUSPEND:
+			if message.size() != HEADER_BYTES + 1:
+				return {}
+			return {&"type": type, &"suspended": reader.get_u8() != 0}
 	return {}
 
 
