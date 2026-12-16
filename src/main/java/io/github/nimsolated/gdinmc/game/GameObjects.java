@@ -47,6 +47,7 @@ public final class GameObjects {
     private @Nullable Body[] bodies = new Body[FIRST_CAPACITY];
     private float[] transforms = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
     private int[] light = new int[FIRST_CAPACITY];
+    private boolean[] behindTranslucent = new boolean[FIRST_CAPACITY];
     /** Per object, its sprite frame, or null for an object that draws a mesh. */
     private @Nullable Sprite[] sprites = new Sprite[FIRST_CAPACITY];
     /** Per sprite, where its unit quad lies in its own space, in a transform's order. */
@@ -137,6 +138,15 @@ public final class GameObjects {
 
     public void setLight(int id, int packed) {
         light[id] = packed;
+    }
+
+    /** Whether the renderer last found water, stained glass or another translucent block between the camera and the object. */
+    public boolean behindTranslucent(int id) {
+        return behindTranslucent[id];
+    }
+
+    public void setBehindTranslucent(int id, boolean behind) {
+        behindTranslucent[id] = behind;
     }
 
     /**
@@ -246,6 +256,7 @@ public final class GameObjects {
             live[id] = true;
             placed[id] = false;
             light[id] = -1;
+            behindTranslucent[id] = false;
             sprites[id] = null;
             instances[id] = null;
             count++;
@@ -379,6 +390,7 @@ public final class GameObjects {
         bodies = Arrays.copyOf(bodies, capacity);
         transforms = Arrays.copyOf(transforms, capacity * GameMessages.TRANSFORM_FLOATS);
         light = Arrays.copyOf(light, capacity);
+        behindTranslucent = Arrays.copyOf(behindTranslucent, capacity);
         sprites = Arrays.copyOf(sprites, capacity);
         quads = Arrays.copyOf(quads, capacity * GameMessages.TRANSFORM_FLOATS);
         instances = Arrays.copyOf(instances, capacity);

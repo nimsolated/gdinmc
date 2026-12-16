@@ -56,7 +56,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. It takes pictures of the MultiMesh InstanceRow and the GridMap beside it from four views, then looks at
+ * the sample's 41 Game Objects. It takes pictures of the MultiMesh InstanceRow and the GridMap beside it from four views, then looks at
  * the row's last instance: its centre shows the instance's blue, and the frame drew more instances than it made draw calls. F8 in Focus
  * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the
  * run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work
@@ -83,7 +83,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 41;
     /** Where main.tscn puts the middle of the MultiMesh InstanceRow and the centre of its last instance, blue, in the game's units. */
     private static final double[] INSTANCE_ROW = {-5.5, 0.25, -9};
     private static final double[] LAST_INSTANCE = {-4.9, 0.25, -9};

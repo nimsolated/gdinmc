@@ -4,8 +4,10 @@
   "package": "io.github.nimsolated.gdinmc.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "ClientLevelMixin",
     "EntityCollideMixin",
-    "KeyboardHandlerMixin"
+    "KeyboardHandlerMixin",
+    "PlayerEdgeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

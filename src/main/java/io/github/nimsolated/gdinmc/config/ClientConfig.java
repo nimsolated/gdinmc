@@ -14,6 +14,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.DoubleValue MONITOR_DISTANCE;
     public static final ModConfigSpec.BooleanValue SHOW_OTHER_MONITORS;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ALLOWED_VIEWERS;
+    public static final ModConfigSpec.BooleanValue ALLOW_TEAM_VIEWERS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -28,9 +29,14 @@ public final class ClientConfig {
         SHOW_OTHER_MONITORS = builder.comment("Whether you see other players' Editor Monitors. Off, the server sends you none of them.")
                 .define("showOtherMonitors", true);
         // A new entry starts blank, and the screen keeps Done off until it is a valid name.
-        ALLOWED_VIEWERS = builder.comment("The players who may see your Editor Monitor while Watching is on. Empty lets everyone near you.")
+        ALLOWED_VIEWERS = builder.comment("The players who may see your Editor Monitor while Watching is on. Empty lets everyone near you, "
+                        + "unless you let your team watch.")
                 .defineList(List.of("allowedViewers"), List::of, () -> "", WatchRules::isPlayerName,
                         ModConfigSpec.Range.of(0, WatchRules.MAX_ALLOWED_VIEWERS));
+        ALLOW_TEAM_VIEWERS = builder.comment("Whether the players on your scoreboard team may see your Editor Monitor while Watching is "
+                        + "on, beside the players listed. A server with an older GDinMC knows no teams, so there only the players listed "
+                        + "may.")
+                .define("allowTeamViewers", false);
         SPEC = builder.build();
     }
 
