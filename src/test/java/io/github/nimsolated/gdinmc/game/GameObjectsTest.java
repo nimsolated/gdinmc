@@ -192,6 +192,81 @@ class GameObjectsTest {
     }
 
     @Test
+    void theNewestPointsWinAndPlaceTheMeshWithoutItsTransform() throws ProtocolException {
+        inbox.add(TRIANGLE);
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        inbox.addTransforms(transforms(2, 100, 0, 0));
+        inbox.addPoints(points(2, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+        inbox.addPoints(points(2, 5, 0, 0, 6, 0, 0, 5, 2, 0));
+        replay();
+        assertEquals(3, objects.pointCount(2));
+        assertArrayEquals(new float[] {5, 0, 0, 6, 0, 0, 5, 2, 0}, objects.points(2));
+        assertTrue(objects.takePointsMoved(2));
+        assertFalse(objects.takePointsMoved(2), "Taking the change clears it");
+        float[] placed = new float[GameMessages.TRANSFORM_FLOATS];
+        objects.placement(2, -1, AHEAD, placed);
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, placed, "The points are in the game's space already");
+        double[] box = new double[6];
+        objects.bounds(2, box);
+        assertArrayEquals(new double[] {5, 0, 0, 6, 2, 0}, box);
+
+        replay();
+        assertFalse(objects.takePointsMoved(2), "A frame with no POINTS keeps the last ones");
+        assertEquals(3, objects.pointCount(2));
+    }
+
+    @Test
+    void pointsFromBeforeAnObjectsObjectOrFreeAndPointsOfTheWrongCountAreDropped() throws ProtocolException {
+        inbox.add(TRIANGLE);
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        inbox.addPoints(points(2, 0, 0, 0, 1, 0, 0));
+        replay();
+        assertEquals(0, objects.pointCount(2), "Two points for a three vertex surface");
+
+        inbox.addPoints(points(2, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+        inbox.add(new GameObject(2, -1, true, new int[0]));
+        replay();
+        assertEquals(0, objects.pointCount(2), "The points came before the OBJECT that took the mesh away");
+
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        inbox.addPoints(points(2, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+        inbox.add(new Free(GameMessages.FREE_OBJECT, 2));
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        replay();
+        assertEquals(0, objects.pointCount(2), "The points were for the object freed before this one");
+
+        inbox.addPoints(points(2, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+        replay();
+        inbox.add(new GameObject(2, 0, false, new int[0]));
+        replay();
+        assertEquals(3, objects.pointCount(2), "An OBJECT that keeps the mesh keeps the points");
+        inbox.add(new Free(GameMessages.FREE_OBJECT, 2));
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        replay();
+        assertEquals(0, objects.pointCount(2), "A new object at the id starts with none");
+    }
+
+    @Test
+    void normalsComeFromThePositionsAndADegenerateVertexKeepsItsOwn() {
+        // Two counter-clockwise triangles seen from +Y, then a third vertex of nothing but a triangle with no area.
+        float[] positions = {0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 5, 5, 5};
+        int[] indices = {0, 1, 2, 0, 2, 3, 4, 4, 4};
+        float[] fallback = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0};
+        float[] out = new float[15];
+        GameObjects.normals(positions, 5, indices, fallback, out);
+        assertArrayEquals(new float[] {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0}, out);
+
+        // Vertex 3 moved to (0, -1, 0): the second face's normal is (1, 0, -1) with its larger area, and the two vertices both faces
+        // share sum them, each face by its area.
+        positions[9] = 0;
+        positions[10] = -1;
+        GameObjects.normals(positions, 5, indices, fallback, out);
+        float third = (float) Math.sqrt(1 / 3.0);
+        float half = (float) Math.sqrt(0.5);
+        assertArrayEquals(new float[] {third, third, -third, 0, 1, 0, third, third, -third, half, 0, -half, 1, 0, 0}, out, 1e-6f);
+    }
+
+    @Test
     void aSpriteLaysItsQuadOnItsAxisAndForgetsItWhenFreed() throws ProtocolException {
         inbox.add(new GameObject(2, -1, true, new int[] {0}));
         inbox.addTransforms(transforms(2, 10, 0, 0));
@@ -280,6 +355,15 @@ class GameObjectsTest {
 
     private void replay() {
         inbox.replay(objects, gpu::add);
+    }
+
+    /** A POINTS payload for object {@code id}. */
+    private static ByteBuffer points(int id, float... xyz) {
+        ByteBuffer payload = ByteBuffer.allocate(8 + xyz.length * 4).order(ByteOrder.LITTLE_ENDIAN).putInt(id).putInt(xyz.length / 3);
+        for (float value : xyz) {
+            payload.putFloat(value);
+        }
+        return payload.flip();
     }
 
     /** A TRANSFORMS payload with one unturned entry. */

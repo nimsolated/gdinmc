@@ -86,6 +86,19 @@ func test_transforms_match_the_example() -> void:
 	GameProtocol.write_transform(bytes, 1, 9, Transform3D(quarter_turn, Vector3(0.5, 0, 0)))
 	assert_array(bytes).is_equal(_examples["transforms"])
 
+
+func test_points_match_the_example() -> void:
+	var bytes := PackedByteArray()
+	# A longer message first, so the example is written into an array that shrank.
+	GameProtocol.begin_points(bytes, 9, 3)
+	GameProtocol.begin_points(bytes, 3, 2)
+	var points := PackedVector3Array([Vector3(1, 2, -3), Vector3(0.5, 0, 0)])
+	for i in points.size():
+		for axis in 3:
+			bytes.encode_float(GameProtocol.POINTS_FIRST_BYTE + i * 12 + axis * 4, points[i][axis])
+	assert_array(bytes).is_equal(_examples["points"])
+
+
 func test_block_regions_match_the_example() -> void:
 	var bytes := PackedByteArray()
 	# A longer message first, so the example is written into an array that shrank.

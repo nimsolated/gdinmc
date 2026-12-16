@@ -52,8 +52,8 @@ class GameMessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(2, "abc123"))));
-        assertEquals(new Hello(2, "abc123"), GameMessages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(3, "abc123"))));
+        assertEquals(new Hello(3, "abc123"), GameMessages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -180,6 +180,21 @@ class GameMessagesTest {
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, -3,
             0, 0, -1, 0, 1, 0, 1, 0, 0, 0.5f, 0, 0}, values);
+    }
+
+    @Test
+    void pointsMatchTheExampleAndACountOffItsBytesIsRefused() throws ProtocolException {
+        ByteBuffer payload = payload("points");
+        assertEquals(3, GameMessages.pointsObject(payload));
+        int count = GameMessages.pointCount(payload);
+        assertEquals(2, count);
+        float[] xyz = new float[count * 3];
+        GameMessages.decodePoints(payload, count, xyz);
+        assertArrayEquals(new float[] {1, 2, -3, 0.5f, 0, 0}, xyz);
+        ByteBuffer wrong = copy("points");
+        wrong.putInt(4, 3);
+        GameMessages.pointsObject(wrong);
+        assertThrows(ProtocolException.class, () -> GameMessages.pointCount(wrong));
     }
 
     @Test

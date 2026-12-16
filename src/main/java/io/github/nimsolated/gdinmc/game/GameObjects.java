@@ -19,8 +19,9 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The game's objects as the render thread knows them: which are live, what they draw and where, in the game's space. Ids index
  * plain arrays, since the game keeps them small and reuses them. The GPU side of meshes, textures and materials is the
- * renderer's; this keeps only what drawing and culling need, and each collision object's latest BODY. Touched by the render thread
- * only, which is also the client tick's; the reader thread fills an {@link Inbox}.
+ * renderer's; this keeps only what drawing and culling need, and each collision object's latest BODY. A soft body's POINTS place
+ * each vertex of its mesh's first surface in the game's space, so its transform is the identity while they come. Touched by the
+ * render thread only, which is also the client tick's; the reader thread fills an {@link Inbox}.
  */
 public final class GameObjects {
 
@@ -48,6 +49,18 @@ public final class GameObjects {
     private boolean[] meshLive = new boolean[FIRST_CAPACITY];
     /** Per mesh, its box in its own space: min x, y, z then max x, y, z. */
     private float[] meshBounds = new float[FIRST_CAPACITY * 6];
+    // shortcut: every mesh's first surface stays on the heap in case a soft body draws it, upgrade to keeping only the meshes
+    // soft bodies draw if a game's large meshes make the heap matter.
+    /** Per mesh, its first surface, whose vertices an object's points move; null for a mesh not live or with no surface. */
+    private @Nullable Surface[] firstSurfaces = new Surface[FIRST_CAPACITY];
+    /** Per object, x, y, z per vertex of its mesh's first surface from its latest POINTS, reused while the object lives. */
+    private float[][] points = new float[FIRST_CAPACITY][];
+    /** Per object, how many vertices its points place, or 0 for an object its transform places. */
+    private int[] pointCounts = new int[FIRST_CAPACITY];
+    /** Per object, whether its points changed since the renderer last took them. */
+    private boolean[] pointsMoved = new boolean[FIRST_CAPACITY];
+    /** Per object with points, their box: min x, y, z then max x, y, z. */
+    private float[] pointBounds = new float[FIRST_CAPACITY * 6];
     private int count;
     private long transformChanges;
     /** Render thread only, as the whole store is. */
@@ -120,6 +133,28 @@ public final class GameObjects {
         return mesh[id];
     }
 
+    /** The first surface of a live mesh, or null. */
+    public @Nullable Surface firstSurface(int mesh) {
+        return meshLive(mesh) ? firstSurfaces[mesh] : null;
+    }
+
+    /** How many vertices of its mesh's first surface the object's points place, or 0 when its transform places its mesh. */
+    public int pointCount(int id) {
+        return pointCounts[id];
+    }
+
+    /** The object's points, x, y, z for each of {@link #pointCount} vertices in the game's space. */
+    public float[] points(int id) {
+        return points[id];
+    }
+
+    /** Whether the object's points changed since the last call, which takes the change. */
+    public boolean takePointsMoved(int id) {
+        boolean moved = pointsMoved[id];
+        pointsMoved[id] = false;
+        return moved;
+    }
+
     /** The material of the object's surface, or -1 for the default. */
     public int material(int id, int surface) {
         int[] own = materials[id];
@@ -137,8 +172,8 @@ public final class GameObjects {
 
     /**
      * Fills {@code out} with the transform, in the game's space, that places what the object draws: a sprite's quad, turned to the
-     * camera when it is a billboard, instance {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh.
-     * {@code camera} is the camera's right, up and back in the game's space, 9 floats.
+     * camera when it is a billboard, instance {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh: the
+     * identity when points place it. {@code camera} is the camera's right, up and back in the game's space, 9 floats.
      */
     public void placement(int id, int instance, float[] camera, float[] out) {
         Sprite sprite = sprites[id];
@@ -155,7 +190,12 @@ public final class GameObjects {
     private void placement(int id, int instance, float[] out) {
         int t = id * GameMessages.TRANSFORM_FLOATS;
         Instances own = instances[id];
-        if (sprites[id] != null) {
+        if (pointCounts[id] > 0) {
+            Arrays.fill(out, 0f);
+            out[0] = 1f;
+            out[4] = 1f;
+            out[8] = 1f;
+        } else if (sprites[id] != null) {
             compose(transforms, t, quads, t, out);
         } else if (instance >= 0 && own != null) {
             compose(transforms, t, own.transforms(), instance * GameMessages.TRANSFORM_FLOATS, out);
@@ -172,6 +212,12 @@ public final class GameObjects {
         Sprite sprite = sprites[id];
         if (sprite != null && sprite.billboard() != GameMessages.BILLBOARD_DISABLED) {
             billboardBox(id * GameMessages.TRANSFORM_FLOATS, box);
+            return;
+        }
+        if (pointCounts[id] > 0) {
+            for (int i = 0; i < 6; i++) {
+                box[i] = pointBounds[id * 6 + i];
+            }
             return;
         }
         placement(id, instance, scratch);
@@ -205,6 +251,10 @@ public final class GameObjects {
             }
             case GameObject o -> {
                 take(o.id());
+                if (mesh[o.id()] != o.mesh()) {
+                    // The points were for the last mesh's vertices; the game sends the new mesh's after this.
+                    pointCounts[o.id()] = 0;
+                }
                 visible[o.id()] = o.visible();
                 mesh[o.id()] = o.mesh();
                 materials[o.id()] = o.materials();
@@ -215,6 +265,7 @@ public final class GameObjects {
                 take(b.id());
                 visible[b.id()] = false;
                 mesh[b.id()] = -1;
+                pointCounts[b.id()] = 0;
                 materials[b.id()] = NO_MATERIALS;
                 bodies[b.id()] = b;
             }
@@ -229,9 +280,14 @@ public final class GameObjects {
                 sprites[f.id()] = null;
                 instances[f.id()] = null;
                 bodies[f.id()] = null;
+                points[f.id()] = null;
+                pointCounts[f.id()] = 0;
                 count--;
             }
-            case Free f when f.kind() == GameMessages.FREE_MESH && meshLive(f.id()) -> meshLive[f.id()] = false;
+            case Free f when f.kind() == GameMessages.FREE_MESH && meshLive(f.id()) -> {
+                meshLive[f.id()] = false;
+                firstSurfaces[f.id()] = null;
+            }
             default -> {
             }
         }
@@ -247,6 +303,38 @@ public final class GameObjects {
         transformChanges++;
     }
 
+    /**
+     * Takes a POINTS: x, y, z from {@code xyz} for each of {@code count} vertices of the object's mesh's first surface. Ignored for
+     * an object that is not live or whose first surface has another vertex count: the game may name an object it just freed, or
+     * one whose new mesh the mod has not had yet.
+     */
+    public void applyPoints(int id, float[] xyz, int count) {
+        if (!live(id) || sprites[id] != null || instances[id] != null || bodies[id] != null) {
+            return;
+        }
+        Surface surface = firstSurface(mesh[id]);
+        if (surface == null || count == 0 || surface.vertexCount() != count) {
+            return;
+        }
+        float[] own = points[id];
+        if (own == null || own.length < count * 3) {
+            own = new float[count * 3];
+            points[id] = own;
+        }
+        System.arraycopy(xyz, 0, own, 0, count * 3);
+        pointCounts[id] = count;
+        pointsMoved[id] = true;
+        int b = id * 6;
+        for (int i = 0; i < 3; i++) {
+            pointBounds[b + i] = Float.POSITIVE_INFINITY;
+            pointBounds[b + 3 + i] = Float.NEGATIVE_INFINITY;
+        }
+        for (int p = 0; p < count * 3; p++) {
+            pointBounds[b + p % 3] = Math.min(pointBounds[b + p % 3], own[p]);
+            pointBounds[b + 3 + p % 3] = Math.max(pointBounds[b + 3 + p % 3], own[p]);
+        }
+    }
+
     /** Forgets every object and mesh, at a game's end. */
     public void clear() {
         Arrays.fill(live, false);
@@ -255,7 +343,56 @@ public final class GameObjects {
         Arrays.fill(sprites, null);
         Arrays.fill(instances, null);
         Arrays.fill(bodies, null);
+        Arrays.fill(firstSurfaces, null);
+        Arrays.fill(points, null);
+        Arrays.fill(pointCounts, 0);
         count = 0;
+    }
+
+    /**
+     * Fills {@code out} with x, y, z per vertex of a surface at {@code positions}: the sum of its triangles' normals, each as long
+     * as its triangle is large, made a unit. A vertex whose triangles have no area keeps its normal from {@code fallback}. The
+     * triangles are counter-clockwise from the front, as the mod draws them.
+     */
+    // shortcut: a vertex sums only its own triangles, so a mesh that splits a vertex along a seam (a sphere's, a box's edges)
+    // shades the seam hard, upgrade by sending the physics server's normals in POINTS if a soft body shows it.
+    public static void normals(float[] positions, int vertices, int[] indices, float[] fallback, float[] out) {
+        Arrays.fill(out, 0, vertices * 3, 0f);
+        for (int i = 0; i + 2 < indices.length; i += 3) {
+            int a = indices[i] * 3;
+            int b = indices[i + 1] * 3;
+            int c = indices[i + 2] * 3;
+            float abx = positions[b] - positions[a];
+            float aby = positions[b + 1] - positions[a + 1];
+            float abz = positions[b + 2] - positions[a + 2];
+            float acx = positions[c] - positions[a];
+            float acy = positions[c + 1] - positions[a + 1];
+            float acz = positions[c + 2] - positions[a + 2];
+            float x = aby * acz - abz * acy;
+            float y = abz * acx - abx * acz;
+            float z = abx * acy - aby * acx;
+            add(out, a, x, y, z);
+            add(out, b, x, y, z);
+            add(out, c, x, y, z);
+        }
+        for (int v = 0; v < vertices * 3; v += 3) {
+            float squared = out[v] * out[v] + out[v + 1] * out[v + 1] + out[v + 2] * out[v + 2];
+            // Not a NaN either: a broken step's points must not light the whole surface black.
+            if (squared > 0f && squared < Float.POSITIVE_INFINITY) {
+                float length = (float) Math.sqrt(squared);
+                out[v] /= length;
+                out[v + 1] /= length;
+                out[v + 2] /= length;
+            } else {
+                System.arraycopy(fallback, v, out, v, 3);
+            }
+        }
+    }
+
+    private static void add(float[] out, int at, float x, float y, float z) {
+        out[at] += x;
+        out[at + 1] += y;
+        out[at + 2] += z;
     }
 
     /** Makes the id live, a new object at its first message. */
@@ -267,6 +404,7 @@ public final class GameObjects {
             light[id] = -1;
             sprites[id] = null;
             instances[id] = null;
+            pointCounts[id] = 0;
             count++;
         }
     }
@@ -403,6 +541,7 @@ public final class GameObjects {
             Arrays.fill(box, 0);
         }
         System.arraycopy(box, 0, meshBounds, m.id() * 6, 6);
+        firstSurfaces[m.id()] = m.surfaces().length > 0 ? m.surfaces()[0] : null;
     }
 
     private void growObjects(int id) {
@@ -421,6 +560,10 @@ public final class GameObjects {
         sprites = Arrays.copyOf(sprites, capacity);
         quads = Arrays.copyOf(quads, capacity * GameMessages.TRANSFORM_FLOATS);
         instances = Arrays.copyOf(instances, capacity);
+        points = Arrays.copyOf(points, capacity);
+        pointCounts = Arrays.copyOf(pointCounts, capacity);
+        pointsMoved = Arrays.copyOf(pointsMoved, capacity);
+        pointBounds = Arrays.copyOf(pointBounds, capacity * 6);
     }
 
     private void growMeshes(int id) {
@@ -430,12 +573,13 @@ public final class GameObjects {
         int capacity = Math.max(id + 1, meshLive.length * 2);
         meshLive = Arrays.copyOf(meshLive, capacity);
         meshBounds = Arrays.copyOf(meshBounds, capacity * 6);
+        firstSurfaces = Arrays.copyOf(firstSurfaces, capacity);
     }
 
     /**
      * What one game has sent and the render thread has not taken yet. The reader thread fills one batch while the render thread
-     * replays the other, so a frame's TRANSFORMS cost no allocation once the batches have grown to the largest burst. Each game
-     * has its own, so a game's leftovers can never reach the next game's objects.
+     * replays the other, so a frame's TRANSFORMS and POINTS cost no allocation once the batches have grown to the largest burst.
+     * Each game has its own, so a game's leftovers can never reach the next game's objects.
      */
     public static final class Inbox {
 
@@ -455,9 +599,19 @@ public final class GameObjects {
             }
         }
 
+        /** Called by the reader thread with a POINTS payload. A batch keeps only an object's newest. */
+        public void addPoints(ByteBuffer payload) throws ProtocolException {
+            int id = GameMessages.pointsObject(payload);
+            int count = GameMessages.pointCount(payload);
+            synchronized (this) {
+                filling.addPoints(payload, id, count);
+            }
+        }
+
         /**
          * Called by the render thread: applies everything that came since the last call to {@code objects} in the order the game
-         * sent it, and hands each rare message to {@code gpu} right after {@code objects} has it.
+         * sent it, and hands each rare message to {@code gpu} right after {@code objects} has it. Each object's newest points go
+         * last.
          */
         public void replay(GameObjects objects, Consumer<Message> gpu) {
             Batch batch;
@@ -474,7 +628,7 @@ public final class GameObjects {
         }
     }
 
-    /** Transform entries in arrays that grow and never shrink, and the rare messages between them. */
+    /** Transform entries in arrays that grow and never shrink, the rare messages between them, and each object's newest points. */
     private static final class Batch {
 
         private int[] ids = new int[64];
@@ -483,6 +637,14 @@ public final class GameObjects {
         private final List<Message> messages = new ArrayList<>();
         /** Per message, how many entries the batch held when it came, so the replay keeps the stream's order. */
         private int[] messageAt = new int[16];
+        /** Per object id, its newest points, x, y, z each, kept for the next batch of it. */
+        private float[][] points = new float[16][];
+        /** Per object id, how many points to apply, 0 for none. */
+        private int[] pointCounts = new int[16];
+        private boolean[] listed = new boolean[16];
+        /** The ids with points, each once. */
+        private int[] pointIds = new int[16];
+        private int pointIdCount;
 
         void add(Message message) {
             if (messages.size() == messageAt.length) {
@@ -490,6 +652,40 @@ public final class GameObjects {
             }
             messageAt[messages.size()] = entries;
             messages.add(message);
+            int id = switch (message) {
+                case GameObject o -> o.id();
+                case Body b -> b.id();
+                case Free f when f.kind() == GameMessages.FREE_OBJECT -> f.id();
+                default -> -1;
+            };
+            // Points go last in the replay, and ones from before an object's OBJECT may be for a mesh it no longer draws. The game
+            // sends them again after it.
+            if (id >= 0 && id < pointCounts.length) {
+                pointCounts[id] = 0;
+            }
+        }
+
+        void addPoints(ByteBuffer payload, int id, int count) {
+            if (id >= listed.length) {
+                int capacity = Math.max(id + 1, listed.length * 2);
+                points = Arrays.copyOf(points, capacity);
+                pointCounts = Arrays.copyOf(pointCounts, capacity);
+                listed = Arrays.copyOf(listed, capacity);
+            }
+            float[] own = points[id];
+            if (own == null || own.length < count * 3) {
+                own = new float[count * 3];
+                points[id] = own;
+            }
+            GameMessages.decodePoints(payload, count, own);
+            pointCounts[id] = count;
+            if (!listed[id]) {
+                listed[id] = true;
+                if (pointIdCount == pointIds.length) {
+                    pointIds = Arrays.copyOf(pointIds, pointIdCount * 2);
+                }
+                pointIds[pointIdCount++] = id;
+            }
         }
 
         void addTransforms(ByteBuffer payload, int count) {
@@ -516,11 +712,22 @@ public final class GameObjects {
                 objects.apply(messages.get(next));
                 gpu.accept(messages.get(next));
             }
+            for (int i = 0; i < pointIdCount; i++) {
+                int id = pointIds[i];
+                if (pointCounts[id] > 0) {
+                    objects.applyPoints(id, points[id], pointCounts[id]);
+                }
+            }
         }
 
         void clear() {
             entries = 0;
             messages.clear();
+            for (int i = 0; i < pointIdCount; i++) {
+                listed[pointIds[i]] = false;
+                pointCounts[pointIds[i]] = 0;
+            }
+            pointIdCount = 0;
         }
     }
 }

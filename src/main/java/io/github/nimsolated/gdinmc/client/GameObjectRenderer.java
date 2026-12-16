@@ -53,13 +53,15 @@ import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryUtil;
 
 /**
  * Draws the running game's objects in the world, after the entities, lit by the world's light where they stand: opaque and cut out
- * surfaces first, then blended ones from far to near. The one owner of every vertex buffer and texture a game uploads: {@link #clear}
- * frees them all at every ending. Render thread only; the reader thread hands it messages through the game's
- * {@link GameObjects.Inbox}.
+ * surfaces first, then blended ones from far to near. A soft body's first surface draws from a buffer of its own, rewritten from its
+ * points when they move. The one owner of every vertex buffer and texture a game uploads: {@link #clear} frees them all at every
+ * ending. Render thread only; the reader thread hands it messages through the game's {@link GameObjects.Inbox}.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameObjectRenderer {
@@ -106,6 +108,15 @@ public final class GameObjectRenderer {
     private static @Nullable Material[] materials = new Material[16];
     /** {@link #QUAD}, made with a game's first sprite. */
     private static @Nullable VertexBuffer quad;
+    /** Per object id, the buffer its points draw its mesh's first surface from, or null. */
+    private static @Nullable VertexBuffer[] moving = new VertexBuffer[16];
+    /** Per moving buffer, its GL vertex buffer, which the points rewrite. */
+    private static int[] movingVertexBuffers = new int[16];
+    /** Per moving buffer, the surface it was made from, so a new mesh makes a new buffer. */
+    private static @Nullable Surface[] movingFrom = new Surface[16];
+    /** The vertices a moving buffer is rewritten from, grown and never shrunk until {@link #clear}. */
+    private static @Nullable ByteBuffer movingVertices;
+    private static float[] movingNormals = new float[0];
     private static int openBuffers;
     private static int openTextures;
 
@@ -205,6 +216,13 @@ public final class GameObjectRenderer {
             freeTexture(id);
         }
         Arrays.fill(materials, null);
+        for (int id = 0; id < moving.length; id++) {
+            freeMoving(id);
+        }
+        if (movingVertices != null) {
+            MemoryUtil.memFree(movingVertices);
+            movingVertices = null;
+        }
         if (quad != null) {
             quad.close();
             quad = null;
@@ -317,6 +335,9 @@ public final class GameObjectRenderer {
             // New since the last tick.
             OBJECTS.setLight(id, light(level));
         }
+        if (OBJECTS.pointCount(id) > 0) {
+            move(id);
+        }
         boolean placed = false;
         int surfaces = OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
         for (int s = 0; s < surfaces; s++) {
@@ -404,10 +425,68 @@ public final class GameObjectRenderer {
         lightUv.upload();
     }
 
+    /**
+     * Rewrites the object's moving buffer from its points when they moved since it was last drawn, first making it from its mesh's
+     * first surface if it has none for that surface. Allocates nothing once the buffer is made and the scratch has grown.
+     */
+    private static void move(int id) {
+        Surface surface = OBJECTS.firstSurface(OBJECTS.mesh(id));
+        if (surface == null || surface.vertexCount() != OBJECTS.pointCount(id)) {
+            // Only a broken game sends a mesh anew under an id an object still draws.
+            return;
+        }
+        boolean made = false;
+        if (id >= moving.length || moving[id] == null || movingFrom[id] != surface) {
+            freeMoving(id);
+            moving = grow(moving, id);
+            movingVertexBuffers = grow(movingVertexBuffers, id);
+            movingFrom = grow(movingFrom, id);
+            VertexBuffer buffer;
+            try (ByteBufferBuilder builder = new ByteBufferBuilder(surface.vertexCount() * FORMAT.getVertexSize())) {
+                buffer = uploadSurface(surface, builder, VertexBuffer.Usage.DYNAMIC);
+            }
+            openBuffers++;
+            moving[id] = buffer;
+            movingFrom[id] = surface;
+            // VertexBuffer keeps its GL buffer to itself; its vertex array names it as the position's source.
+            buffer.bind();
+            movingVertexBuffers[id] = GL20.glGetVertexAttribi(0, GL20.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+            made = true;
+        }
+        if (!OBJECTS.takePointsMoved(id) && !made) {
+            return;
+        }
+        int vertices = surface.vertexCount();
+        float[] points = OBJECTS.points(id);
+        if (movingNormals.length < vertices * 3) {
+            movingNormals = new float[vertices * 3];
+        }
+        GameObjects.normals(points, vertices, surface.indices(), surface.normals(), movingNormals);
+        int bytes = vertices * FORMAT.getVertexSize();
+        if (movingVertices == null || movingVertices.capacity() < bytes) {
+            movingVertices = MemoryUtil.memRealloc(movingVertices, bytes);
+        }
+        writeVertices(MemoryUtil.memAddress0(movingVertices), vertices, points, movingNormals, surface.uvs(), surface.colours());
+        moving[id].bind();
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, movingVertexBuffers[id]);
+        RenderSystem.glBufferData(GL15.GL_ARRAY_BUFFER, movingVertices.clear().limit(bytes), GL15.GL_DYNAMIC_DRAW);
+    }
+
+    private static void freeMoving(int id) {
+        if (id >= moving.length || moving[id] == null) {
+            return;
+        }
+        moving[id].close();
+        openBuffers--;
+        moving[id] = null;
+        movingFrom[id] = null;
+    }
+
     /** Draws one surface of the object {@link #place} placed last. A sprite's one surface is {@link #QUAD} with its frame's texture. */
     private static void drawSurface(int id, int instance, int s) {
         Sprite sprite = OBJECTS.sprite(id);
-        VertexBuffer buffer = sprite != null ? quad : meshes[OBJECTS.mesh(id)][s];
+        VertexBuffer buffer = sprite != null ? quad
+                : s == 0 && OBJECTS.pointCount(id) > 0 ? (id < moving.length ? moving[id] : null) : meshes[OBJECTS.mesh(id)][s];
         Material material = material(OBJECTS.material(id, s));
         int texture = sprite != null ? sprite.texture() : material.texture();
         boolean textured = texture >= 0 && texture < textures.length && textures[texture] != 0;
@@ -497,6 +576,7 @@ public final class GameObjectRenderer {
             }
             case Free free -> {
                 switch (free.kind()) {
+                    case GameMessages.FREE_OBJECT -> freeMoving(free.id());
                     case GameMessages.FREE_MESH -> freeMesh(free.id());
                     case GameMessages.FREE_TEXTURE -> freeTexture(free.id());
                     case GameMessages.FREE_MATERIAL -> {
@@ -511,7 +591,7 @@ public final class GameObjectRenderer {
             case Sprite sprite -> {
                 if (quad == null) {
                     try (ByteBufferBuilder builder = new ByteBufferBuilder(256)) {
-                        quad = uploadSurface(QUAD, builder);
+                        quad = uploadSurface(QUAD, builder, VertexBuffer.Usage.STATIC);
                     }
                     openBuffers++;
                 }
@@ -534,7 +614,7 @@ public final class GameObjectRenderer {
         try (ByteBufferBuilder builder = new ByteBufferBuilder(4096)) {
             for (int s = 0; s < surfaces.length; s++) {
                 if (surfaces[s].vertexCount() > 0 && surfaces[s].indices().length > 0) {
-                    buffers[s] = uploadSurface(surfaces[s], builder);
+                    buffers[s] = uploadSurface(surfaces[s], builder, VertexBuffer.Usage.STATIC);
                     openBuffers++;
                 }
             }
@@ -544,13 +624,29 @@ public final class GameObjectRenderer {
 
     // shortcut: VertexBuffer.upload grows Minecraft's shared sequential index buffer to each surface's index count before our own
     // index buffer replaces it, upgrade if a game's largest surface makes that buffer's memory matter.
-    private static VertexBuffer uploadSurface(Surface surface, ByteBufferBuilder builder) {
+    private static VertexBuffer uploadSurface(Surface surface, ByteBufferBuilder builder, VertexBuffer.Usage usage) {
         int vertices = surface.vertexCount();
-        float[] positions = surface.positions();
-        float[] normals = surface.normals();
-        float[] uvs = surface.uvs();
-        byte[] colours = surface.colours();
-        long at = builder.reserve(vertices * FORMAT.getVertexSize());
+        writeVertices(builder.reserve(vertices * FORMAT.getVertexSize()), vertices, surface.positions(), surface.normals(), surface.uvs(),
+                surface.colours());
+        ByteBufferBuilder.Result vertexData = builder.build();
+        int[] indices = surface.indices();
+        long index = builder.reserve(indices.length * Integer.BYTES);
+        for (int i = 0; i < indices.length; i++) {
+            MemoryUtil.memPutInt(index + (long) i * Integer.BYTES, indices[i]);
+        }
+        ByteBufferBuilder.Result indexData = builder.build();
+        VertexBuffer buffer = new VertexBuffer(usage);
+        buffer.bind();
+        // Both uploads close their data, which hands the builder's memory back for the next surface.
+        buffer.upload(new MeshData(vertexData, new MeshData.DrawState(FORMAT, vertices, indices.length, VertexFormat.Mode.TRIANGLES,
+                VertexFormat.IndexType.INT)));
+        buffer.uploadIndexBuffer(indexData);
+        VertexBuffer.unbind();
+        return buffer;
+    }
+
+    /** Writes {@code vertices} vertices in {@link #FORMAT} from {@code at}. */
+    private static void writeVertices(long at, int vertices, float[] positions, float[] normals, float[] uvs, byte @Nullable [] colours) {
         for (int v = 0; v < vertices; v++, at += FORMAT.getVertexSize()) {
             MemoryUtil.memPutFloat(at, positions[v * 3]);
             MemoryUtil.memPutFloat(at + 4, positions[v * 3 + 1]);
@@ -565,21 +661,6 @@ public final class GameObjectRenderer {
             }
             MemoryUtil.memPutByte(at + NORMAL_AT + 3, (byte) 0);
         }
-        ByteBufferBuilder.Result vertexData = builder.build();
-        int[] indices = surface.indices();
-        long index = builder.reserve(indices.length * Integer.BYTES);
-        for (int i = 0; i < indices.length; i++) {
-            MemoryUtil.memPutInt(index + (long) i * Integer.BYTES, indices[i]);
-        }
-        ByteBufferBuilder.Result indexData = builder.build();
-        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        buffer.bind();
-        // Both uploads close their data, which hands the builder's memory back for the next surface.
-        buffer.upload(new MeshData(vertexData, new MeshData.DrawState(FORMAT, vertices, indices.length, VertexFormat.Mode.TRIANGLES,
-                VertexFormat.IndexType.INT)));
-        buffer.uploadIndexBuffer(indexData);
-        VertexBuffer.unbind();
-        return buffer;
     }
 
     // shortcut: no mipmaps, so a texture far away shimmers, upgrade when a game's textures show it.

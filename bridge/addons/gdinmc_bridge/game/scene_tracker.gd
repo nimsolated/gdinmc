@@ -6,7 +6,8 @@ extends RefCounted
 ## CSGShape3D and every GridMap, the last two with a body id beside the ids they draw with. Once per frame, after the
 ## link's poll: the rare messages (meshes, textures, materials, objects, bodies, sprites, instances, frees) first,
 ## then one TRANSFORMS with only the objects that moved. Starts after WELCOME. Only nodes in the root viewport: a
-## SubViewport's world is not Minecraft's. GDinMC's own nodes are left out.
+## SubViewport's world is not Minecraft's. GDinMC's own nodes are left out. A SoftBody3D sends its mesh as a
+## MeshInstance3D does, then a POINTS with where each vertex of it is whenever a physics step moved it.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
 const GameConnection := preload("game_connection.gd")
@@ -69,6 +70,11 @@ var _next_body_keys: Array[PackedByteArray] = []
 var _body_bytes: Array[PackedByteArray] = []
 ## Per shape a body has had, by instance id: how often it changed, so a key holds a shape's change and not its values.
 var _shape_versions: Dictionary[int, int] = {}
+## The object ids of the soft bodies. Each one's _object_state holds the POINTS sent last, then the one to read next.
+var _soft_bodies := PackedInt32Array()
+var _points_reader := PointsReader.new()
+## The physics frame whose points were read last: a frame with no physics step reads none.
+var _points_frame := -1
 
 
 func _init(tree: SceneTree, connection: GameConnection, own: Node = null) -> void:
@@ -79,6 +85,11 @@ func _init(tree: SceneTree, connection: GameConnection, own: Node = null) -> voi
 		_on_node_added(node)
 	tree.node_added.connect(_on_node_added)
 	tree.process_frame.connect(flush)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_points_reader.free()
 
 
 ## Sends what changed since the last call. Runs once per frame.
@@ -117,6 +128,7 @@ func flush() -> void:
 				_send_object(id)
 			id = _object_next[id]
 	_visibility_changed.clear()
+	_send_points()
 	_send_transforms()
 
 
@@ -189,6 +201,10 @@ func _attach(node: Node3D) -> void:
 		else:
 			(node as AnimatedSprite3D).frame_changed.connect(watcher.update_sprite)
 	else:
+		if node is SoftBody3D:
+			# Before the draw state, whose OBJECT empties the POINTS sent last.
+			_object_state[id] = [PackedByteArray(), PackedByteArray()]
+			_soft_bodies.push_back(id)
 		_set_draw_state(id, node, _mesh_of(node))
 		if node is MultiMeshInstance3D:
 			_update_instances(id, node as MultiMeshInstance3D)
@@ -253,6 +269,9 @@ func _free_object(id: int) -> void:
 		_release_material(material_id)
 	for texture_id in _object_textures[id]:
 		_release_texture(texture_id)
+	var soft_body := _soft_bodies.find(id)
+	if soft_body >= 0:
+		_soft_bodies.remove_at(soft_body)
 
 
 func _poll_state() -> void:
@@ -462,6 +481,30 @@ func _on_shape_changed(key: int) -> void:
 
 func _send_object(id: int) -> void:
 	_connection.send(GameProtocol.encode_object(id, _object_meshes[id], _object_visible[id] == 1, _object_materials[id]))
+	if _objects.items[id] is SoftBody3D:
+		# The mod drops the POINTS it holds back for an object at its OBJECT, so the next read sends them again.
+		_object_state[id][0] = PackedByteArray()
+
+
+## Sends a POINTS for each soft body whose points moved, read once a physics frame, or at once when none went since its
+## last OBJECT.
+# shortcut: POINTS go out while the link is backlogged, upgrade by returning here while _connection.backlogged() once the link
+# has it, as _send_transforms does.
+func _send_points() -> void:
+	var frame := Engine.get_physics_frames()
+	var stepped := frame != _points_frame
+	_points_frame = frame
+	# No typed Array or PackedByteArray local here: one is built empty at each call, which allocates.
+	for id in _soft_bodies:
+		var body := _objects.items[id] as SoftBody3D
+		# A soft body moves its points to its place at its first transform change and sits at the identity from then on;
+		# read before that, its points would be in its own space.
+		if body == null or not (stepped or _object_state[id][0].is_empty()) or body.global_transform != Transform3D.IDENTITY:
+			continue
+		if _points_reader.read(body, id, _object_state[id][1]) and _object_state[id][1] != _object_state[id][0]:
+			# Swaps the two, so the one read becomes the one sent.
+			_object_state[id].reverse()
+			_connection.send(_object_state[id][0])
 
 
 func _send_transforms() -> void:
@@ -615,6 +658,43 @@ func _on_texture_changed(id: int) -> void:
 
 func _send_texture(id: int, image: Image) -> void:
 	_connection.send(GameProtocol.encode_texture(id, image.get_width(), image.get_height(), image.get_data()))
+
+
+## Reads a soft body's points into a POINTS message through the physics server's own map from mesh vertices to points, so
+## each comes at its vertex's place in the mesh. That map is not readable otherwise, and a mesh's vertex order is not the
+## points' order (a SphereMesh's is not, on GodotPhysics3D or Jolt).
+class PointsReader extends PhysicsServer3DRenderingServerHandler:
+	var _bytes: PackedByteArray
+	var _count := 0
+	var _written := 0
+
+	## Writes [param body]'s points into [param bytes] as object [param id]'s POINTS, and tells whether it has any: a soft
+	## body whose physics is off has none.
+	func read(body: SoftBody3D, id: int, bytes: PackedByteArray) -> bool:
+		if body.mesh == null or body.mesh.get_surface_count() == 0:
+			return false
+		_count = body.mesh.surface_get_array_len(0)
+		GameProtocol.begin_points(bytes, id, _count)
+		_bytes = bytes
+		_written = 0
+		PhysicsServer3D.soft_body_update_rendering_server(body.get_physics_rid(), self)
+		return _written > 0
+
+	func _set_vertex(vertex_id: int, vertex: Vector3) -> void:
+		if vertex_id < _count:
+			# Written here, not through a GameProtocol call: a call per vertex makes a read half as slow again.
+			var at := GameProtocol.POINTS_FIRST_BYTE + vertex_id * 12
+			_bytes.encode_float(at, vertex.x)
+			_bytes.encode_float(at + 4, vertex.y)
+			_bytes.encode_float(at + 8, vertex.z)
+			_written += 1
+
+	# The server calls these too, and a handler without them logs an error each call.
+	func _set_normal(_vertex_id: int, _normal: Vector3) -> void:
+		pass
+
+	func _set_aabb(_aabb: AABB) -> void:
+		pass
 
 
 ## The small ids the mod indexes its arrays by, one space per kind: handed out from 0, reused after a FREE. Counts
