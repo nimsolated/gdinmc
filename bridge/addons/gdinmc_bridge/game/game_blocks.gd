@@ -220,7 +220,8 @@ func _poll() -> void:
 		else:
 			count = _write_path(count, _paths[p * 2], _paths[p * 2 + 1], 0.0, 0)
 	GameProtocol.finish_block_regions(_regions, count)
-	if _regions == _sent_regions:
+	# While Minecraft reads too slowly, the next poll compares with what was last sent and sends the newest regions.
+	if _regions == _sent_regions or _connection.backlogged():
 		return
 	var regions := _sent_regions
 	_sent_regions = _regions

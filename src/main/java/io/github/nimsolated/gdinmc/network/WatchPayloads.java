@@ -41,6 +41,9 @@ public final class WatchPayloads {
     private static final StreamCodec<ByteBuf, List<Tile>> TILES = StreamCodec.composite(ByteBufCodecs.VAR_INT, Tile::index,
             ByteBufCodecs.byteArray(WatchLimits.CEILING.maxBytes() / PictureTiles.COUNT), Tile::jpeg, Tile::new)
             .apply(ByteBufCodecs.list(PictureTiles.COUNT));
+    /** A longer name or list fails to decode, which drops the client that sent it. */
+    private static final StreamCodec<ByteBuf, List<String>> NAMES = ByteBufCodecs.stringUtf8(16)
+            .apply(ByteBufCodecs.list(WatchRules.MAX_ALLOWED_VIEWERS));
 
     private WatchPayloads() {
     }
@@ -107,16 +110,32 @@ public final class WatchPayloads {
         }
     }
 
-    /** From an Owner: the players who may see their monitor. Empty lets everyone. The server checks each name again. */
+    /**
+     * From an Owner on an older GDinMC, which knows no team option: the players who may see their monitor. Empty lets everyone. The
+     * server checks each name again.
+     */
     public record WatchAllowListPayload(List<String> names) implements CustomPacketPayload {
         public static final Type<WatchAllowListPayload> TYPE = new Type<>(id("watch_allow_list"));
-        // A longer name or list fails to decode, which drops the client that sent it.
-        public static final StreamCodec<FriendlyByteBuf, WatchAllowListPayload> CODEC = StreamCodec.composite(
-                ByteBufCodecs.stringUtf8(16).apply(ByteBufCodecs.list(WatchRules.MAX_ALLOWED_VIEWERS)), WatchAllowListPayload::names,
-                WatchAllowListPayload::new);
+        public static final StreamCodec<FriendlyByteBuf, WatchAllowListPayload> CODEC = StreamCodec.composite(NAMES,
+                WatchAllowListPayload::names, WatchAllowListPayload::new);
 
         @Override
         public Type<WatchAllowListPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * From an Owner: the players who may see their monitor, and whether the players on the Owner's scoreboard team may too. No names
+     * and no team lets everyone. The server checks each name again.
+     */
+    public record WatchAllowRulesPayload(List<String> names, boolean team) implements CustomPacketPayload {
+        public static final Type<WatchAllowRulesPayload> TYPE = new Type<>(id("watch_allow_rules"));
+        public static final StreamCodec<FriendlyByteBuf, WatchAllowRulesPayload> CODEC = StreamCodec.composite(NAMES,
+                WatchAllowRulesPayload::names, ByteBufCodecs.BOOL, WatchAllowRulesPayload::team, WatchAllowRulesPayload::new);
+
+        @Override
+        public Type<WatchAllowRulesPayload> type() {
             return TYPE;
         }
     }
@@ -216,6 +235,7 @@ public final class WatchPayloads {
         registrar.playToClient(WatchedMonitorPayload.TYPE, WatchedMonitorPayload.CODEC, (payload, context) -> WatchedMonitors.received(payload));
         registrar.playToServer(ViewerPreferencePayload.TYPE, ViewerPreferencePayload.CODEC, WatchRelay::onViewerPreference);
         registrar.playToServer(WatchAllowListPayload.TYPE, WatchAllowListPayload.CODEC, WatchRelay::onAllowList);
+        registrar.playToServer(WatchAllowRulesPayload.TYPE, WatchAllowRulesPayload.CODEC, WatchRelay::onAllowRules);
         registrar.playToServer(MonitorTilesPayload.TYPE, MonitorTilesPayload.CODEC, WatchRelay::onTiles);
         registrar.playToServer(PictureReceivedPayload.TYPE, PictureReceivedPayload.CODEC, WatchRelay::onReceived);
         registrar.playToClient(WatchedTilesPayload.TYPE, WatchedTilesPayload.CODEC,

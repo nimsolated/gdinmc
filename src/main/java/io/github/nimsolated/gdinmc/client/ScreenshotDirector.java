@@ -60,7 +60,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 35 Game Objects. The sample's 40-block ray points down at the grass far from every body, and the marker it moves rests
+ * the sample's 40 Game Objects. The sample's 40-block ray points down at the grass far from every body, and the marker it moves rests
  * on the grass, not at the ray's end, so the blocks along the ray are solid in the game; the run logs how many cells the ray asks
  * for. A stone set on the grass in the ray's way lifts the marker onto it, the run takes the pictures from four views, and the marker
  * goes back down when the stone goes. The sample's spring arm points 6 blocks down from 4 blocks up, also far from every body, and the
@@ -90,7 +90,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 36;
+    private static final int SAMPLE_OBJECTS = 40;
     /**
      * Where the marker the sample's long ray moves rests in the game: on the flat world's grass, the ground being the game's 0, and on
      * the stone the run sets there.
