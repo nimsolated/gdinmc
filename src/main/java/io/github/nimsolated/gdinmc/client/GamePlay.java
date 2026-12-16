@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.game.Placement;
@@ -130,8 +131,10 @@ public final class GamePlay {
         playingOn = session;
         LocalPlayer player = minecraft.player;
         dimension = player.level().dimension();
-        // Fixed at Play, so the game's objects stay put while the Owner walks among them.
-        placement = new Placement(player.getX(), player.getY(), player.getZ(), player.getYRot());
+        // Fixed at Play, so the game's objects stay put while the Owner walks among them. Under where the monitor floats, or would
+        // float if it were out, so the scene starts where its editor was.
+        double yaw = EditorMonitor.isOut() ? EditorMonitor.anchorYaw() : player.getYRot();
+        placement = Placement.ahead(player.getX(), player.getY(), player.getZ(), yaw, ClientConfig.MONITOR_DISTANCE.get());
         GameObjectRenderer.start(game.inbox(), placement);
         GameBlocks.start(game, placement);
         paused = false;

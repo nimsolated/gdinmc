@@ -29,6 +29,26 @@ class PlacementTest {
     }
 
     @Test
+    void aheadPutsTheOriginUnderTheSpotAheadAndFacesThatWay() {
+        double[] point = {0, 0, 0};
+        Placement north = Placement.ahead(0.5, 64.9, 0.5, 180, 2);
+        north.toWorld(point);
+        assertArrayEquals(new double[] {0, 64, -2}, point);
+        assertEquals(2, north.turns());
+        point = new double[] {0, 0, 0};
+        Placement east = Placement.ahead(0.5, 64.9, 0.5, 270, 2);
+        east.toWorld(point);
+        assertArrayEquals(new double[] {2, 64, 0}, point);
+        assertEquals(3, east.turns());
+        // 50 degrees past north, the spot is 1.53 east and 1.29 north of the eyes, and the facing rounds to east.
+        point = new double[] {0, 0, 0};
+        Placement between = Placement.ahead(0.5, 64.9, 0.5, 230, 2);
+        between.toWorld(point);
+        assertArrayEquals(new double[] {2, 64, -1}, point);
+        assertEquals(3, between.turns());
+    }
+
+    @Test
     void aDirectionTurnsAsTheDifferenceOfTwoPointsDoes() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
             Placement placement = new Placement(3.7, -5.2, 8.1, yaw);

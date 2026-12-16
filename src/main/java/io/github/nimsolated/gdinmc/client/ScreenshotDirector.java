@@ -13,6 +13,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.IntPredicate;
@@ -59,15 +60,19 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor. The sample's 23 Game Objects arrive, nine of them bodies and one of them hidden.
- * Minecraft's blocks are solid in the game: a ball in front lands on the ground and a character with {@code move_and_slide} stands on
- * it. The run takes the block from under the ball on the integrated server and waits for the ball to rest one block lower, and for a
- * third ball to rest on the Owner's head. It finds the Spinner's blue at its centre and no magenta where the hidden box is. Minecraft's
- * pause holds the Spinner still, and it turns again after. Then the game's bodies are solid to the Owner, which the run sets in place on
- * the integrated server and walks with the forward key: it stops short of a tilted box, rides a platform up and sideways, is pushed by
- * a sliding wall, walks through an Area3D and lands on a floor piece from three blocks up with no fall distance. Standing there with
- * everything at rest, the run takes the pictures from four views. F5 in Focus restarts the game, F8 stops it and leaves no object,
+ * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out and the Owner turned
+ * 50 degrees from it, F5 in the editor starts a game that closes the screen and hides the monitor. The game's origin is the block under
+ * the monitor, and the game faces the monitor's way, not the Owner's. The sample's 23 Game Objects arrive, nine of them bodies and one
+ * of them hidden. Minecraft's blocks are solid in the game: a ball in front lands on the ground and a character with
+ * {@code move_and_slide} stands on it. The run takes the block from under the ball on the integrated server and waits for the ball to
+ * rest one block lower, and for a third ball to rest on the Owner's head. With everything at rest, it takes the pictures from four
+ * views. It finds the Spinner's blue at its centre and no magenta where the hidden box is. Minecraft's pause holds the Spinner still,
+ * and it turns again after. In the Editor Screen, which pauses the game, F13 in the editor has the Bridge's test probe edit the
+ * textured box's and the front ball's position through the debugger, as the Remote tree's inspector does, and both stay where the
+ * edit put them. Then the game's bodies are solid to the Owner, which the run sets in place on the integrated server and walks with
+ * the forward key: it stops short of a tilted box, rides a platform up and sideways, is pushed by a sliding wall, walks through an
+ * Area3D and lands on a floor piece from three blocks up with no fall distance. In Focus, with the game running, F13 lifts the box
+ * and the ball again. F5 in Focus restarts the game, F8 stops it and leaves no object,
  * buffer or texture behind, leaving the world stops it, and the game's autoload is gone from the project afterwards. Last, the run
  * asks the editor to quit and checks that the connection ends with a normal close. The checks of milestone 1, and the questions to the
  * Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and come back with the next
@@ -102,10 +107,22 @@ public final class ScreenshotDirector {
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
+    /**
+     * How far the Owner turns from the Editor Monitor before the Play: within the monitor's follow angle, so the monitor stays north,
+     * and past half a quarter turn, so the Owner's own facing would round to east.
+     */
+    private static final float TURNED_FROM_THE_MONITOR = 50f;
     private static final int TICKS_TO_HOLD_STILL = 20;
     /** Where {@code bridge/sample/main.tscn} puts the Slider when it comes to rest and the Spinner, in the game's units. */
     private static final double[] SLIDER_REST = {1.5, 0.5, -5};
     private static final double[] SPINNER = {0, 1.5, -5};
+    /**
+     * Where the sample puts the textured box. F13 in the editor lifts it, and the front ball, one unit above where each started,
+     * and one more each time, through the debugger as the Remote tree's inspector does.
+     */
+    private static final double[] TEXTURED_BOX = {-2, 0.5, -5};
+    /** The front ball after the first F13: one unit above where the sample starts it, wherever it rests. */
+    private static final double[] FRONT_BALL_LIFTED = {1.5, 4, -2.5};
     /**
      * Where the sample's bodies come to rest on the flat world, the ground being the game's 0. The front ball's radius is 0.4, the
      * character's mesh is centred half its height of 1 above its feet, and the Owner's box is 1.8 high. None of them is between the
@@ -114,9 +131,12 @@ public final class ScreenshotDirector {
     private static final double[] FRONT_BALL_REST = {1.5, 0.4, -2.5};
     private static final double[] CHARACTER_REST = {-1.5, 0.5, -2.5};
     private static final double[] FRONT_BALL_IN_THE_HOLE = {1.5, -0.6, -2.5};
-    private static final double[] OVERHEAD_BALL_REST = {0.5, 2.2, 0.5};
-    /** The cell under the front ball, in the game's units, which facing north are the world's from the Owner's block. */
-    private static final int[] HOLE = {1, -1, -3};
+    private static final double[] OVERHEAD_BALL_REST = {0.5, 2.2, 2.5};
+    /**
+     * The cell under the front ball from the Owner's block, in the world. Facing north, the game's axes are the world's, and the
+     * game's origin is the block under the monitor, 2 blocks north of the Owner's.
+     */
+    private static final int[] HOLE = {1, -1, -5};
     private static final int OBJECTS = 23;
     /** An object placed by the game itself is exactly where it was put; one resting on a body sinks into it by Godot's margin. */
     private static final double EXACTLY = 1e-4;
@@ -148,18 +168,19 @@ public final class ScreenshotDirector {
     private record View(String shot, CameraType camera, float pitch) {
     }
 
-    private static final List<View> COLLISION_VIEWS = List.of(new View("01_collision_first_person.png", CameraType.FIRST_PERSON, 0f),
-            new View("02_collision_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
-            new View("03_collision_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
+    private static final List<View> ORIGIN_VIEWS = List.of(new View("01_origin_first_person.png", CameraType.FIRST_PERSON, 0f),
+            new View("02_origin_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
+            new View("03_origin_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
             // Tilted, not straight down: straight down, the objects ahead would be out of the picture.
-            new View("04_collision_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
+            new View("04_origin_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_BALLS, LOOKING_AT_THE_SPHERE,
-        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, GOING_TO_THE_TILTED_BOX, WALKING_TO_THE_TILTED_BOX, RIDING_THE_PLATFORM,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_BALLS, TAKING_THE_PICTURES,
+        LOOKING_AT_THE_SPHERE,
+        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, EDITING_WHILE_PAUSED, GOING_TO_THE_TILTED_BOX, WALKING_TO_THE_TILTED_BOX, RIDING_THE_PLATFORM,
         STANDING_IN_THE_WALL_S_PATH, GOING_TO_THE_AREA, WALKING_THROUGH_THE_AREA, GOING_ABOVE_THE_FLOOR_PIECE, FALLING_ON_THE_FLOOR_PIECE,
-        TAKING_THE_COLLISION_PICTURES, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
+        FOCUS_TO_RESTART, EDITING_IN_FOCUS, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
         REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
@@ -181,6 +202,7 @@ public final class ScreenshotDirector {
     private static long heldChanges;
     private static int ticksHeld;
     private static double ownerZ;
+    private static boolean frontBallSeenHigher;
 
     private ScreenshotDirector() {
     }
@@ -267,8 +289,9 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_FIRST_SCAN -> {
                 // The editor's first scan of the fresh project can end after its first picture, and Play does nothing until then.
                 if (ticksInPhase >= TICKS_FOR_THE_FIRST_SCAN) {
-                    // Out before the Play, so the check sees the game hide it.
+                    // Out before the Play, so the check sees the game hide it, and facing north while the Owner faces away from it.
                     EditorMonitor.show(minecraft);
+                    yaw = START_YAW + TURNED_FROM_THE_MONITOR;
                     play(minecraft, GLFW.GLFW_KEY_F5);
                     enter(Phase.STARTING_THE_GAME);
                 }
@@ -282,6 +305,17 @@ public final class ScreenshotDirector {
                 if (minecraft.screen != null || EditorMonitor.inWorld(minecraft)) {
                     throw failed("The game started, but it left " + (minecraft.screen != null ? "the screen open" : "the monitor in the world"));
                 }
+                Placement placement = placement();
+                double[] origin = {0, 0, 0};
+                placement.toWorld(origin);
+                double[] underTheMonitor = {Math.floor(minecraft.player.getX()), Math.floor(minecraft.player.getY()),
+                    Math.floor(minecraft.player.getZ() - ClientConfig.MONITOR_DISTANCE.get())};
+                if (!Arrays.equals(origin, underTheMonitor) || placement.turns() != 2) {
+                    throw failed("The game's origin should be %s under the monitor, facing north, but it is %s facing %d".formatted(
+                            Arrays.toString(underTheMonitor), Arrays.toString(origin), placement.turns()));
+                }
+                LOGGER.info("[screenshots] The game's origin is under the Editor Monitor and faces its way, not the Owner's");
+                yaw = START_YAW;
                 enter(Phase.WAITING_FOR_THE_OBJECTS);
             }
             case WAITING_FOR_THE_OBJECTS -> {
@@ -302,11 +336,30 @@ public final class ScreenshotDirector {
                 if (waitUntil(objectAt(objects, FRONT_BALL_IN_THE_HOLE, AT_REST) >= 0 && objectAt(objects, OVERHEAD_BALL_REST, AT_REST) >= 0,
                         "the front ball to rest in the hole and the other ball on the Owner's head")) {
                     LOGGER.info("[screenshots] The game's bodies rest on Minecraft's blocks and the Owner, and fell when a block went");
-                    // The crosshair inverts the centre pixel, and the hand covers the view's corner.
-                    minecraft.options.hideGui = true;
-                    lookAt(minecraft, worldOrigin(objects, objectAt(objects, SPINNER, EXACTLY)));
-                    enter(Phase.LOOKING_AT_THE_SPHERE);
+                    view = 0;
+                    enter(Phase.TAKING_THE_PICTURES);
                 }
+            }
+            case TAKING_THE_PICTURES -> {
+                camera = ORIGIN_VIEWS.get(view).camera();
+                pitch = ORIGIN_VIEWS.get(view).pitch();
+                if (!shotSaved(ORIGIN_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < ORIGIN_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_PICTURES);
+                    return;
+                }
+                if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
+                    throw failed("The renderer holds no buffer or no texture for the sample's objects");
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0f;
+                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                minecraft.options.hideGui = true;
+                GameObjects objects = GameObjectRenderer.objects();
+                lookAt(minecraft, worldOrigin(objects, objectAt(objects, SPINNER, EXACTLY)));
+                enter(Phase.LOOKING_AT_THE_SPHERE);
             }
             case LOOKING_AT_THE_SPHERE -> {
                 if (pixelRead()) {
@@ -346,6 +399,28 @@ public final class ScreenshotDirector {
             case RESUMING -> {
                 if (waitUntil(GameObjectRenderer.objects().transformChanges() != heldChanges, "the Spinner to turn again after the pause")) {
                     LOGGER.info("[screenshots] The game held still in Minecraft's pause and went on after it");
+                    if (objectAt(GameObjectRenderer.objects(), TEXTURED_BOX, EXACTLY) < 0) {
+                        throw failed("The textured box is not where the sample puts it");
+                    }
+                    // The plain Editor Screen, as G opens it with no monitor out: it pauses the world, and so the game.
+                    minecraft.setScreen(new EditorScreen(session, EditorSessions.texture(minecraft)));
+                    enter(Phase.EDITING_WHILE_PAUSED);
+                }
+            }
+            case EDITING_WHILE_PAUSED -> {
+                // The game's suspend goes to the editor before F13 does, on the same connection.
+                if (ticksInPhase == 5) {
+                    press(minecraft, GLFW.GLFW_KEY_F13);
+                    ticksHeld = 0;
+                }
+                GameObjects objects = GameObjectRenderer.objects();
+                // In the suspended game the ball stays where the edit put it, which a running game's gravity would not let it do.
+                boolean lifted = objectAt(objects, lifted(1), EXACTLY) >= 0 && objectAt(objects, FRONT_BALL_LIFTED, AT_REST) >= 0;
+                ticksHeld = lifted ? ticksHeld + 1 : 0;
+                if (waitUntil(ticksHeld >= TICKS_TO_HOLD_STILL, "an edit through the debugger to lift the textured box and the front ball "
+                        + "in the paused game")) {
+                    LOGGER.info("[screenshots] An edit through the debugger lifted a mesh and a RigidBody3D while the game was paused");
+                    minecraft.setScreen(null);
                     teleport(minecraft, BEFORE_THE_TILTED_BOX);
                     enter(Phase.GOING_TO_THE_TILTED_BOX);
                 }
@@ -419,33 +494,28 @@ public final class ScreenshotDirector {
                                 feet[1], minecraft.player.fallDistance));
                     }
                     LOGGER.info("[screenshots] The Owner fell three blocks onto the floor piece and stands on it with no fall distance");
-                    view = 0;
-                    enter(Phase.TAKING_THE_COLLISION_PICTURES);
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_RESTART);
                 }
-            }
-            case TAKING_THE_COLLISION_PICTURES -> {
-                camera = COLLISION_VIEWS.get(view).camera();
-                pitch = COLLISION_VIEWS.get(view).pitch();
-                if (!shotSaved(COLLISION_VIEWS.get(view).shot())) {
-                    return;
-                }
-                if (++view < COLLISION_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_COLLISION_PICTURES);
-                    return;
-                }
-                if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
-                    throw failed("The renderer holds no buffer or no texture for the sample's objects");
-                }
-                camera = CameraType.FIRST_PERSON;
-                pitch = 0f;
-                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                enter(Phase.FOCUS_TO_RESTART);
             }
             case FOCUS_TO_RESTART -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus during the game")) {
                     if (!EditorMonitor.inWorld(minecraft)) {
                         throw failed("Focus opened, but the monitor the game hid is still hidden");
                     }
+                    press(minecraft, GLFW.GLFW_KEY_F13);
+                    enter(Phase.EDITING_IN_FOCUS);
+                }
+            }
+            case EDITING_IN_FOCUS -> {
+                GameObjects objects = GameObjectRenderer.objects();
+                // The running game's gravity pulls the ball down at once, so it only has to be seen above where the first edit put it.
+                frontBallSeenHigher |= firstObject(objects, id -> Math.abs(objects.transform(id, 9) - FRONT_BALL_LIFTED[0]) < AT_REST
+                        && objects.transform(id, 10) > FRONT_BALL_LIFTED[1] + 0.5
+                        && Math.abs(objects.transform(id, 11) - FRONT_BALL_LIFTED[2]) < AT_REST) >= 0;
+                if (waitUntil(objectAt(objects, lifted(2), EXACTLY) >= 0 && frontBallSeenHigher,
+                        "an edit through the debugger to lift the textured box and the front ball in the running game")) {
+                    LOGGER.info("[screenshots] An edit through the debugger lifted a mesh and a RigidBody3D while the game ran");
                     play(minecraft, GLFW.GLFW_KEY_F5);
                     enter(Phase.RESTARTING);
                 }
@@ -583,6 +653,11 @@ public final class ScreenshotDirector {
     private static int objectAt(GameObjects objects, double[] point, double within) {
         return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < within
                 && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
+    }
+
+    /** Where the textured box is after {@code edits} edits through the debugger. */
+    private static double[] lifted(int edits) {
+        return new double[] {TEXTURED_BOX[0], TEXTURED_BOX[1] + edits, TEXTURED_BOX[2]};
     }
 
     /** A body is never drawn, so the hidden object is the one invisible object that is not a body. */

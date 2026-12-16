@@ -1,9 +1,9 @@
 package io.github.nimsolated.gdinmc.game;
 
 /**
- * Where the Owner stood at the game's start, and the map between the game's space and the world's. The game's origin is the
- * block the Owner stood in, its +Y is the world's up, and its forward, -Z, is the Owner's facing rounded to a quarter turn. One
- * game unit is one block.
+ * Where the game's space sits in the world, fixed at the game's start, and the map between the two. The game's origin is the
+ * corner of a block, its +Y is the world's up, and its forward, -Z, is a facing rounded to a quarter turn. One game unit is one
+ * block.
  */
 public final class Placement {
 
@@ -14,7 +14,16 @@ public final class Placement {
     private final int cos;
     private final int sin;
 
-    /** {@code yaw} is Minecraft's: 0 faces south (+Z), 90 west, 180 north, 270 east. */
+    /**
+     * The origin in the block at {@code y}'s level under the spot {@code distance} blocks from {@code x}, {@code z} along
+     * {@code yaw}, facing {@code yaw}: where the Editor Monitor floats, on the Owner's floor.
+     */
+    public static Placement ahead(double x, double y, double z, double yaw, double distance) {
+        double radians = Math.toRadians(yaw);
+        return new Placement(x - Math.sin(radians) * distance, y, z + Math.cos(radians) * distance, (float) yaw);
+    }
+
+    /** The origin in the block at x, y, z. {@code yaw} is Minecraft's: 0 faces south (+Z), 90 west, 180 north, 270 east. */
     public Placement(double x, double y, double z, float yaw) {
         originX = Math.floor(x);
         originY = Math.floor(y);
