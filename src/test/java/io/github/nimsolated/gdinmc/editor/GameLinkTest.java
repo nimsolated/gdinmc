@@ -2,6 +2,9 @@ package io.github.nimsolated.gdinmc.editor;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
@@ -10,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -42,6 +46,56 @@ class GameLinkTest {
             byte[] expected = bytes(owner.duplicate());
             events.game.send(owner);
             assertArrayEquals(expected, readBytes(game, expected.length));
+        }
+    }
+
+    @Test
+    void sendsToAGameThatReadsNothingReturnAtOnceAndArriveWholeAndInOrderOnceItReads() throws Exception {
+        Events events = new Events();
+        // Four times the backlog, where loopback's buffers take about half a MiB.
+        int messages = 256;
+        int ints = Math.toIntExact(GameLink.Game.BACKLOG_BYTES * 4 / messages / Integer.BYTES);
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, 5);
+            waitFor(() -> events.drained(link).equals(List.of("started")));
+            // One buffer, rewritten for each message, as the senders reuse theirs.
+            ByteBuffer message = ByteBuffer.allocate(ints * Integer.BYTES);
+            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+                for (int m = 0; m < messages; m++) {
+                    message.clear();
+                    for (int i = 0; i < ints; i++) {
+                        message.putInt(m * ints + i);
+                    }
+                    events.game.send(message.flip());
+                }
+            });
+            assertTrue(events.game.backlogged());
+            ByteBuffer received = ByteBuffer.allocate(messages * ints * Integer.BYTES);
+            EditorSession.readFully(game, received);
+            received.flip();
+            for (int i = 0; i < messages * ints; i++) {
+                if (received.getInt() != i) {
+                    fail("int " + i + " arrived out of order");
+                }
+            }
+            waitFor(() -> !events.game.backlogged());
+        }
+    }
+
+    @Test
+    void closingTheLinkEndsAWriterThatWaitsOnAGameThatReadsNothing() throws Exception {
+        Events events = new Events();
+        GameLink link = listening();
+        try (SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, 5);
+            waitFor(() -> events.drained(link).equals(List.of("started")));
+            events.game.send(ByteBuffer.allocate(Math.toIntExact(GameLink.Game.BACKLOG_BYTES)));
+            // The writer began, and most of the message does not fit loopback's buffers, so it waits in the kernel.
+            readBytes(game, 1);
+            link.close();
+            waitFor(() -> threadsNamed("GDinMC game writer") == 0);
         }
     }
 

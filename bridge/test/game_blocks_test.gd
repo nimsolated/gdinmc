@@ -117,6 +117,23 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	assert_array(regions[-1]).is_equal(expected)
 
 
+func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	_start()
+	_connection.stuck = true
+	await _frames(3)
+	ball.position = Vector3(10.5, 0.5, 0.5)
+	await _frames(6)
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	await get_tree().create_timer(0.1).timeout
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_connection.sent).is_equal([expected])
+
+
 ## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
 ## The errors they print are expected.
 func test_leaving_the_tree_frees_every_physics_rid() -> void:
@@ -203,6 +220,11 @@ func _until(condition: Callable) -> bool:
 
 class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd":
 	var sent: Array[PackedByteArray] = []
+	## A Minecraft that reads too slowly.
+	var stuck := false
+
+	func backlogged() -> bool:
+		return stuck
 
 	func send(bytes: PackedByteArray) -> void:
 		sent.append(bytes.duplicate())

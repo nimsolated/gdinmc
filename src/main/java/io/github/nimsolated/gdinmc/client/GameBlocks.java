@@ -74,6 +74,16 @@ final class GameBlocks {
         if (game == null || placement == null || cells == null) {
             return;
         }
+        // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the next scan and OWNER compare with what went.
+        if (!game.backlogged()) {
+            send(level, player);
+        }
+        // After the lead went out, so the next tick's move meets the bodies where they are now.
+        COLLISION.update(GameObjectRenderer.objects());
+    }
+
+    /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */
+    private static void send(ClientLevel level, LocalPlayer player) {
         cells.take(game.regions());
         READER.level = level;
         if (!cells.scan(READER) && !warned) {
@@ -94,8 +104,6 @@ final class GameBlocks {
             game.send(cellsMessage);
         }
         sendOwner(player);
-        // After the lead went out, so the next tick's move meets the bodies where they are now.
-        COLLISION.update(GameObjectRenderer.objects());
     }
 
     /**
