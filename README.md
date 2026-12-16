@@ -20,8 +20,9 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
 2. In a world, press `G`. GDinMC lists the projects in Godot's own project list, the one its Project Manager shows. Add a
    project there first if it is missing.
 3. Pick a project and press Open. The first time, GDinMC asks to add its Bridge: it copies `addons/gdinmc_bridge/` into the
-   project and enables it in `project.godot`. That is the only change GDinMC makes to a project, and the Bridge does nothing
-   when you open the project in Godot yourself. Later opens update the Bridge's files when GDinMC has newer ones.
+   project and enables it in `project.godot`. That is the only lasting change GDinMC makes to a project, and the Bridge does
+   nothing when you open the project in Godot yourself. A Play adds an autoload only while its game runs, as
+   [Play in Minecraft](#play-in-minecraft) says. Later opens update the Bridge's files when GDinMC has newer ones.
 4. Every key and mouse button goes to Godot, `Esc` and the F keys included, except the Release Key, Right Ctrl by default,
    which leaves the Editor Screen. Godot keeps running, and `G` goes back into it. `Shift+G` opens the project list again:
    picking another project quits the editor first, with Godot's own prompt about unsaved work. The keys can be changed in
@@ -55,6 +56,25 @@ Over the editor's picture, Minecraft's pointer takes the shape Godot gives its o
 resize arrows over splitters. Godot's wait and help pointers show as the arrow.
 
 Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZERTY, `Ctrl+Z` is the key labelled Z.
+
+## Play in Minecraft
+
+With the editor open in GDinMC, Godot's Play buttons run the game in the Minecraft world instead of in a window: Run Project
+(`F5`), Run Current Scene (`F6`) and Run Specific Scene. Godot runs the game as the Game Process, with no window and no sound, and
+the Game Process connects to Minecraft ([ADR 0006](docs/adr/0006-godot-runs-the-game-and-minecraft-draws-it.md)). Play closes the Editor Screen or
+Focus and hides the Editor Monitor, so you see the world. `G` goes back into the editor, and `H` shows the monitor again. A
+monitor the game hid comes back when the game ends.
+
+The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
+when you leave the world or change dimension. A Play during a game restarts it. Minecraft does not draw the game's objects yet:
+issue #63 tracks the rest of milestone 4.
+
+A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
+Minecraft: with Godot's Run Instances above 1, the other instances quit.
+
+While a game runs, the Bridge adds an autoload, `GDinMCGame`, to `project.godot`, and it removes the autoload when the game
+stops. If Minecraft or the editor is killed during a game, the next time the project opens, in GDinMC or in plain Godot, the
+Bridge removes it.
 
 ## Watching
 
@@ -139,11 +159,12 @@ sides read the example messages in `bridge/test/protocol_examples.txt`.
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it asks the editor to quit, checks that the screen reports a normal close,
-and closes the game.
+until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
+starts a game that closes the screen and hides the monitor, `F5` in Focus restarts it, `F8` stops it, leaving the world stops it,
+and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. No work in progress has a client check
-now. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,

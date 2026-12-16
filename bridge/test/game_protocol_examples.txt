@@ -1,0 +1,8 @@
+# Messages between the mod and the Game Process, in the same framing as protocol_examples.txt. The mod's GameMessagesTest and the
+# Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
+# name = hex of the whole message, length prefix included
+
+# HELLO, game protocol 1, token "abc123"
+hello = 0d00000001010000000600616263313233
+# WELCOME
+welcome = 0100000065

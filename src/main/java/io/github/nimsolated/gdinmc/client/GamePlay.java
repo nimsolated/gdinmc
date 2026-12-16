@@ -1,0 +1,123 @@
+package io.github.nimsolated.gdinmc.client;
+
+import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.editor.GameLink;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * The game the editor's Play runs in the world (ADR 0006): it clears the view when the game starts, pauses the game with the world,
+ * and stops it when the Owner leaves the world or its dimension. Main thread only.
+ */
+@EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
+public final class GamePlay {
+
+    private static final GameLink.GameSink SINK = new GameLink.GameSink() {
+        @Override
+        public void gameStarted() {
+            started(Minecraft.getInstance());
+        }
+
+        @Override
+        public void gameEnded(String reason) {
+            clear();
+        }
+    };
+
+    /** The session whose editor runs the live game, or null while no game runs. */
+    private static @Nullable EditorSession playingOn;
+    /** The Owner's dimension at Play. */
+    private static @Nullable ResourceKey<Level> dimension;
+    /** Whether the game was last told to pause. A game starts running. */
+    private static boolean paused;
+    private static boolean hidesMonitor;
+    /** Games started since Minecraft started, so the test run can tell a restart from the game before. */
+    private static int starts;
+
+    private GamePlay() {
+    }
+
+    static boolean playing() {
+        return playingOn != null;
+    }
+
+    /** Whether a game hides the Editor Monitor: the game started with it out, and H has not shown it since. */
+    static boolean hidesMonitor() {
+        return hidesMonitor;
+    }
+
+    static void showMonitor() {
+        hidesMonitor = false;
+    }
+
+    static int starts() {
+        return starts;
+    }
+
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Post event) {
+        if (playingOn != null) {
+            follow(Minecraft.getInstance(), playingOn);
+        }
+        EditorSession session = EditorSessions.current();
+        if (session != null && session.state() != EditorSession.State.ENDED) {
+            // After follow, so a game that starts now is followed from the next tick, once Minecraft has seen its screen close.
+            session.drainGame(SINK);
+        }
+    }
+
+    private static void follow(Minecraft minecraft, EditorSession session) {
+        LocalPlayer player = minecraft.player;
+        if (session.state() == EditorSession.State.ENDED) {
+            // The editor quit or crashed, and its game went with it.
+            clear();
+        } else if (player == null || player.level().dimension() != dimension) {
+            // The Owner left the world or the dimension at Play, also by respawning in another.
+            end();
+        } else if (minecraft.isPaused() != paused) {
+            // This event fires while the world is paused too.
+            paused = !paused;
+            session.gameSuspend(paused);
+        }
+    }
+
+    /** Stops the game in the editor, as its Stop button would. The game counts as ended at once, not when the editor's stop lands. */
+    static void end() {
+        if (playingOn != null) {
+            playingOn.stopGame();
+            clear();
+        }
+    }
+
+    private static void started(Minecraft minecraft) {
+        EditorSession session = EditorSessions.current();
+        if (minecraft.player == null) {
+            // Play pressed in the editor's own window while Minecraft shows its menus: no world to play in.
+            session.stopGame();
+            return;
+        }
+        playingOn = session;
+        dimension = minecraft.player.level().dimension();
+        paused = false;
+        hidesMonitor = EditorMonitor.isOut();
+        starts++;
+        // Also Focus, whose screen is an EditorScreen.
+        if (minecraft.screen instanceof EditorScreen) {
+            minecraft.setScreen(null);
+        }
+    }
+
+    private static void clear() {
+        playingOn = null;
+        dimension = null;
+        hidesMonitor = false;
+    }
+}

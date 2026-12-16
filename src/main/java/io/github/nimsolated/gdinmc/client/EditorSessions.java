@@ -212,6 +212,8 @@ public final class EditorSessions {
             EditorMonitor.show(minecraft);
             minecraft.setScreen(null);
         } else if (EditorMonitor.isOut()) {
+            // Focus on a monitor a game hid shows it again, as it was before the Play.
+            GamePlay.showMonitor();
             minecraft.setScreen(new MonitorFocusScreen(session, texture(minecraft)));
         } else {
             minecraft.setScreen(new EditorScreen(session, texture(minecraft)));

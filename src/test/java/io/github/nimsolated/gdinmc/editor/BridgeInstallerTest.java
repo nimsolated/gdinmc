@@ -54,6 +54,18 @@ class BridgeInstallerTest {
         assertFalse(Files.exists(project.resolve("addons/gdinmc_bridge/old.gd")));
     }
 
+    @Test
+    void aGameAutoloadLeftByAKilledGameIsRemoved() throws IOException {
+        Path project = project();
+        String enabled = "[editor_plugins]\n\nenabled=PackedStringArray(\"" + ProjectGodotFile.BRIDGE_PLUGIN + "\")\n";
+        Files.writeString(project.resolve("project.godot"), PROJECT_FILE
+                + "\n[autoload]\n\nGDinMCGame=\"*res://addons/gdinmc_bridge/game/gdinmc_game.gd\"\n\n" + enabled);
+
+        BridgeInstaller.install(bridge("plugin.cfg", "[plugin]\n"), project);
+
+        assertEquals(PROJECT_FILE + "\n" + enabled, Files.readString(project.resolve("project.godot")));
+    }
+
     private Path bridge(String... namesAndTexts) throws IOException {
         Path source = Files.createDirectories(folder.resolve("mod").resolve(BridgeInstaller.BRIDGE_FOLDER));
         for (int i = 0; i < namesAndTexts.length; i += 2) {

@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
+import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,6 +14,7 @@ import java.util.List;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.NarratorStatus;
+import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -35,6 +37,8 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 /**
@@ -42,11 +46,12 @@ import org.slf4j.Logger;
  * Gradle task). It opens a flat test world by itself, opens a real Godot editor in the Editor Screen, runs the checks of the work in
  * progress and closes the game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
- * <p>It holds only the checks of the work in progress, so a run stays short. No work in progress has a client check now. The run gives the
- * test Godot ({@code gdinmc.testGodot}) a project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the
- * Bridge when asked, waits until the editor's picture fills the window, asks the editor to quit and checks that the connection ends with a
- * normal close. That is what the CI job needs to catch a crash while the client starts or draws the editor, and the next check starts from
- * that open editor. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
+ * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
+ * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
+ * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
+ * a game that closes the screen and hides the monitor, F5 in Focus restarts it, F8 stops it, leaving the world stops it, and the game's
+ * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal
+ * close. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
  * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
  * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
  * Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed. The
@@ -74,15 +79,20 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    private static final int TICKS_BEFORE_THE_SHOT = 20;
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
+        STARTING_THE_GAME, GAME_STARTED, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE, REMOVING_THE_AUTOLOAD,
         QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
+    private static String pendingShot;
+    /** {@link GamePlay#starts()} before a Play, so a restart is told from the game that already ran. */
+    private static int startsBefore;
 
     private ScreenshotDirector() {
     }
@@ -161,8 +171,68 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_PICTURE -> {
                 if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
-                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames; no client check is in progress",
-                            session.latestFrameSize(), session.framesReceived());
+                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
+                            session.framesReceived());
+                    // Out before the Play, so the check sees the game hide it.
+                    EditorMonitor.show(minecraft);
+                    play(minecraft, GLFW.GLFW_KEY_F5);
+                    enter(Phase.STARTING_THE_GAME);
+                }
+            }
+            case STARTING_THE_GAME -> {
+                if (waitUntil(GamePlay.playing(), "the game to start")) {
+                    enter(Phase.GAME_STARTED);
+                }
+            }
+            case GAME_STARTED -> {
+                if (minecraft.screen != null || EditorMonitor.inWorld(minecraft)) {
+                    throw failed("The game started, but it left " + (minecraft.screen != null ? "the screen open" : "the monitor in the world"));
+                }
+                if (shotSaved("01_game_started_first_person.png")) {
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_RESTART);
+                }
+            }
+            case FOCUS_TO_RESTART -> {
+                if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus during the game")) {
+                    if (!EditorMonitor.inWorld(minecraft)) {
+                        throw failed("Focus opened, but the monitor the game hid is still hidden");
+                    }
+                    play(minecraft, GLFW.GLFW_KEY_F5);
+                    enter(Phase.RESTARTING);
+                }
+            }
+            case RESTARTING -> {
+                if (waitUntil(GamePlay.starts() > startsBefore && GamePlay.playing(), "the game to start again")) {
+                    LOGGER.info("[screenshots] F5 in Focus restarted the game");
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
+                }
+            }
+            case FOCUS_TO_STOP -> {
+                if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
+                    press(minecraft, GLFW.GLFW_KEY_F8);
+                    enter(Phase.STOPPING);
+                }
+            }
+            case STOPPING -> {
+                if (waitUntil(!GamePlay.playing(), "F8 to stop the game")) {
+                    LOGGER.info("[screenshots] F8 stopped the game");
+                    // Focus stays open after a Stop, so the next F5 goes to the editor too.
+                    play(minecraft, GLFW.GLFW_KEY_F5);
+                    enter(Phase.STARTING_TO_LEAVE);
+                }
+            }
+            case STARTING_TO_LEAVE -> {
+                if (waitUntil(GamePlay.starts() > startsBefore && GamePlay.playing(), "the game to start before leaving")) {
+                    // The path that leaving the world or the dimension takes.
+                    GamePlay.end();
+                    enter(Phase.REMOVING_THE_AUTOLOAD);
+                }
+            }
+            case REMOVING_THE_AUTOLOAD -> {
+                if (waitUntil(!projectHasTheGameAutoload(), "the game's autoload to leave project.godot")) {
+                    LOGGER.info("[screenshots] Leaving the world stopped the game, and project.godot holds no game autoload");
                     session.requestQuit();
                     enter(Phase.QUITTING);
                 }
@@ -183,6 +253,47 @@ public final class ScreenshotDirector {
             }
             case DONE -> {
             }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRenderFrame(RenderFrameEvent.Post event) {
+        if (!ENABLED || pendingShot == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
+                message -> LOGGER.info("[screenshots] {}", message.getString()));
+        pendingShot = null;
+    }
+
+    /** Asks for a picture once the phase has settled, and tells when it is saved. */
+    private static boolean shotSaved(String name) {
+        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
+            pendingShot = name;
+        }
+        return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
+    }
+
+    /** Presses a key into the open Editor Screen, which hands it to Godot. */
+    private static void press(Minecraft minecraft, int key) {
+        long window = minecraft.getWindow().getWindow();
+        minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_PRESS, 0);
+        minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_RELEASE, 0);
+    }
+
+    /** Presses a Play key, and keeps the count of games so far to tell the new game by. */
+    private static void play(Minecraft minecraft, int key) {
+        startsBefore = GamePlay.starts();
+        press(minecraft, key);
+    }
+
+    private static boolean projectHasTheGameAutoload() {
+        try {
+            String text = Files.readString(testProject().resolve("project.godot"));
+            return !ProjectGodotFile.withoutBridgeAutoload(text).equals(text);
+        } catch (IOException e) {
+            throw failed("Could not read the test project's project.godot: " + e);
         }
     }
 

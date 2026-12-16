@@ -50,7 +50,7 @@ public final class BridgeInstaller {
         }
         Path projectFile = project.resolve("project.godot");
         String text = Files.readString(projectFile, StandardCharsets.UTF_8);
-        String enabled = ProjectGodotFile.withPluginEnabled(text, ProjectGodotFile.BRIDGE_PLUGIN);
+        String enabled = ProjectGodotFile.withoutBridgeAutoload(ProjectGodotFile.withPluginEnabled(text, ProjectGodotFile.BRIDGE_PLUGIN));
         if (!enabled.equals(text)) {
             // A crash halfway through leaves the old file whole, never half a file.
             Path written = project.resolve("project.godot.gdinmc");

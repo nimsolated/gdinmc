@@ -2,11 +2,14 @@
 extends EditorPlugin
 
 ## GDinMC's Bridge. It does nothing unless GDinMC started this editor, which it can
-## tell from the GDINMC_PORT and GDINMC_TOKEN environment variables.
+## tell from the GDINMC_PORT and GDINMC_TOKEN environment variables. Then a Play runs the
+## game in the Minecraft world, unless the scene's root is 2D or Control.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
 const FrameCapture := preload("frame_capture.gd")
+const GameDebugger := preload("game_debugger.gd")
+const GameRun := preload("game_run.gd")
 const InputInjector := preload("input_injector.gd")
 const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
@@ -20,6 +23,7 @@ const TEST_SCENE := "res://sample/main.tscn"
 
 var _connection: BridgeConnection
 var _frame_capture: FrameCapture
+var _game_debugger: GameDebugger
 var _input_injector := InputInjector.new()
 var _test_probe: TestProbe
 var _test_scene_pending := false
@@ -34,6 +38,8 @@ var _own_window: WindowPlacement
 
 
 func _enter_tree() -> void:
+	# Left in project.godot when Minecraft or the editor was killed during a game. Plain Godot cleans it too.
+	GameRun.set_autoload(false)
 	var port := OS.get_environment("GDINMC_PORT").to_int()
 	if port <= 0:
 		return
@@ -46,6 +52,9 @@ func _enter_tree() -> void:
 		return
 	_connection.message_received.connect(_on_message_received)
 	_connection.connection_lost.connect(_on_connection_lost)
+	_game_debugger = GameDebugger.new()
+	_game_debugger.session_stopped.connect(_on_game_session_stopped)
+	add_debugger_plugin(_game_debugger)
 	# Minecraft's first WINDOW_RECT moves the window, so it is still where Godot put it.
 	var layout := ConfigFile.new()
 	layout.load(EditorInterface.get_editor_paths().get_project_settings_dir().path_join("editor_layout.cfg"))
@@ -76,6 +85,10 @@ func _exit_tree() -> void:
 	if _connection:
 		_connection.close()
 		_connection = null
+	if _game_debugger:
+		remove_debugger_plugin(_game_debugger)
+		_game_debugger = null
+	GameRun.set_autoload(false)
 
 
 func _process(_delta: float) -> void:
@@ -134,6 +147,10 @@ func _on_message_received(message: Dictionary) -> void:
 			get_parent().notification.call_deferred(NOTIFICATION_WM_CLOSE_REQUEST)
 		BridgeProtocol.MessageType.PICTURE_SCALE:
 			_frame_capture.set_divisor(message[&"divisor"])
+		BridgeProtocol.MessageType.STOP_GAME:
+			EditorInterface.stop_playing_scene()
+		BridgeProtocol.MessageType.GAME_SUSPEND:
+			_game_debugger.suspend(message[&"suspended"])
 
 
 func _on_connection_lost() -> void:
@@ -146,6 +163,26 @@ func _on_connection_lost() -> void:
 	window.borderless = false
 	_own_window.put_back(window)
 	window.move_to_foreground()
+	# The game's own link to Minecraft is gone too, so the game quits.
+	GameRun.set_autoload(false)
+
+
+## Godot calls this at every Play, after the build and before the game starts.
+func _run_scene(scene: String, args: PackedStringArray) -> PackedStringArray:
+	var in_minecraft := _connection != null and not _connection.is_lost() and GameRun.plays_in_minecraft(scene)
+	GameRun.set_autoload(in_minecraft)
+	return GameRun.headless(args) if in_minecraft else args
+
+
+## Deferred, because a Play during a game stops the old game right before it starts the new one,
+## and the new game's autoload must stay.
+func _on_game_session_stopped() -> void:
+	_remove_autoload_after_play.call_deferred()
+
+
+func _remove_autoload_after_play() -> void:
+	if not EditorInterface.is_playing_scene():
+		GameRun.set_autoload(false)
 
 
 ## Godot calls this while it saves the project's editor layout, right after it wrote its

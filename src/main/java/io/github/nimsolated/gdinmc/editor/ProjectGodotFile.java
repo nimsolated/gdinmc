@@ -9,7 +9,9 @@ import org.jetbrains.annotations.Nullable;
 public final class ProjectGodotFile {
 
     public static final String BRIDGE_PLUGIN = "res://addons/gdinmc_bridge/plugin.cfg";
+    private static final String BRIDGE_FOLDER = "res://addons/gdinmc_bridge/";
     private static final String PLUGINS_SECTION = "[editor_plugins]";
+    private static final String AUTOLOAD_SECTION = "[autoload]";
     private static final String ENABLED = "enabled=";
     private static final String NAME = "config/name=";
 
@@ -62,6 +64,45 @@ public final class ProjectGodotFile {
         }
         String ending = text.isEmpty() || text.endsWith("\n") ? "" : newline;
         return text + ending + newline + PLUGINS_SECTION + newline + newline + enabled + newline;
+    }
+
+    /**
+     * The text without autoloads from the Bridge's folder, or the same text when it has none. The Bridge adds its game autoload on
+     * Play and takes it away on Stop, so one is left only when Minecraft or Godot was killed during a game. A section left empty goes.
+     */
+    public static String withoutBridgeAutoload(String text) {
+        String newline = text.contains("\r\n") ? "\r\n" : "\n";
+        List<String> lines = new ArrayList<>(Arrays.asList(text.split("\\R", -1)));
+        int header = lines.stream().map(String::strip).toList().indexOf(AUTOLOAD_SECTION);
+        if (header < 0) {
+            return text;
+        }
+        int end = header + 1;
+        while (end < lines.size() && !lines.get(end).strip().startsWith("[")) {
+            end++;
+        }
+        boolean removed = false;
+        boolean othersLeft = false;
+        for (int i = end - 1; i > header; i--) {
+            String trimmed = lines.get(i).strip();
+            String value = unquote(trimmed.substring(trimmed.indexOf('=') + 1));
+            if (value.startsWith("*" + BRIDGE_FOLDER) || value.startsWith(BRIDGE_FOLDER)) {
+                lines.remove(i);
+                end--;
+                removed = true;
+            } else if (!trimmed.isEmpty()) {
+                othersLeft = true;
+            }
+        }
+        if (!removed) {
+            return text;
+        }
+        if (!othersLeft) {
+            lines.subList(header, end).clear();
+        }
+        String stripped = String.join(newline, lines);
+        // A last section takes the file's final newline with it.
+        return text.endsWith("\n") && !stripped.endsWith("\n") ? stripped + newline : stripped;
     }
 
     /** A Godot string value: quoted, with \" and \\ escaped. */

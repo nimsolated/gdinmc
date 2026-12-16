@@ -64,6 +64,8 @@ public final class EditorSession implements AutoCloseable {
 
     private final String token;
     private final ServerSocketChannel server;
+    /** Lives as long as the session: the editor's Play can start a game at any time, and closing the editor ends it. */
+    private final GameLink gameLink;
     private final Object writeLock = new Object();
     private final Object frameLock = new Object();
     private final AtomicLong framesReceived = new AtomicLong();
@@ -100,6 +102,12 @@ public final class EditorSession implements AutoCloseable {
         this.token = token;
         server = ServerSocketChannel.open().bind(new InetSocketAddress(InetAddress.getByAddress(IPV4_LOOPBACK), 0), 1);
         server.configureBlocking(false);
+        try {
+            gameLink = new GameLink(token);
+        } catch (IOException e) {
+            closeQuietly(server);
+            throw e;
+        }
     }
 
     /** Listens, starts Godot on the project and waits for its Bridge on another thread. */
@@ -109,7 +117,8 @@ public final class EditorSession implements AutoCloseable {
         EditorSession session = new EditorSession(HexFormat.of().formatHex(secret));
         try {
             session.project = project;
-            session.process = GodotLauncher.launch(godotExecutable, project, session.port(), session.token, logFile, testRun);
+            session.process = GodotLauncher.launch(godotExecutable, project, session.port(), session.gameLink.port(), session.token,
+                    logFile, testRun);
         } catch (IOException e) {
             session.close();
             throw e;
@@ -127,11 +136,27 @@ public final class EditorSession implements AutoCloseable {
         // A connection to a Godot that outlives Minecraft must not keep the game's process alive.
         reader.setDaemon(true);
         reader.start();
+        gameLink.start();
     }
 
     /** The project folder the editor opened. */
     public @Nullable Path project() {
         return project;
+    }
+
+    /** Hands the game link's news since the last call to the sink. Main thread. */
+    public void drainGame(GameLink.GameSink sink) {
+        gameLink.drain(sink);
+    }
+
+    /** Asks the editor to stop its running game, as its Stop button would. */
+    public void stopGame() {
+        send(Messages.encodeStopGame());
+    }
+
+    /** Pauses the running game with the world, or lets it go on. */
+    public void gameSuspend(boolean suspended) {
+        send(Messages.encodeGameSuspend(suspended));
     }
 
     /** Asks the editor to quit. It asks the player about unsaved work first, and the player may say no. */
@@ -363,7 +388,7 @@ public final class EditorSession implements AutoCloseable {
                         if (key.channel() == server) {
                             SocketChannel candidate = server.accept();
                             if (candidate != null) {
-                                candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ, new PendingHello());
+                                candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ, new PendingHello(Messages.HELLO));
                             }
                         } else if (key.isValid()) {
                             bridge = bridgeOnceItsHelloArrives(key);
@@ -389,12 +414,13 @@ public final class EditorSession implements AutoCloseable {
         SocketChannel candidate = (SocketChannel) key.channel();
         Hello hello;
         try {
-            hello = ((PendingHello) key.attachment()).readFrom(candidate);
+            ByteBuffer payload = ((PendingHello) key.attachment()).readFrom(candidate);
+            if (payload == null) {
+                return null;
+            }
+            hello = Messages.decodeHello(payload);
         } catch (IOException e) {
             refuse(candidate);
-            return null;
-        }
-        if (hello == null) {
             return null;
         }
         if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), hello.token().getBytes(StandardCharsets.UTF_8))) {
@@ -414,33 +440,6 @@ public final class EditorSession implements AutoCloseable {
     private static void refuse(SocketChannel candidate) {
         LOGGER.warn("Refused a connection to the GDinMC port that did not carry the session token");
         closeQuietly(candidate);
-    }
-
-    /** One connection's HELLO, read as its bytes arrive. */
-    private static final class PendingHello {
-        private final ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        private @Nullable ByteBuffer payload;
-
-        /** The HELLO once all of it is in, or null while more is to come. Throws when the connection sends anything else. */
-        @Nullable Hello readFrom(SocketChannel candidate) throws IOException {
-            if (payload == null) {
-                if (candidate.read(header) < 0) {
-                    throw new EOFException();
-                }
-                if (header.hasRemaining()) {
-                    return null;
-                }
-                int payloadLength = header.flip().getInt() - 1;
-                if (header.get() != Messages.HELLO || payloadLength < 0 || payloadLength > Messages.MAX_HELLO_BYTES) {
-                    throw new ProtocolException("The first message is not a HELLO");
-                }
-                payload = ByteBuffer.allocate(payloadLength);
-            }
-            if (payload.hasRemaining() && candidate.read(payload) < 0) {
-                throw new EOFException();
-            }
-            return payload.hasRemaining() ? null : Messages.decodeHello(payload.flip());
-        }
     }
 
     private void receiveFrame(SocketChannel bridge, int payloadLength, ByteBuffer frameSizeBytes) throws IOException {
@@ -463,7 +462,7 @@ public final class EditorSession implements AutoCloseable {
         }
     }
 
-    private static void readFully(SocketChannel from, ByteBuffer into) throws IOException {
+    static void readFully(SocketChannel from, ByteBuffer into) throws IOException {
         while (into.hasRemaining()) {
             if (from.read(into) < 0) {
                 throw new EOFException();
@@ -482,9 +481,10 @@ public final class EditorSession implements AutoCloseable {
         LOGGER.info("The editor connection ended: {}", reason);
         closeQuietly(server);
         closeQuietly(channel);
+        gameLink.close();
     }
 
-    private static void closeQuietly(@Nullable Channel toClose) {
+    static void closeQuietly(@Nullable Channel toClose) {
         if (toClose == null) {
             return;
         }
