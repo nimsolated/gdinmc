@@ -254,6 +254,7 @@ public final class GameObjectRenderer {
         if (shader == null || placement == null || level == null || OBJECTS.count() == 0) {
             return;
         }
+        OBJECTS.blend(System.nanoTime());
         Vec3 camera = event.getCamera().getPosition();
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
         began = false;

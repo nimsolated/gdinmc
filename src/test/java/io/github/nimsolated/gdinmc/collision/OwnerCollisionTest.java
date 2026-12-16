@@ -149,7 +149,7 @@ class OwnerCollisionTest {
                 before = threads.getCurrentThreadAllocatedBytes();
             }
             platform[10] = (i % 40) * 0.01f;
-            objects.applyTransform(0, platform, 0);
+            objects.applyTransform(0, platform, 0, 0);
             collision.update(objects);
             // Round a circle 3 blocks wide, through the bodies. Each lap starts again from the same spot, because the box stuck in a
             // corner shifts the rest of its lap away from them.
@@ -187,7 +187,7 @@ class OwnerCollisionTest {
     }
 
     private void place(int id, float[] transform) {
-        objects.applyTransform(id, transform, 0);
+        objects.applyTransform(id, transform, 0, 0);
     }
 
     private static BodyShape box(float x, float y, float z) {

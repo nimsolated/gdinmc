@@ -13,6 +13,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
@@ -45,6 +46,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
@@ -56,8 +58,11 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
- * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
+ * the sample's 34 Game Objects. It watches the Spinner turn for five seconds. Each drawn turn must be close to its newest transform,
+ * and once three gaps between its transforms have had two or more frames drawn in them, the frames of at least one gap must differ.
+ * It logs how often it could tell, since a slow machine draws too few frames, and takes pictures of the turning sample from four
+ * views. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project
+ * afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
  * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
  * picture taking they use, are in the git history of this file and come back when that work changes.
  */
@@ -82,6 +87,9 @@ public final class ScreenshotDirector {
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
     private static final int SAMPLE_OBJECTS = 34;
+    /** Where {@code bridge/sample/main.tscn} puts the Spinner, in the game's units. It turns in place, so its origin finds it. */
+    private static final double[] SPINNER = {0, 1.5, -5};
+    private static final int TICKS_TO_WATCH_THE_SPINNER = 100;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -94,10 +102,12 @@ public final class ScreenshotDirector {
                 new View("04_" + topic + "_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
     }
 
+    private static final List<View> SMOOTH_VIEWS = views("smooth");
+
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WATCHING_THE_SPINNER, TAKING_THE_SMOOTH_PICTURES,
+        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -113,6 +123,7 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
+    private static @Nullable SpinnerWatch spinnerWatch;
 
     private ScreenshotDirector() {
     }
@@ -211,10 +222,45 @@ public final class ScreenshotDirector {
                 }
             }
             case WAITING_FOR_THE_OBJECTS -> {
-                if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                GameObjects objects = GameObjectRenderer.objects();
+                if (waitUntil(objects.count() == SAMPLE_OBJECTS, "the sample's objects")) {
+                    int spinner = objectAt(objects, SPINNER);
+                    if (spinner < 0) {
+                        throw failed("No object is where main.tscn puts the Spinner");
+                    }
+                    spinnerWatch = new SpinnerWatch(spinner);
+                    enter(Phase.WATCHING_THE_SPINNER);
                 }
+            }
+            case WATCHING_THE_SPINNER -> {
+                if (ticksInPhase >= TICKS_TO_WATCH_THE_SPINNER) {
+                    SpinnerWatch watch = spinnerWatch;
+                    spinnerWatch = null;
+                    LOGGER.info("[screenshots] The Spinner's transform came {} times. {} gaps between two had 2 or more frames drawn soon "
+                            + "after a blended one, and in {} of them the frames drew different turns", watch.arrivals, watch.judged,
+                            watch.differ);
+                    if (watch.judged >= 3 && watch.differ == 0) {
+                        throw failed("The Spinner is drawn in steps: in none of %d gaps with 2 or more frames did its turn change"
+                                .formatted(watch.judged));
+                    }
+                    view = 0;
+                    enter(Phase.TAKING_THE_SMOOTH_PICTURES);
+                }
+            }
+            case TAKING_THE_SMOOTH_PICTURES -> {
+                camera = SMOOTH_VIEWS.get(view).camera();
+                pitch = SMOOTH_VIEWS.get(view).pitch();
+                if (!shotSaved(SMOOTH_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < SMOOTH_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_SMOOTH_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0;
+                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
@@ -275,6 +321,9 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
+        if (ENABLED && spinnerWatch != null) {
+            spinnerWatch.drawn(GameObjectRenderer.objects());
+        }
         if (!ENABLED || (pendingShot == null && !pendingPixel)) {
             return;
         }
@@ -289,6 +338,72 @@ public final class ScreenshotDirector {
                 centrePixel = image.getPixelRGBA(image.getWidth() / 2, image.getHeight() / 2);
             }
             pendingPixel = false;
+        }
+    }
+
+    /** What the run sees of the Spinner's drawn turns, frame by frame, between the arrivals of its transforms. */
+    private static final class SpinnerWatch {
+
+        /**
+         * The longest gap between two arrivals, as the run sees them up to a frame late, after which it judges the next gap. The store
+         * jumps instead of blending after 100 ms, and a gap seen as this long, in a gap whose frames came this close too, was shorter.
+         */
+        private static final long BLENDED_GAP_NANOS = 50_000_000L;
+        /** How far a float of the drawn turn may lag the newest transform; a blend gone wrong is far off, a turned axis by 2. */
+        private static final float MOST_LAG = 0.25f;
+
+        private final int id;
+        private final float[] target = new float[12];
+        private final float[] firstDrawn = new float[12];
+        private final float[] drawn = new float[12];
+        private long arrivedAt;
+        private long gapBefore = Long.MAX_VALUE;
+        private int frames;
+        private boolean framesDiffer;
+        int arrivals;
+        /** The gaps with two or more frames drawn in them, soon after a blended arrival, and those whose frames drew different turns. */
+        int judged;
+        int differ;
+
+        SpinnerWatch(int id) {
+            this.id = id;
+        }
+
+        /** Takes the frame just drawn. A new transform came before it when the newest one changed: the Spinner turns every time. */
+        void drawn(GameObjects objects) {
+            if (!objects.live(id)) {
+                throw failed("The Spinner is gone");
+            }
+            long now = System.nanoTime();
+            boolean arrived = false;
+            for (int i = 0; i < 12; i++) {
+                arrived |= objects.transform(id, i) != target[i];
+                target[i] = objects.transform(id, i);
+            }
+            if (arrived) {
+                if (frames >= 2 && gapBefore <= BLENDED_GAP_NANOS && now - arrivedAt <= BLENDED_GAP_NANOS) {
+                    judged++;
+                    differ += framesDiffer ? 1 : 0;
+                }
+                gapBefore = now - arrivedAt;
+                arrivedAt = now;
+                arrivals++;
+                frames = 0;
+                framesDiffer = false;
+            }
+            objects.placement(id, -1, drawn);
+            for (int i = 0; i < 12; i++) {
+                if (Math.abs(drawn[i] - target[i]) > MOST_LAG) {
+                    throw failed("The Spinner is drawn at %s, far from its newest transform %s".formatted(Arrays.toString(drawn),
+                            Arrays.toString(target)));
+                }
+            }
+            if (frames == 0) {
+                System.arraycopy(drawn, 0, firstDrawn, 0, 12);
+            } else {
+                framesDiffer |= !Arrays.equals(drawn, firstDrawn);
+            }
+            frames++;
         }
     }
 
