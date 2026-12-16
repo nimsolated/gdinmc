@@ -62,6 +62,25 @@ func test_only_a_moved_node_is_in_the_next_transforms() -> void:
 	assert_float(_connection.sent[0].decode_float(9 + 48)).is_equal(6.0)
 
 
+func test_a_backlog_holds_transforms_back_and_the_next_carries_the_newest_places() -> void:
+	var moved := _box(Vector3.ZERO)
+	_box(Vector3.ONE)
+	_start()
+	await _frames(3)
+	_connection.sent.clear()
+	_connection.stuck = true
+	moved.position = Vector3(1, 0, 0)
+	await _frames(2)
+	moved.position = Vector3(4, 5, 6)
+	await _frames(2)
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	await _frames(1)
+	assert_array(_types()).is_equal([TRANSFORMS])
+	assert_array(_moved_ids()).is_equal([0])
+	assert_array(_origin(_connection.sent[0], 0)).is_equal([4.0, 5.0, 6.0])
+
+
 func test_hiding_a_node_sends_its_object_again() -> void:
 	var node := _box(Vector3.ZERO)
 	_start()
@@ -267,6 +286,23 @@ func test_a_still_soft_body_sends_its_points_once_and_again_after_its_object() -
 	assert_array(_types().filter(func(type: int) -> bool: return type != TRANSFORMS)).is_equal([OBJECT, POINTS])
 
 
+func test_a_backlog_holds_points_back_until_minecraft_reads_again() -> void:
+	var body: SoftBody3D = auto_free(SoftBody3D.new())
+	body.mesh = PlaneMesh.new()
+	get_tree().root.add_child(body)
+	_start()
+	assert_bool((await _until_points(0)).is_empty()).is_false()
+	_connection.stuck = true
+	_connection.sent.clear()
+	# Falling, its points move at every step.
+	for i in 3:
+		await get_tree().physics_frame
+	await _frames(1)
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	assert_bool((await _until_points(0)).is_empty()).is_false()
+
+
 ## Frames are driven by hand for 150 ms, so the 20-a-second state poll runs at least twice inside the measured block. The
 ## peak catches an allocation freed again before the next frame; arming puts usage at the peak so any allocation raises it.
 func test_frames_that_only_move_objects_allocate_nothing() -> void:
@@ -435,6 +471,11 @@ class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd
 	## Off for the allocation check, which must see only the tracker's own work.
 	var keep := true
 	var count := 0
+	## A Minecraft that reads too slowly.
+	var stuck := false
+
+	func backlogged() -> bool:
+		return stuck
 
 	func send(bytes: PackedByteArray) -> void:
 		count += 1

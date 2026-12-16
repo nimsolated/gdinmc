@@ -36,9 +36,14 @@ final class PictureEncoder {
     private static final int CHANNELS = 4;
     private static final int ALL_TILES = (1 << PictureTiles.COUNT) - 1;
 
-    /** The last frame of this session that was encoded. Client thread only, like everything here but the work itself. */
+    /**
+     * The last frame of this session that was encoded, and the limits it was encoded for. Client thread only, like everything here but
+     * the work itself.
+     */
     private @Nullable EditorSession lastSession;
     private long lastFrame = -1;
+    private @Nullable PictureSize lastMaxSize;
+    private int lastMaxBytes;
     private boolean busy;
     private boolean warned;
     /** The size and byte limit of the last update sent, or null when the next must hold every tile. */
@@ -69,17 +74,22 @@ final class PictureEncoder {
     /**
      * Starts encoding the session's newest frame and offers its tiles to {@code send} on the client thread, which answers whether it
      * sent them. Nothing is offered when a tile fits at no quality. False when an encode is running or the newest frame was already
-     * encoded.
+     * encoded for these limits.
      */
     boolean encode(EditorSession session, PictureSize maxSize, int maxBytes, Predicate<Picture> send) {
         long newest = session.framesReceived();
-        if (busy || newest == 0 || session == lastSession && newest == lastFrame) {
+        // A credit with other limits takes the same frame again: an idle editor may draw no other, and the server may hold no picture
+        // it can send under them.
+        if (busy || newest == 0
+                || session == lastSession && newest == lastFrame && maxSize.equals(lastMaxSize) && maxBytes == lastMaxBytes) {
             return false;
         }
         busy = true;
         // Set now, so a frame that fails to encode is not tried again every tick.
         lastSession = session;
         lastFrame = newest;
+        lastMaxSize = maxSize;
+        lastMaxBytes = maxBytes;
         // The server may have refused the last update under the limits it had then, so after a change the next holds every tile.
         PictureSize base = sentMaxBytes == maxBytes ? sentSize : null;
         int resetsAtStart = resets;

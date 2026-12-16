@@ -488,9 +488,10 @@ func _send_object(id: int) -> void:
 
 ## Sends a POINTS for each soft body whose points moved, read once a physics frame, or at once when none went since its
 ## last OBJECT.
-# shortcut: POINTS go out while the link is backlogged, upgrade by returning here while _connection.backlogged() once the link
-# has it, as _send_transforms does.
 func _send_points() -> void:
+	# The points wait for a Minecraft that reads again, and the frame stays unread, so the next poll reads the newest.
+	if _connection.backlogged():
+		return
 	var frame := Engine.get_physics_frames()
 	var stepped := frame != _points_frame
 	_points_frame = frame
@@ -508,6 +509,9 @@ func _send_points() -> void:
 
 
 func _send_transforms() -> void:
+	# The moved set waits for a Minecraft that reads again, so the next TRANSFORMS carries the newest places.
+	if _connection.backlogged():
+		return
 	var count := 0
 	for i in _moved_count:
 		if _objects.items[_moved_ids[i]] != null:

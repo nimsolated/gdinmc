@@ -211,7 +211,7 @@ static func encode_body(id: int, mask: int, flags: int, shapes: Array[Array]) ->
 	return _end(message)
 
 
-## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. put_data sends a
+## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. The link sends a
 ## whole array, so it is exactly the message's size. Taken from [param pool], so a warm pool allocates nothing: a
 ## PackedByteArray grows its buffer to the larger of the new size and 1.5 times the old buffer, and moves to a smaller one
 ## only below a quarter of it (both measured in Godot 4.8). One array per power-of-two band of counts keeps every resize

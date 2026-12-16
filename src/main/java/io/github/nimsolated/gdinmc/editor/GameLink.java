@@ -22,6 +22,7 @@ import java.util.Iterator;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -204,13 +205,17 @@ public final class GameLink implements AutoCloseable {
         }
         LOGGER.info("A game connected");
         Game started = new Game(game);
+        // Started before the reader, whose end interrupts it.
+        Thread writer = new Thread(started::write, "GDinMC game writer");
+        writer.setDaemon(true);
+        writer.start();
         events.add(new Started(started));
-        Thread reader = new Thread(() -> read(game, started), "GDinMC game reader");
+        Thread reader = new Thread(() -> read(game, started, writer), "GDinMC game reader");
         reader.setDaemon(true);
         reader.start();
     }
 
-    private void read(SocketChannel game, Game started) {
+    private void read(SocketChannel game, Game started, Thread writer) {
         ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         // Grows to the largest message and stays, so the game's every-frame TRANSFORMS read into it without allocating.
         ByteBuffer payload = ByteBuffer.allocate(0);
@@ -243,19 +248,30 @@ public final class GameLink implements AutoCloseable {
         } catch (IOException e) {
             reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         }
+        // The close also frees a write stuck in the kernel.
         EditorSession.closeQuietly(game);
+        writer.interrupt();
         LOGGER.info("The game ended: {}", reason);
         // Before the slot frees, so a next game's start queues after this end.
         events.add(new Ended(reason));
         live = null;
     }
 
-    /** One game, from its HELLO to its end: what it sends, and the way to answer it. */
+    /**
+     * One game, from its HELLO to its end: what it sends, and the way to answer it. Answers go out on the game's own writer thread,
+     * so a game that stops reading, as at a breakpoint, never stalls the caller.
+     */
     public static final class Game {
+
+        /** Past this much waiting to go out, {@link #backlogged} tells the senders to hold back. */
+        static final long BACKLOG_BYTES = 4 << 20;
 
         private final SocketChannel channel;
         private final GameObjects.Inbox inbox = new GameObjects.Inbox();
         private final BlockCells.Regions regions = new BlockCells.Regions();
+        /** What {@link #send} queued since the writer last took it, in order. It and the writer's buffer swap, so neither is made anew. */
+        private ByteBuffer pending = ByteBuffer.allocate(1 << 16);
+        private final AtomicLong waiting = new AtomicLong();
 
         private Game(SocketChannel channel) {
             this.channel = channel;
@@ -272,17 +288,48 @@ public final class GameLink implements AutoCloseable {
         }
 
         /**
-         * Sends a message to this game, and to no later game. Main thread only. A game that has ended drops it: the reader meets
-         * the same end and reports it. shortcut: the write waits while the game's socket buffer is full, as when the game stops at a
-         * breakpoint and the Owner keeps moving for minutes; move writes to a thread if that shows.
+         * Queues a message to this game, and to no later game, and returns at once; the caller may reuse the buffer. A game that
+         * has ended drops it: the reader meets the same end and reports it.
          */
         public void send(ByteBuffer message) {
-            try {
-                while (message.hasRemaining()) {
-                    channel.write(message);
+            if (!channel.isOpen()) {
+                return;
+            }
+            int length = message.remaining();
+            synchronized (this) {
+                if (pending.remaining() < length) {
+                    pending = ByteBuffer.allocate(Math.max(pending.capacity() * 2, pending.position() + length)).put(pending.flip());
                 }
-            } catch (IOException e) {
-                // Reported by the reader.
+                pending.put(message);
+                waiting.addAndGet(length);
+                notifyAll();
+            }
+        }
+
+        /** True while more than {@link #BACKLOG_BYTES} wait to go out: the game reads too slowly or not at all. */
+        public boolean backlogged() {
+            return waiting.get() > BACKLOG_BYTES;
+        }
+
+        /** The writer thread: writes what was queued, in order, until the reader's end interrupts it or closes the channel. */
+        private void write() {
+            ByteBuffer writing = ByteBuffer.allocate(0);
+            try {
+                while (true) {
+                    synchronized (this) {
+                        while (pending.position() == 0) {
+                            wait();
+                        }
+                        ByteBuffer filled = pending;
+                        pending = writing.clear();
+                        writing = filled.flip();
+                    }
+                    while (writing.hasRemaining()) {
+                        waiting.addAndGet(-channel.write(writing));
+                    }
+                }
+            } catch (InterruptedException | IOException e) {
+                // The game ended, and the reader reports it.
             }
         }
     }

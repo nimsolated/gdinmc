@@ -19,6 +19,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -89,12 +90,15 @@ class GameObjectsTest {
         inbox.add(TRIANGLE);
         inbox.add(new GameObject(0, 0, true, new int[0]));
         inbox.addTransforms(transforms(0, 1, 2, 3));
+        replay();
+        objects.setBehindTranslucent(0, true);
         inbox.add(new Free(GameMessages.FREE_OBJECT, 0));
         inbox.add(new GameObject(0, 0, true, new int[0]));
         replay();
         assertTrue(objects.live(0));
         assertEquals(1, objects.count());
         assertFalse(objects.draws(0), "The new object 0 has no transform of its own yet");
+        assertFalse(objects.behindTranslucent(0), "The new object 0 is not known to be behind water or glass");
     }
 
     @Test
@@ -177,14 +181,26 @@ class GameObjectsTest {
         double[] box = new double[6];
         objects.bounds(0, box);
         assertArrayEquals(new double[] {-5, 10, 0, 6, 11, 0}, box);
-        objects.bounds(0, 1, box);
-        assertArrayEquals(new double[] {5, 10, 0, 6, 11, 0}, box);
+
+        // The node moves and turns a quarter about +Y: basis.x (0, 0, -1), basis.z (1, 0, 0), at (10, 0, 0).
+        inbox.addTransforms(transform(0, new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0, 10, 0, 0}));
+        replay();
+        objects.bounds(0, box);
+        assertArrayEquals(new double[] {10, 0, -6, 10, 1, 5}, box, "The instances' box follows the node");
+
+        // The mesh changes to a triangle twice the size.
+        inbox.add(new Mesh(0, new Surface[] {new Surface(new float[] {0, 0, 0, 2, 0, 0, 0, 2, 0}, new float[9], new float[6], null,
+            new int[] {0, 1, 2})}));
+        inbox.addTransforms(transforms(0, 0, 10, 0));
+        replay();
+        objects.bounds(0, box);
+        assertArrayEquals(new double[] {-5, 10, 0, 7, 12, 0}, box, "The instances' box follows the mesh");
 
         inbox.add(new Instances(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0}, null));
         replay();
         assertEquals(1, objects.instanceCount(0));
         objects.bounds(0, box);
-        assertArrayEquals(new double[] {2, 10, 0, 3, 11, 0}, box);
+        assertArrayEquals(new double[] {2, 10, 0, 4, 12, 0}, box);
 
         inbox.add(new Instances(0, new float[0], null));
         replay();
@@ -204,7 +220,7 @@ class GameObjectsTest {
         assertTrue(objects.takePointsMoved(2));
         assertFalse(objects.takePointsMoved(2), "Taking the change clears it");
         float[] placed = new float[GameMessages.TRANSFORM_FLOATS];
-        objects.placement(2, -1, AHEAD, placed);
+        objects.placement(2, AHEAD, placed);
         assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, placed, "The points are in the game's space already");
         double[] box = new double[6];
         objects.bounds(2, box);
@@ -267,6 +283,43 @@ class GameObjectsTest {
     }
 
     @Test
+    void theInstanceTexelsHoldEachTransformAndColourWhereTheShaderReadsThem() {
+        // 300 instances, so the last lie on the texture's second row. The basis has no symmetry, so a column read as a row shows.
+        int count = 300;
+        float[] transforms = new float[count * GameMessages.TRANSFORM_FLOATS];
+        float[] colours = new float[count * 4];
+        for (int i = 0; i < count; i++) {
+            System.arraycopy(new float[] {1, 2, 3, 4, 5, 6, 7, 8, 9, i, -i, 0.5f}, 0, transforms, i * GameMessages.TRANSFORM_FLOATS, 12);
+            System.arraycopy(new float[] {i / 300f, 0.25f, 0.5f, 1}, 0, colours, i * 4, 4);
+        }
+        FloatBuffer texture = FloatBuffer.allocate(2 * GameObjects.INSTANCE_TEXTURE_WIDTH * 4);
+        GameObjects.instanceTexels(new Instances(0, transforms, colours), count, texture);
+        float[] point = {1, -2, 0.5f};
+        for (int i = 0; i < count; i++) {
+            // As game_object.vsh reads instance i: 4 texels from x = i % 256 * 4 on row y = i / 256 of a texture 1024 texels wide.
+            int first = (i / 256 * 1024 + i % 256 * 4) * 4;
+            int t = i * GameMessages.TRANSFORM_FLOATS;
+            for (int row = 0; row < 3; row++) {
+                int at = first + row * 4;
+                float read = texture.get(at) * point[0] + texture.get(at + 1) * point[1] + texture.get(at + 2) * point[2]
+                        + texture.get(at + 3);
+                // Godot's basis columns times the point, then the origin.
+                float placed = transforms[t + row] * point[0] + transforms[t + 3 + row] * point[1] + transforms[t + 6 + row] * point[2]
+                        + transforms[t + 9 + row];
+                assertEquals(placed, read, 1e-4f, "Instance %d, row %d".formatted(i, row));
+            }
+            for (int c = 0; c < 4; c++) {
+                assertEquals(colours[i * 4 + c], texture.get(first + 12 + c), "Instance %d's colour".formatted(i));
+            }
+        }
+
+        GameObjects.instanceTexels(new Instances(0, transforms, null), 1, texture);
+        for (int c = 0; c < 4; c++) {
+            assertEquals(1f, texture.get(12 + c), "A MultiMesh without colours is white");
+        }
+    }
+
+    @Test
     void aSpriteLaysItsQuadOnItsAxisAndForgetsItWhenFreed() throws ProtocolException {
         inbox.add(new GameObject(2, -1, true, new int[] {0}));
         inbox.addTransforms(transforms(2, 10, 0, 0));
@@ -276,7 +329,7 @@ class GameObjectsTest {
         assertTrue(objects.draws(2));
         assertEquals(-1, objects.instanceCount(2));
         float[] placement = new float[12];
-        objects.placement(2, -1, DOWN_AHEAD, placement);
+        objects.placement(2, DOWN_AHEAD, placement);
         // Godot lays a Y sprite's width along +X and its height along -Z, facing +Y.
         assertArrayEquals(new float[] {2, 0, 0, 0, 0, -4, 0, 1, 0, 11, 0, -3}, placement);
         double[] box = new double[6];
@@ -298,7 +351,7 @@ class GameObjectsTest {
         // Turned a quarter about +X and scaled 2 along its x and 3 along its y, at (1, 2, 3).
         billboard(GameMessages.BILLBOARD_ENABLED, new float[] {2, 0, 0, 0, 0, 3, 0, -1, 0, 1, 2, 3});
         float[] placement = new float[12];
-        objects.placement(0, -1, DOWN_AHEAD, placement);
+        objects.placement(0, DOWN_AHEAD, placement);
         // The quad's width along the camera's right, its height along the camera's up and its face toward the camera.
         assertArrayEquals(new float[] {2, 0, 0, 0, 1.5f * HALF, -1.5f * HALF, 0, HALF, HALF, 0, 2 - 0.75f * HALF, 3 + 0.75f * HALF},
                 placement, 1e-6f);
@@ -309,12 +362,12 @@ class GameObjectsTest {
         billboard(GameMessages.BILLBOARD_FIXED_Y, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});
         float[] placement = new float[12];
         float[] upright = {1, 0, 0, 0, 0.5f, 0, 0, 0, 1, -0.5f, -0.25f, 0};
-        objects.placement(0, -1, DOWN_AHEAD, placement);
+        objects.placement(0, DOWN_AHEAD, placement);
         assertArrayEquals(upright, placement, 1e-6f);
-        objects.placement(0, -1, STRAIGHT_DOWN, placement);
+        objects.placement(0, STRAIGHT_DOWN, placement);
         assertArrayEquals(upright, placement, 1e-6f, "Straight down, the level right still turns it");
         // Seen from the east, the quad turns to face +X, its width along -Z.
-        objects.placement(0, -1, new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0}, placement);
+        objects.placement(0, new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0}, placement);
         assertArrayEquals(new float[] {0, 0, -1, 0, 0.5f, 0, 1, 0, 0, 0, -0.25f, 0.5f}, placement, 1e-6f);
     }
 
@@ -335,7 +388,7 @@ class GameObjectsTest {
         assertArrayEquals(box, turned, 1e-6);
         float[] placement = new float[12];
         for (float[] camera : new float[][] {AHEAD, DOWN_AHEAD, STRAIGHT_DOWN}) {
-            objects.placement(0, -1, camera, placement);
+            objects.placement(0, camera, placement);
             for (int corner = 0; corner < 4; corner++) {
                 for (int i = 0; i < 3; i++) {
                     float at = placement[9 + i] + (corner & 1) * placement[i] + (corner >> 1) * placement[3 + i];
