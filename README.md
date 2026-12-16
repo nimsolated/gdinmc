@@ -82,7 +82,10 @@ of another part hides that part. A billboard sprite turns to face your camera as
 the way, Y-Billboard only about the up axis. A SoftBody3D bends in Minecraft as Godot simulates it, each physics frame its points
 move. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script with
 `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw Label3D,
-particles, decals, lights, the sky or the game's UI.
+particles, decals, lights, the sky or the game's UI. Nodes under a SubViewport, as in a pixel-art or split-screen game, draw and
+collide like the others while the SubViewport shares the root viewport's World3D, as it does by default. A SubViewport with Own
+World 3D on, or with a World3D of its own, has its own physics space, apart from Minecraft's blocks, so Minecraft leaves its nodes
+out.
 
 Minecraft draws each Game Object and GridMap cell on its own, so a game with thousands of them lowers your frame rate. It draws
 all the instances of a MultiMesh with one draw call for each of the mesh's surfaces.
@@ -250,13 +253,10 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 44 Game Objects. It takes pictures of the billboard sprites from four views, then moves you
-beside and above them and reads the window's centre: the Enabled sprite shows its colour from the side and from above, the
-Y-Billboard one from the side but not from straight above, and the plain sprite not from the side. Then it takes pictures of the
-sample's pinned pink cloth, a SoftBody3D, and reads the window's centre twice: a point below the cloth's pinned edge shows its
-colour, and the middle of where the cloth would lie flat does not. `F8` in Focus stops the game and leaves no object, buffer or
-texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
-reports a normal close, and closes the game.
+run waits for the sample scene's 45 Game Objects. It takes pictures of the box that the sample's SubViewport holds from four views
+and finds the box's rose at the window's centre. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
+`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
