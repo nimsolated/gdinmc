@@ -72,3 +72,43 @@ func test_transforms_match_the_example() -> void:
 	var quarter_turn := Basis(Vector3(0, 0, -1), Vector3.UP, Vector3.RIGHT)
 	GameProtocol.write_transform(bytes, 1, 9, Transform3D(quarter_turn, Vector3(0.5, 0, 0)))
 	assert_array(bytes).is_equal(_examples["transforms"])
+
+func test_block_regions_match_the_example() -> void:
+	var bytes := PackedByteArray()
+	# A longer message first, so the example is written into an array that shrank.
+	for i in 3:
+		GameProtocol.write_block_region(bytes, i, AABB(Vector3(9, 9, 9), Vector3.ONE))
+	GameProtocol.write_block_region(bytes, 0, AABB(Vector3(-1, -3, -5), Vector3(4, 5, 5)))
+	GameProtocol.write_block_region(bytes, 1, AABB(Vector3.ZERO, Vector3.ONE))
+	GameProtocol.finish_block_regions(bytes, 2)
+	assert_array(bytes).is_equal(_examples["block_regions"])
+
+
+func test_block_shapes_match_the_example() -> void:
+	var message := GameProtocol.decode(_examples["block_shapes"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.BLOCK_SHAPES)
+	var shapes: Dictionary[int, PackedFloat32Array] = message[&"shapes"]
+	assert_array(shapes.keys()).is_equal([0, 1])
+	assert_array(shapes[0]).is_equal(PackedFloat32Array([0, 0, 0, 1, 1, 1]))
+	assert_array(shapes[1]).is_equal(PackedFloat32Array([0, 0, 0, 1, 0.5, 1, 0, 0.5, 0.5, 1, 1, 1]))
+
+
+func test_block_shapes_whose_count_runs_past_the_message_are_refused() -> void:
+	var bytes := _examples["block_shapes"].duplicate()
+	bytes.encode_u32(GameProtocol.HEADER_BYTES, 3)
+	assert_dict(GameProtocol.decode(bytes)).is_empty()
+
+
+func test_block_cells_match_the_example() -> void:
+	var message := GameProtocol.decode(_examples["block_cells"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.BLOCK_CELLS)
+	assert_array(message[&"cells"]).is_equal(PackedInt32Array([1, -1, -3, 0, -2, 5, 7, -1]))
+
+
+func test_owner_matches_the_example() -> void:
+	var message := GameProtocol.decode(_examples["owner"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.OWNER)
+	assert_bool(message[&"present"]).is_true()
+	var box: AABB = message[&"box"]
+	assert_vector(box.position).is_equal_approx(Vector3(0.2, 0, 0.2), Vector3.ONE * 1e-6)
+	assert_vector(box.end).is_equal_approx(Vector3(0.8, 1.8, 0.8), Vector3.ONE * 1e-6)

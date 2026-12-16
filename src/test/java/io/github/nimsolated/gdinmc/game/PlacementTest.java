@@ -48,6 +48,33 @@ class PlacementTest {
     }
 
     @Test
+    void aWorldBoxTurnsIntoTheGameAndBack() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            double[] box = {1.2, -6, 9.5, 1.8, -4.2, 10.1};
+            placement.boxToGame(box);
+            placement.boxToWorld(box);
+            assertArrayEquals(new double[] {1.2, -6, 9.5, 1.8, -4.2, 10.1}, box, 1e-12, "yaw " + yaw);
+        }
+    }
+
+    @Test
+    void aBlockAndItsShapeMapOntoItsCell() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(-3.7, 64, 12.2, yaw);
+            int[] cell = new int[3];
+            placement.blockToGame(-5, 62, 20, cell, 0);
+            // Not symmetric on any axis, so a wrong turn shows.
+            double[] shape = {0, 0, 0, 0.25, 0.5, 0.75};
+            placement.turnInBlock(shape);
+            double[] box = {cell[0] + shape[0], cell[1] + shape[1], cell[2] + shape[2], cell[0] + shape[3], cell[1] + shape[4],
+                cell[2] + shape[5]};
+            placement.boxToWorld(box);
+            assertArrayEquals(new double[] {-5, 62, 20, -4.75, 62.5, 20.75}, box, 1e-12, "yaw " + yaw);
+        }
+    }
+
+    @Test
     void theMatrixMapsLikeThePoints() {
         Placement placement = new Placement(10, 20, 30, 270f);
         float[] m = new float[16];

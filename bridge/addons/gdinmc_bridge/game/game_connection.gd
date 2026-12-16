@@ -10,8 +10,9 @@ signal connection_lost
 
 const BridgeProtocol := preload("../bridge_protocol.gd")
 const GameProtocol := preload("game_protocol.gd")
-## The mod only sends small messages, so a bigger length means the stream is broken.
-const MAX_INCOMING_MESSAGE_BYTES := 1 << 16
+## The largest message from the mod is a BLOCK_CELLS where every kept cell leaves and as many come: twice
+## MAX_BLOCK_CELLS cells of 16 bytes, about 1 MiB. A bigger length means the stream is broken.
+const MAX_INCOMING_MESSAGE_BYTES := 1 << 21
 
 var _peer := StreamPeerTCP.new()
 ## Sent once the socket connects. Empty after that.

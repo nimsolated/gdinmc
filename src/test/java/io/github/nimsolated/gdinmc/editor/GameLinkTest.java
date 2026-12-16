@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
-import io.github.nimsolated.gdinmc.game.GameObjects;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -29,6 +28,20 @@ class GameLinkTest {
             hello(game, TOKEN);
             assertArrayEquals(bytes(GameMessages.encodeWelcome()), readBytes(game, 5));
             waitFor(() -> events.drained(link).equals(List.of("started")));
+        }
+    }
+
+    @Test
+    void theStartedGameAnswersItsGame() throws Exception {
+        Events events = new Events();
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, 5);
+            waitFor(() -> events.drained(link).equals(List.of("started")));
+            ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6]);
+            byte[] expected = bytes(owner.duplicate());
+            events.game.send(owner);
+            assertArrayEquals(expected, readBytes(game, expected.length));
         }
     }
 
@@ -92,6 +105,7 @@ class GameLinkTest {
     /** What the link reported, in order, across every drain so far. */
     private static final class Events implements GameLink.GameSink {
         private final List<String> log = new ArrayList<>();
+        private GameLink.Game game;
 
         List<String> drained(GameLink link) {
             link.drain(this);
@@ -99,7 +113,8 @@ class GameLinkTest {
         }
 
         @Override
-        public void gameStarted(GameObjects.Inbox inbox) {
+        public void gameStarted(GameLink.Game started) {
+            game = started;
             log.add("started");
         }
 
