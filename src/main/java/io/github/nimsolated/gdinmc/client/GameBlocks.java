@@ -107,8 +107,8 @@ final class GameBlocks {
     }
 
     /**
-     * The Owner's movement this tick, changed so it ends out of the game's bodies and rides the one it stands on. Minecraft clips
-     * what this gives against blocks. A new Vec3 only when the bodies changed the movement.
+     * The Owner's movement this tick, changed so it ends out of the game's bodies, steps onto their low edges and rides the one it
+     * stands on. Minecraft clips what this gives against blocks. A new Vec3 only when the bodies changed the movement.
      */
     static Vec3 collide(LocalPlayer player, Vec3 movement) {
         if (placement == null) {
@@ -126,7 +126,7 @@ final class GameBlocks {
         MOVE[1] = movement.y;
         MOVE[2] = movement.z;
         placement.turnToGame(MOVE);
-        COLLISION.adjust(MOVING_BOX, MOVE);
+        COLLISION.adjust(MOVING_BOX, MOVE, player.onGround(), player.maxUpStep());
         placement.turnToWorld(MOVE);
         if (MOVE[0] == movement.x && MOVE[1] == movement.y && MOVE[2] == movement.z) {
             return movement;

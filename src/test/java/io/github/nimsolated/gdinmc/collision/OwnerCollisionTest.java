@@ -16,6 +16,8 @@ class OwnerCollisionTest {
 
     private static final float[] NOT_MOVED = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     private static final double GRAVITY = -0.08;
+    /** A player's step height. */
+    private static final double STEP = 0.6;
     private static final double CLOSE = 1e-6;
 
     private final GameObjects objects = new GameObjects();
@@ -127,6 +129,58 @@ class OwnerCollisionTest {
     }
 
     @Test
+    void aLowEdgeIsSteppedOntoFromTheGround() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.15f, -1), box(1, 0.3f, 1));
+        // Walking, the box's front goes 0.1 past the step's near face at z -0.5.
+        assertArrayEquals(new double[] {0, 0.3, -0.3}, tick(owner(0, 0, 0), true, 0, GRAVITY, -0.3), CLOSE);
+        // Sneaking, it goes past by less than a substep of the way down sinks, and a push out would take it back off the edge.
+        assertArrayEquals(new double[] {0, 0.3, -0.065}, tick(owner(0, 0, -0.19), true, 0, GRAVITY, -0.065), CLOSE);
+    }
+
+    @Test
+    void anEdgeHigherThanTheStepStopsTheOwner() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, -1), box(1, 0.8f, 1));
+        assertArrayEquals(new double[] {0, GRAVITY, -0.2}, tick(owner(0, 0, 0), true, 0, GRAVITY, -0.3), CLOSE);
+    }
+
+    @Test
+    void noStepInTheAirButInTheTickItLands() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.15f, -1), box(1, 0.3f, 1));
+        assertArrayEquals(new double[] {0, -0.1, -0.2}, tick(owner(0, 0.05, 0), false, 0, -0.1, -0.3), CLOSE);
+        // A floor under it, which the same fall lands on.
+        body(1, OwnerCollision.OWNER_LAYER, 0, at(0, -0.1f, 0), box(4, 0.2f, 4));
+        assertArrayEquals(new double[] {0, 0.25, -0.3}, tick(owner(0, 0.05, 0), false, 0, -0.1, -0.3), CLOSE);
+    }
+
+    @Test
+    void aMovingRigidBodyIsPushedNotSteppedOnto() {
+        body(0, OwnerCollision.OWNER_LAYER, GameMessages.MOVING_RIGID_BODY, at(0, 0.15f, -1), box(1, 0.3f, 1));
+        assertArrayEquals(new double[] {0, GRAVITY, -0.2}, tick(owner(0, 0, 0), true, 0, GRAVITY, -0.3), CLOSE);
+        assertArrayEquals(new double[] {0, 0, -0.1}, collision.lead, CLOSE);
+    }
+
+    @Test
+    void aStepThatGoesLessFarIsDropped() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.15f, -1), box(1, 0.3f, 1));
+        // A beam over the step, clear of the Owner's head but not of the raised box, whose move it cuts to 0.1.
+        body(1, OwnerCollision.OWNER_LAYER, 0, at(0, 2.2f, -1.4f), box(1, 0.6f, 2));
+        assertArrayEquals(new double[] {0, GRAVITY, -0.2}, tick(owner(0, 0, 0), true, 0, GRAVITY, -0.3), CLOSE);
+    }
+
+    @Test
+    void aStepDoesNotClimbASteepFace() {
+        // The steep face test's box, larger: raised, the box goes farther before the face, and coming down it meets the face.
+        float cos = (float) Math.cos(Math.toRadians(30));
+        body(0, OwnerCollision.OWNER_LAYER, 0, new float[] {1, 0, 0, 0, cos, -0.5f, 0, 0.5f, cos, 0, 0, 0}, box(4, 4, 4));
+        double[] box = owner(0, 0, 3);
+        for (int i = 0; i < 20; i++) {
+            moveBy(box, tick(box, true, 0, 0, -0.2));
+        }
+        assertEquals(0, box[1], CLOSE, "the feet stay where they were");
+        assertEquals(2 / cos, box[2], CLOSE);
+    }
+
+    @Test
     void aWarmTickAllocatesNothing() {
         body(0, OwnerCollision.OWNER_LAYER, 0, NOT_MOVED, new BodyShape(GameMessages.SHAPE_TRIANGLES, NOT_MOVED, floor(4)));
         body(1, OwnerCollision.OWNER_LAYER, GameMessages.MOVING_RIGID_BODY, at(3.5f, 0.5f, 3.5f),
@@ -162,7 +216,7 @@ class OwnerCollisionTest {
             move[2] = Math.sin(step * 0.1) * 0.3;
             double x = move[0];
             double z = move[2];
-            collision.adjust(box, move);
+            collision.adjust(box, move, true, STEP);
             if (i >= 300 && (move[0] != x || move[2] != z)) {
                 pushedAside++;
             }
@@ -173,11 +227,15 @@ class OwnerCollisionTest {
         assertTrue(pushedAside > 10, "the box met the bodies, not only the floor: " + pushedAside);
     }
 
-    /** Takes the bodies as they are, then moves the box by x, y, z, and gives what is left of the move. */
+    /** Takes the bodies as they are, then moves the box in the air by x, y, z, and gives what is left of the move. */
     private double[] tick(double[] box, double x, double y, double z) {
+        return tick(box, false, x, y, z);
+    }
+
+    private double[] tick(double[] box, boolean onGround, double x, double y, double z) {
         collision.update(objects);
         double[] move = {x, y, z};
-        collision.adjust(box, move);
+        collision.adjust(box, move, onGround, STEP);
         return move;
     }
 

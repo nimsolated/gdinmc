@@ -93,9 +93,10 @@ You have a body in the game too, a box of your size that moves with you, 0.6 blo
 While you are dead or a spectator, you have no body in the game.
 
 The game's bodies are solid to you too. You stand on them, walk up their slopes of up to 45 degrees, ride them while they move or
-turn, and they push you when they move into you. Steeper faces stop you. Minecraft steps you up onto blocks only, so the edge of a
-game body stops you like a wall until you jump. A RigidBody3D stops you as well, and your body in the game keeps going where you
-would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
+turn, and they push you when they move into you. Steeper faces stop you. You step up onto the edge of a game body as onto a slab,
+up to your step height of 0.6 blocks, and a higher edge stops you like a wall until you jump. A RigidBody3D stops you instead of
+letting you step onto it, and your body in the game keeps going where you would have walked, so you push the RigidBody3D away.
+When a game body pushes you into a block, the block wins.
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
 cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,
@@ -212,9 +213,10 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 34 Game Objects. `F8` in Focus stops it and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 38 Game Objects. The Owner walks at two orange steps: the one 0.8 blocks high stops it, and it
+walks up onto the one 0.3 high, where the run takes the `step` pictures from four views. `F8` in Focus stops the game and
+leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to
+quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
