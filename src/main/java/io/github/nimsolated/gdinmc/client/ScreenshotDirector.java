@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
@@ -26,20 +27,16 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
-import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Mth;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -60,15 +57,12 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 40 Game Objects. The sample's 40-block ray points down at the grass far from every body, and the marker it moves rests
- * on the grass, not at the ray's end, so the blocks along the ray are solid in the game; the run logs how many cells the ray asks
- * for. A stone set on the grass in the ray's way lifts the marker onto it, the run takes the pictures from four views, and the marker
- * goes back down when the stone goes. The sample's spring arm points 6 blocks down from 4 blocks up, also far from every body, and the
- * marker it holds rests on the grass, short of the arm's full length; the run takes its pictures from four views too. F8 in Focus
- * stops the game and leaves no object, buffer or texture behind, and the game's
- * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
- * normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe,
- * the input calls and the picture taking they use, are in the git history of this file and come back when that work changes.
+ * the sample's 41 Game Objects. The run then looks at the BlendedBox, red and almost opaque, with blue stained glass and then water
+ * placed in front of it and behind it: in front they tint it, behind they leave it red, and the run removes them again. F8 in Focus
+ * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last,
+ * the run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the
+ * work merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the
+ * git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -90,26 +84,13 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 40;
-    /**
-     * Where the marker the sample's long ray moves rests in the game: on the flat world's grass, the ground being the game's 0, and on
-     * the stone the run sets there.
-     */
-    private static final double[] MARKER_ON_THE_GRASS = {8.5, 0, -4.5};
-    private static final double[] MARKER_ON_THE_STONE = {8.5, 1, -4.5};
-    /** The centre of the cell on the grass under the ray, in the game. */
-    private static final double[] IN_THE_RAYS_WAY = {8.5, 0.5, -4.5};
-    /** The ray's column of cells in the game, which no body's region reaches. */
-    private static final int RAY_X = 8;
-    private static final int RAY_Z = -5;
-    /** Where the marker the sample's spring arm holds rests on the grass. At the arm's full length it would be 2 blocks in the ground. */
-    private static final double[] ARM_MARKER_ON_THE_GRASS = {-8.5, 0, -4.5};
-    /** The most cells the sample's 40-block ray may ask for. */
-    private static final long MAX_RAY_CELLS = 2000;
-    /** How near a spot an object counts as at it, as a ball resting on a block sinks into it by Godot's margin. */
-    private static final double AT_REST = 0.05;
-    /** Long enough that an object passing a spot is not taken for one resting there. */
-    private static final int TICKS_TO_HOLD_STILL = 20;
+    private static final int SAMPLE_OBJECTS = 41;
+    /** Where main.tscn puts the BlendedBox, alone to the Owner's right, in the game's units. */
+    private static final double[] BLENDED_BOX = {10.5, 1.5, 2.5};
+    /** Past the BlendedBox's side, seen through the wall in front of it. */
+    private static final double[] BESIDE_THE_BLENDED_BOX = {10.5, 1.5, 3.6};
+    /** How far, as the sum of the three channels, a pixel must be from another to count as a different colour. */
+    private static final int OTHER_COLOUR = 30;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -124,14 +105,9 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_MARKER_ON_THE_GRASS,
-        WAITING_FOR_THE_MARKER_ON_THE_STONE, TAKING_THE_RAY_PICTURES, WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS,
-        WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS, TAKING_THE_SPRING_ARM_PICTURES, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, LOOKING_AT_THE_BLENDED_BOX, GLASS_IN_FRONT, BESIDE_THE_GLASS,
+        WATER_IN_FRONT, WATER_BEHIND, GLASS_BEHIND, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
-
-    private static final List<View> RAY_VIEWS = views("ray");
-    private static final List<View> SPRING_ARM_VIEWS = views("spring_arm");
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
@@ -146,9 +122,9 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
-    private static int ticksHeld;
-    /** The cell in the ray's way, in the world. */
-    private static BlockPos inTheRaysWay;
+    /** The BlendedBox's centre with nothing near it, and through the glass or water in front of it. */
+    private static int bareBox;
+    private static int throughTheWall;
 
     private ScreenshotDirector() {
     }
@@ -248,83 +224,77 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    // The world stays from run to run, so a stone a failed run left goes.
-                    inTheRaysWay = BlockPos.containing(worldPoint(IN_THE_RAYS_WAY));
-                    setBlock(minecraft, inTheRaysWay, Blocks.AIR.defaultBlockState());
-                    enter(Phase.WAITING_FOR_THE_MARKER_ON_THE_GRASS);
+                    // The shots world is kept, so blocks a failed run left go first.
+                    clearAroundTheBlendedBox(minecraft);
+                    // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                    minecraft.options.hideGui = true;
+                    lookAtTheBlendedBox(minecraft);
+                    enter(Phase.LOOKING_AT_THE_BLENDED_BOX);
                 }
             }
-            case WAITING_FOR_THE_MARKER_ON_THE_GRASS -> {
-                // With no block along the ray, the marker would sit at the ray's end, two blocks down in the ground.
-                if (waitUntil(restsAt(MARKER_ON_THE_GRASS), "the ray's marker to rest on the grass")) {
-                    long cells = GameBlocks.cellsOver(RAY_X, RAY_Z);
-                    if (cells <= 0 || cells >= MAX_RAY_CELLS) {
-                        throw failed("The 40-block ray asks for %d block cells, not 1 to %d".formatted(cells, MAX_RAY_CELLS - 1));
+            case LOOKING_AT_THE_BLENDED_BOX -> {
+                if (pixelRead()) {
+                    bareBox = centrePixel;
+                    checkRed();
+                    fill(minecraft, 8, 1, 1, 8, 2, 3, "blue_stained_glass");
+                    enter(Phase.GLASS_IN_FRONT);
+                }
+            }
+            case GLASS_IN_FRONT -> {
+                // & and not &&: the picture and the pixel are asked for in the same frame.
+                if (shotSaved("02_blend_glass_in_front.png") & pixelRead()) {
+                    throughTheWall = centrePixel;
+                    lookAt(minecraft, worldPoint(BESIDE_THE_BLENDED_BOX));
+                    enter(Phase.BESIDE_THE_GLASS);
+                }
+            }
+            case BESIDE_THE_GLASS -> {
+                if (pixelRead()) {
+                    checkTinted("Blue stained glass");
+                    checkSeenThrough("Blue stained glass");
+                    clearAroundTheBlendedBox(minecraft);
+                    // Invisible barriers hold the water in, and draw nothing.
+                    fill(minecraft, 7, 0, 0, 9, 2, 4, "barrier");
+                    fill(minecraft, 8, 1, 1, 8, 2, 3, "water");
+                    lookAtTheBlendedBox(minecraft);
+                    enter(Phase.WATER_IN_FRONT);
+                }
+            }
+            case WATER_IN_FRONT -> {
+                if (pixelRead()) {
+                    throughTheWall = centrePixel;
+                    checkTinted("Water");
+                    // Not told from the water alone by its pixel: a block of water shows its near and far side, which hide nine tenths
+                    // of the box, so the box changes the pixel no more than the water's animation does. Its flag tells instead whether
+                    // it draws before the water, or after it, where the water's depth would hide it.
+                    GameObjects objects = GameObjectRenderer.objects();
+                    if (!objects.behindTranslucent(objectAt(objects, BLENDED_BOX))) {
+                        throw failed("The BlendedBox with water in front of it draws after the water, which hides it");
                     }
-                    LOGGER.info("[screenshots] The ray's marker rests on the grass far from every body, and the 40-block ray asks for {} "
-                            + "block cells", cells);
-                    setBlock(minecraft, inTheRaysWay, Blocks.STONE.defaultBlockState());
-                    enter(Phase.WAITING_FOR_THE_MARKER_ON_THE_STONE);
+                    clearAroundTheBlendedBox(minecraft);
+                    fill(minecraft, 10, 0, 0, 12, 2, 4, "barrier");
+                    fill(minecraft, 11, 1, 1, 11, 2, 3, "water");
+                    enter(Phase.WATER_BEHIND);
                 }
             }
-            case WAITING_FOR_THE_MARKER_ON_THE_STONE -> {
-                if (waitUntil(restsAt(MARKER_ON_THE_STONE), "the ray's marker to rise onto the stone set in its way")) {
-                    LOGGER.info("[screenshots] The ray's marker rose onto the stone set in its way");
-                    lookAt(minecraft, worldPoint(MARKER_ON_THE_STONE));
-                    // Halfway back to straight ahead, so you do not hide the marker in the pictures from behind you.
-                    yaw = START_YAW + Mth.wrapDegrees(yaw - START_YAW) / 2;
-                    view = 0;
-                    enter(Phase.TAKING_THE_RAY_PICTURES);
+            case WATER_BEHIND -> {
+                if (shotSaved("03_blend_water_behind.png") & pixelRead()) {
+                    checkUntouched("Water");
+                    clearAroundTheBlendedBox(minecraft);
+                    fill(minecraft, 11, 1, 1, 11, 2, 3, "blue_stained_glass");
+                    enter(Phase.GLASS_BEHIND);
                 }
             }
-            case TAKING_THE_RAY_PICTURES -> {
-                camera = RAY_VIEWS.get(view).camera();
-                pitch = RAY_VIEWS.get(view).pitch();
-                if (!shotSaved(RAY_VIEWS.get(view).shot())) {
-                    return;
+            case GLASS_BEHIND -> {
+                if (shotSaved("01_blend_glass_behind.png") & pixelRead()) {
+                    checkUntouched("Blue stained glass");
+                    clearAroundTheBlendedBox(minecraft);
+                    minecraft.options.hideGui = false;
+                    yaw = START_YAW;
+                    pitch = 0f;
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
                 }
-                if (++view < RAY_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_RAY_PICTURES);
-                    return;
-                }
-                camera = CameraType.FIRST_PERSON;
-                yaw = START_YAW;
-                pitch = 0;
-                setBlock(minecraft, inTheRaysWay, Blocks.AIR.defaultBlockState());
-                enter(Phase.WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS);
-            }
-            case WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS -> {
-                if (waitUntil(restsAt(MARKER_ON_THE_GRASS), "the ray's marker to go back down when the stone goes")) {
-                    LOGGER.info("[screenshots] The ray's marker went back down to the grass when the stone went");
-                    enter(Phase.WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS);
-                }
-            }
-            case WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS -> {
-                // With no block along the arm, the marker would sit at the arm's full length, two blocks down in the ground.
-                if (waitUntil(restsAt(ARM_MARKER_ON_THE_GRASS), "the spring arm's marker to rest on the grass")) {
-                    LOGGER.info("[screenshots] The spring arm's marker rests on the grass far from every body, short of the arm's full "
-                            + "length");
-                    lookAt(minecraft, worldPoint(ARM_MARKER_ON_THE_GRASS));
-                    yaw = START_YAW + Mth.wrapDegrees(yaw - START_YAW) / 2;
-                    view = 0;
-                    enter(Phase.TAKING_THE_SPRING_ARM_PICTURES);
-                }
-            }
-            case TAKING_THE_SPRING_ARM_PICTURES -> {
-                camera = SPRING_ARM_VIEWS.get(view).camera();
-                pitch = SPRING_ARM_VIEWS.get(view).pitch();
-                if (!shotSaved(SPRING_ARM_VIEWS.get(view).shot())) {
-                    return;
-                }
-                if (++view < SPRING_ARM_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_SPRING_ARM_PICTURES);
-                    return;
-                }
-                camera = CameraType.FIRST_PERSON;
-                yaw = START_YAW;
-                pitch = 0;
-                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
@@ -432,6 +402,67 @@ public final class ScreenshotDirector {
         return (sixths * 60 + 360) % 360;
     }
 
+    /** Fails unless the window's centre, the BlendedBox on its own, is red. */
+    private static void checkRed() {
+        float hue = hue(centrePixel);
+        if (hue < 0 || hue > 15 && hue < 345) {
+            throw failed("The BlendedBox should be red, but its centre is %08x, hue %.0f".formatted(centrePixel, hue));
+        }
+        LOGGER.info("[screenshots] The BlendedBox on its own is red: {}, hue {}, in {} graphics", "%08x".formatted(centrePixel),
+                Math.round(hue), Minecraft.getInstance().options.graphicsMode().get());
+    }
+
+    /**
+     * Fails unless the window's centre, the BlendedBox with {@code wall} behind it, is about the bare box, and so the wall did not
+     * draw over it. The box lets a fiftieth of what is behind it through, so the wall and the background the bare box had, sky on one
+     * PC and grass on another, move its pixel by at most 15 of the 30 allowed.
+     */
+    private static void checkUntouched(String wall) {
+        if (difference(centrePixel, bareBox) >= OTHER_COLOUR) {
+            throw failed("%s behind the BlendedBox draws over it: its centre is %08x, but the bare box is %08x".formatted(wall, centrePixel,
+                    bareBox));
+        }
+        LOGGER.info("[screenshots] {} behind the BlendedBox leaves it red: {}, the bare box {}", wall, "%08x".formatted(centrePixel),
+                "%08x".formatted(bareBox));
+    }
+
+    /** Fails unless {@link #throughTheWall}, the BlendedBox seen through {@code wall}, differs from the bare box: the wall tints it. */
+    private static void checkTinted(String wall) {
+        if (difference(throughTheWall, bareBox) < OTHER_COLOUR) {
+            throw failed("%s in front of the BlendedBox should tint it, but through it is %08x, as the bare box %08x".formatted(wall,
+                    throughTheWall, bareBox));
+        }
+        LOGGER.info("[screenshots] {} in front of the BlendedBox tints it: {} through it, {} bare", wall, "%08x".formatted(throughTheWall),
+                "%08x".formatted(bareBox));
+    }
+
+    /**
+     * Fails unless {@link #throughTheWall} differs from {@link #centrePixel}, the wall alone beside the BlendedBox: the box shows
+     * through the wall rather than hiding behind it.
+     */
+    private static void checkSeenThrough(String wall) {
+        if (difference(throughTheWall, centrePixel) < OTHER_COLOUR) {
+            throw failed("The BlendedBox should show through %s, but through it is %08x, as the wall alone %08x".formatted(
+                    wall.toLowerCase(Locale.ROOT), throughTheWall, centrePixel));
+        }
+        LOGGER.info("[screenshots] The BlendedBox shows through {}: {}, the wall alone {}", wall.toLowerCase(Locale.ROOT),
+                "%08x".formatted(throughTheWall), "%08x".formatted(centrePixel));
+    }
+
+    /** The sum of the differences of two pixels' red, green and blue. */
+    private static int difference(int a, int b) {
+        int sum = 0;
+        for (int shift = 0; shift < 24; shift += 8) {
+            sum += Math.abs((a >> shift & 0xFF) - (b >> shift & 0xFF));
+        }
+        return sum;
+    }
+
+    private static void lookAtTheBlendedBox(Minecraft minecraft) {
+        GameObjects objects = GameObjectRenderer.objects();
+        lookAt(minecraft, worldOrigin(objects, objectAt(objects, BLENDED_BOX)));
+    }
+
     /** Turns the camera to look at {@code target} from the player's eyes. */
     private static void lookAt(Minecraft minecraft, Vec3 target) {
         minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
@@ -439,16 +470,10 @@ public final class ScreenshotDirector {
         pitch = minecraft.player.getXRot();
     }
 
-    /** The live object whose origin is within {@code within} of {@code point} on each axis in the game, or -1. */
-    private static int objectAt(GameObjects objects, double[] point, double within) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < within
-                && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
-    }
-
-    /** Whether an object has rested at {@code point} for {@link #TICKS_TO_HOLD_STILL} ticks, not just passed it. */
-    private static boolean restsAt(double[] point) {
-        ticksHeld = objectAt(GameObjectRenderer.objects(), point, AT_REST) >= 0 ? ticksHeld + 1 : 0;
-        return ticksHeld >= TICKS_TO_HOLD_STILL;
+    /** The live object whose origin is at {@code point} in the game, or -1. */
+    private static int objectAt(GameObjects objects, double[] point) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
+                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
     }
 
     /** The first live object that passes {@code test}, or -1. */
@@ -539,7 +564,6 @@ public final class ScreenshotDirector {
     private static void enter(Phase next) {
         phase = next;
         ticksInPhase = 0;
-        ticksHeld = 0;
     }
 
     /** A failed run crashes the game, so that the Gradle task and the CI job that run it fail too. */
@@ -567,22 +591,30 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
-        IntegratedServer server = minecraft.getSingleplayerServer();
-        if (server == null) {
-            throw failed("There is no integrated server to set the scene on");
+        for (String command : SETUP_COMMANDS) {
+            run(minecraft, command);
         }
-        server.execute(() -> {
-            CommandSourceStack source = server.createCommandSourceStack().withSuppressedOutput();
-            for (String command : SETUP_COMMANDS) {
-                server.getCommands().performPrefixedCommand(source, command);
-            }
-        });
     }
 
-    /** Sets a block on the integrated server, on its own thread, so the client hears of it as of a player's change. */
-    private static void setBlock(Minecraft minecraft, BlockPos pos, BlockState state) {
+    /** Takes every block the BlendedBox's checks place away again: the glass, the water and the barriers that hold it in. */
+    private static void clearAroundTheBlendedBox(Minecraft minecraft) {
+        fill(minecraft, 7, 0, 0, 12, 2, 4, "air");
+    }
+
+    /** Fills the game's cells from x0, y0, z0 to x1, y1, z1 with {@code block}, wherever the game is in the world. */
+    private static void fill(Minecraft minecraft, int x0, int y0, int z0, int x1, int y1, int z1, String block) {
+        BlockPos from = BlockPos.containing(worldPoint(new double[] {x0 + 0.5, y0 + 0.5, z0 + 0.5}));
+        BlockPos to = BlockPos.containing(worldPoint(new double[] {x1 + 0.5, y1 + 0.5, z1 + 0.5}));
+        run(minecraft, "fill %d %d %d %d %d %d minecraft:%s".formatted(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(),
+                to.getZ(), block));
+    }
+
+    /** Runs a command on the integrated server, after the ones run before it. */
+    private static void run(Minecraft minecraft, String command) {
         IntegratedServer server = minecraft.getSingleplayerServer();
-        var dimension = minecraft.level.dimension();
-        server.execute(() -> server.getLevel(dimension).setBlockAndUpdate(pos, state));
+        if (server == null) {
+            throw failed("There is no integrated server to run " + command + " on");
+        }
+        server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command));
     }
 }

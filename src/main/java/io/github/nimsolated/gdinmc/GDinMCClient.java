@@ -18,5 +18,6 @@ public final class GDinMCClient {
         container.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         modBus.addListener(GameObjectRenderer::registerShaders);
+        modBus.addListener(GameObjectRenderer::registerReloadListeners);
     }
 }

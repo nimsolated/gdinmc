@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.game.BlockRay;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
@@ -27,22 +28,32 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
@@ -55,9 +66,10 @@ import org.lwjgl.system.MemoryUtil;
 
 /**
  * Draws the running game's objects in the world, after the entities, lit by the world's light where they stand: opaque and cut out
- * surfaces first, then blended ones from far to near. The one owner of every vertex buffer and texture a game uploads: {@link #clear}
- * frees them all at every ending. Render thread only; the reader thread hands it messages through the game's
- * {@link GameObjects.Inbox}.
+ * surfaces first, then blended ones from far to near. The blended surfaces of an object with no water or stained glass in front of it
+ * wait until after the translucent blocks, so they blend over the water and glass behind them. The one owner of every vertex buffer
+ * and texture a game uploads: {@link #clear} frees them all at every ending. Render thread only; the reader thread hands it messages
+ * through the game's {@link GameObjects.Inbox}.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameObjectRenderer {
@@ -78,6 +90,13 @@ public final class GameObjectRenderer {
 
     private static final GameObjects OBJECTS = new GameObjects();
     private static final Consumer<Message> GPU = GameObjectRenderer::upload;
+    // shortcut: an object more than 64 blocks from the camera along an axis, fewer along a diagonal, counts as having no water or glass in
+    // front, so water in front of it hides it, upgrade if games put blended objects that far beyond water.
+    private static final int RAY_CELLS = 64;
+    /** Per block state, whether it draws with the translucent blocks; {@link #registerReloadListeners} forgets them at every reload. */
+    private static final Map<BlockState, Boolean> TRANSLUCENT = new IdentityHashMap<>();
+    private static final RandomSource MODEL_RANDOM = RandomSource.create();
+    private static final BlockRay.CellTest TRANSLUCENT_BLOCK = GameObjectRenderer::translucent;
 
     private static @Nullable ShaderInstance shader;
     private static @Nullable Uniform modelMat;
@@ -126,6 +145,8 @@ public final class GameObjectRenderer {
     private static int[] blendInstance = new int[64];
     private static int[] blendSurface = new int[64];
     private static int blends;
+    /** How many of them, first in {@link #blendOrder} once it is sorted, belong to objects behind water or glass and draw early. */
+    private static int earlyBlends;
     private static boolean began;
     /** The cull mode set for this frame's draws, or -1 before the first. */
     private static int cull;
@@ -169,6 +190,11 @@ public final class GameObjectRenderer {
         shader = loaded;
     }
 
+    /** Mod bus. A resource reload can change the block models, and with them which blocks draw with the translucent blocks. */
+    public static void registerReloadListeners(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) resources -> TRANSLUCENT.clear());
+    }
+
     private static Uniform uniform(ShaderInstance loaded, String name) {
         Uniform uniform = loaded.getUniform(name);
         if (uniform == null) {
@@ -208,6 +234,8 @@ public final class GameObjectRenderer {
         OBJECTS.clear();
         inbox = null;
         placement = null;
+        blends = 0;
+        earlyBlends = 0;
     }
 
     @SubscribeEvent
@@ -215,18 +243,20 @@ public final class GameObjectRenderer {
         clear();
     }
 
-    /** Finds each object's light once a tick, as Minecraft does for entities, rather than every frame. */
+    /** Finds each object's light, and whether it is behind water or glass, once a tick, as Minecraft does for entities' light. */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         ClientLevel level = Minecraft.getInstance().level;
         if (inbox == null || placement == null || level == null) {
             return;
         }
+        Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         for (int id = 0; id < OBJECTS.capacity(); id++) {
             if (OBJECTS.draws(id)) {
                 OBJECTS.bounds(id, BOX);
                 placement.boxToWorld(BOX);
                 OBJECTS.setLight(id, light(level));
+                OBJECTS.setBehindTranslucent(id, behindTranslucent(id, camera));
             }
         }
     }
@@ -241,14 +271,48 @@ public final class GameObjectRenderer {
     }
 
     /**
+     * Whether the object has a blended surface and a block between the camera and the centre of {@link #BOX} draws with the
+     * translucent blocks. Such an object draws before them, so the water or glass in front blends over it.
+     */
+    private static boolean behindTranslucent(int id, Vec3 camera) {
+        for (int s = 0; s < surfaces(id); s++) {
+            if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
+                return BlockRay.any(camera.x, camera.y, camera.z, (BOX[0] + BOX[3]) / 2, (BOX[1] + BOX[4]) / 2, (BOX[2] + BOX[5]) / 2,
+                        RAY_CELLS, TRANSLUCENT_BLOCK);
+            }
+        }
+        return false;
+    }
+
+    /** Whether the block draws in the translucent layer or holds a fluid that does, as the section compiler sorts it. */
+    private static boolean translucent(int x, int y, int z) {
+        BlockState state = Minecraft.getInstance().level.getBlockState(POS.set(x, y, z));
+        Boolean known = TRANSLUCENT.get(state);
+        if (known == null) {
+            known = ItemBlockRenderTypes.getRenderLayer(state.getFluidState()) == RenderType.translucent()
+                    || state.getRenderShape() == RenderShape.MODEL && Minecraft.getInstance().getBlockRenderer().getBlockModel(state)
+                            .getRenderTypes(state, MODEL_RANDOM, ModelData.EMPTY).contains(RenderType.translucent());
+            TRANSLUCENT.put(state, known);
+        }
+        return known;
+    }
+
+    /**
      * After the entities, so the objects are depth tested against the terrain and the entities, and before the translucent blocks
-     * and water, which then blend over them.
+     * and water, which then blend over them. The blended surfaces of objects with no water or glass in front wait until after the
+     * translucent blocks. They cannot all wait: the translucent blocks write depth, so water in front would hide an object behind it.
      */
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            drawLate(event);
+            return;
+        }
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES || inbox == null) {
             return;
         }
+        blends = 0;
+        earlyBlends = 0;
         inbox.replay(OBJECTS, GPU);
         ClientLevel level = Minecraft.getInstance().level;
         if (shader == null || placement == null || level == null || OBJECTS.count() == 0) {
@@ -257,7 +321,6 @@ public final class GameObjectRenderer {
         Vec3 camera = event.getCamera().getPosition();
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
         began = false;
-        blends = 0;
         for (int id = 0; id < OBJECTS.capacity(); id++) {
             if (!OBJECTS.draws(id)) {
                 continue;
@@ -271,11 +334,22 @@ public final class GameObjectRenderer {
             }
         }
         if (blends > 0) {
-            drawBlended(camera);
+            Arrays.sort(blendOrder, 0, blends);
+            drawBlended(camera, 0, earlyBlends);
         }
         if (began) {
             end(shader);
         }
+    }
+
+    /** Draws the blended surfaces that wait for the translucent blocks, into whatever target those drew into. */
+    private static void drawLate(RenderLevelStageEvent event) {
+        if (earlyBlends == blends || shader == null) {
+            return;
+        }
+        begin(shader, event);
+        drawBlended(event.getCamera().getPosition(), earlyBlends, blends);
+        end(shader);
     }
 
     /** Draws the opaque and cut out surfaces of an object, or of one of its instances, if it is in view, and queues its blended ones. */
@@ -293,9 +367,10 @@ public final class GameObjectRenderer {
         if (OBJECTS.light(id) == -1) {
             // New since the last tick.
             OBJECTS.setLight(id, light(level));
+            OBJECTS.setBehindTranslucent(id, behindTranslucent(id, camera));
         }
         boolean placed = false;
-        int surfaces = OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
+        int surfaces = surfaces(id);
         for (int s = 0; s < surfaces; s++) {
             if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
                 queueBlend(id, instance, s, camera);
@@ -307,6 +382,11 @@ public final class GameObjectRenderer {
                 drawSurface(id, instance, s);
             }
         }
+    }
+
+    /** A sprite's one surface, or its mesh's. */
+    private static int surfaces(int id) {
+        return OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
     }
 
     /** Takes its distance from {@link #BOX}, the box of what it draws. */
@@ -321,27 +401,39 @@ public final class GameObjectRenderer {
         float y = (float) ((BOX[1] + BOX[4]) / 2 - camera.y);
         float z = (float) ((BOX[2] + BOX[5]) / 2 - camera.z);
         // A distance is never negative, so its bits order as it does; taken from the largest int, the farthest sorts first.
-        blendOrder[blends] = (long) (Integer.MAX_VALUE - Float.floatToIntBits(x * x + y * y + z * z)) << 32 | blends;
+        long order = (long) (Integer.MAX_VALUE - Float.floatToIntBits(x * x + y * y + z * z)) << 32 | blends;
+        if (OBJECTS.behindTranslucent(id)) {
+            // The sign bit sorts it before every surface that draws late.
+            order |= Long.MIN_VALUE;
+            earlyBlends++;
+        }
+        blendOrder[blends] = order;
         blendObject[blends] = id;
         blendInstance[blends] = instance;
         blendSurface[blends] = surface;
         blends++;
     }
 
-    // shortcut: blended surfaces write no depth and draw before Minecraft's water and stained glass, so water or glass behind one
-    // draws over it, upgrade by drawing this pass at AFTER_TRANSLUCENT_BLOCKS if games show it.
-    private static void drawBlended(Vec3 camera) {
-        Arrays.sort(blendOrder, 0, blends);
+    // shortcut: a whole object draws early or late, judged at its centre, so water or glass behind a part of an early object draws
+    // over that part, and water or glass in front of a part of a late object hides that part, upgrade by judging each instance or
+    // surface if games show it.
+    // shortcut: blended surfaces write no depth, so a particle behind one can draw over it, upgrade if games show it.
+    /** Draws the sorted blended surfaces from {@code from} to before {@code to}. */
+    private static void drawBlended(Vec3 camera, int from, int to) {
         RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
+        // The translucent blocks' blending: Fabulous graphics' translucent target then holds colour times alpha, and the alpha that
+        // lets the world behind show through, which its composite needs.
+        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         // They hide nothing behind them, so they test depth but do not write it.
         RenderSystem.depthMask(false);
-        for (int i = 0; i < blends; i++) {
+        for (int i = from; i < to; i++) {
             int entry = (int) blendOrder[i];
             place(blendObject[entry], blendInstance[entry], camera);
             drawSurface(blendObject[entry], blendInstance[entry], blendSurface[entry]);
         }
         RenderSystem.depthMask(true);
+        RenderSystem.defaultBlendFunc();
         RenderSystem.disableBlend();
     }
 

@@ -184,6 +184,10 @@ size = Vector3(1, 2, 1)
 transparency = 1
 albedo_color = Color(0.3, 0.85, 1, 0.4)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_blended"]
+transparency = 1
+albedo_color = Color(1, 0, 0, 0.98)
+
 [sub_resource type="SphereMesh" id="SphereMesh_marker"]
 radius = 0.3
 height = 0.6
@@ -279,6 +283,12 @@ surface_material_override/0 = SubResource("StandardMaterial3D_behind")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 2.5, -9)
 mesh = SubResource("BoxMesh_box")
 material_override = SubResource("ShaderMaterial_green")
+
+[node name="BlendedBox" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.5, 1.5, 2.5)
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_blended")
+
 [node name="FrontBall" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 3, -2.5)
 

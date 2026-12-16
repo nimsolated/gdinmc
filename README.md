@@ -75,10 +75,12 @@ turn. With the monitor hidden, the scene starts where the panel would float if y
 Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D, GridMap, Sprite3D and AnimatedSprite3D
 nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites' frames. Each object takes the block light
 and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in its rest pose. Alpha scissor and alpha hash
-cut out, and other transparent materials blend. Water and stained glass behind a transparent object draw over it. A billboard sprite
-does not turn to face you. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script
-with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw
-Label3D, particles, decals, lights, the sky or the game's UI.
+cut out, and other transparent materials blend. Water and stained glass behind a transparent object show through it, and water or
+stained glass in front of it tints it. Minecraft judges this at the object's centre alone. If the centre is behind water or glass,
+water or glass behind another part of the object draws over that part. If not, water or glass in front of another part hides that
+part. A billboard sprite does not turn to face you. A MultiMesh shows the instances saved in the scene or written to its `buffer`,
+but one filled by script with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window.
+Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's UI.
 
 Minecraft draws each Game Object, GridMap cell and MultiMesh instance on its own, so a game with thousands of them lowers your
 frame rate.
@@ -246,14 +248,10 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 40 Game Objects. The sample's RayCast3D points 40 blocks down at the grass, far from every body,
-and the marker it moves must rest on the grass, not at the ray's end. The run logs how many block cells the ray asks for, which
-must be under 2000. A stone set in the ray's way on the integrated server lifts the marker onto it, the run takes the `ray`
-pictures from four views, and the marker goes back down when the stone goes. The sample's SpringArm3D points 6 blocks down from 4
-blocks up, also far from every body, and the marker it holds must rest on the grass, short of the arm's full length. The run takes
-the `spring_arm` pictures from four views. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 41 Game Objects. It then looks at a red box that is almost opaque. Blue stained glass and then
+water in front of the box must tint it, and behind the box they must leave it as it was. The run removes these blocks again. `F8`
+in Focus stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards.
+Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
