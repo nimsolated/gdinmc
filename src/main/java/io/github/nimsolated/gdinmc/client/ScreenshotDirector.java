@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
@@ -59,15 +60,18 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor. The sample's seven Game Objects arrive, one of them hidden. Minecraft's blocks are
- * solid in the game: a ball in front lands on the ground and a character with {@code move_and_slide} stands on it. The run takes the
- * block from under the ball on the integrated server and waits for the ball to rest one block lower, and for a third ball to rest on the
- * Owner's head. Then it takes the pictures from four views, finds the Spinner's blue at its centre and no magenta where the hidden box is.
- * Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus restarts the game, F8 stops it and leaves no object,
- * buffer or texture behind, leaving the world stops it, and the game's
- * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal
- * close. The checks of milestone 1, and the questions to the Bridge's test probe, the input calls and the picture taking they
- * use, are in the git history of this file and come back with the next check: the project picker and Bridge prompt pictures, the picture's
+ * a game that closes the screen and hides the monitor. The sample's 23 Game Objects arrive, nine of them bodies and one of them hidden.
+ * Minecraft's blocks are solid in the game: a ball in front lands on the ground and a character with {@code move_and_slide} stands on
+ * it. The run takes the block from under the ball on the integrated server and waits for the ball to rest one block lower, and for a
+ * third ball to rest on the Owner's head. It finds the Spinner's blue at its centre and no magenta where the hidden box is. Minecraft's
+ * pause holds the Spinner still, and it turns again after. Then the game's bodies are solid to the Owner, which the run sets in place on
+ * the integrated server and walks with the forward key: it stops short of a tilted box, rides a platform up and sideways, is pushed by
+ * a sliding wall, walks through an Area3D and lands on a floor piece from three blocks up with no fall distance. Standing there with
+ * everything at rest, the run takes the pictures from four views. F5 in Focus restarts the game, F8 stops it and leaves no object,
+ * buffer or texture behind, leaving the world stops it, and the game's autoload is gone from the project afterwards. Last, the run
+ * asks the editor to quit and checks that the connection ends with a normal close. The checks of milestone 1, and the questions to the
+ * Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and come back with the next
+ * check: the project picker and Bridge prompt pictures, the picture's
  * size and the window stacking, the frame rate without focus, typing, clicks, F2 and Esc, Godot's mouse capture, a game window smaller than
  * Godot's smallest editor, the speed count at 1920x1080, the idle editor, the Release Key and the frames while the screen is closed. The
  * checks of the work merged after milestone 2 are there too: the picture of a change on an idle editor, Godot's pointer shapes on
@@ -113,25 +117,49 @@ public final class ScreenshotDirector {
     private static final double[] OVERHEAD_BALL_REST = {0.5, 2.2, 0.5};
     /** The cell under the front ball, in the game's units, which facing north are the world's from the Owner's block. */
     private static final int[] HOLE = {1, -1, -3};
-    private static final int OBJECTS = 7;
+    private static final int OBJECTS = 23;
     /** An object placed by the game itself is exactly where it was put; one resting on a body sinks into it by Godot's margin. */
     private static final double EXACTLY = 1e-4;
     private static final double AT_REST = 0.05;
+    /**
+     * Where the run sets the Owner's feet for each check and where they must end, in the game's units, by the bodies of
+     * {@code bridge/sample/main.tscn}. The Owner's box is 0.6 wide. The tilted box's nearest edge is at z -2.817: its centre's -3.5
+     * plus its turned half sizes, 0.25 and 0.433. The platform's top is 0.1 above its origin, the sliding wall's face 0.1 from its
+     * origin, the Area3D's far side at z 1 and the floor piece's top at y 1.
+     */
+    private static final double[] BEFORE_THE_TILTED_BOX = {4.5, 0, 1.5};
+    private static final double[] AT_THE_TILTED_BOX = {4.5, 0, -2.517};
+    private static final double[] ON_THE_PLATFORM = {4.5, 0.2, 3.5};
+    private static final double[] PLATFORM_END = {5.5, 1.1, 3.5};
+    /** The platform's end plus where the Owner stood on it, 0.1 above its origin. */
+    private static final double[] RIDDEN_TO = {5.5, 1.2, 3.5};
+    private static final double[] IN_THE_WALL_S_PATH = {-5.5, 0, 3.5};
+    private static final double[] WALL_END = {-4.5, 1, 3.5};
+    private static final double[] PUSHED_BY_THE_WALL = {-4.1, 0, 3.5};
+    private static final double[] BEFORE_THE_AREA = {-2.5, 0, 3};
+    private static final double PAST_THE_AREA = 0.5;
+    private static final double[] ABOVE_THE_FLOOR_PIECE = {1.5, 4, 4.5};
+    private static final double[] ON_THE_FLOOR_PIECE = {1.5, 1, 4.5};
+    /** The mod places the Owner by its own sums on the game's float transforms, so close, but not to the last bit. */
+    private static final double OWNER_PLACED = 0.01;
+    /** The most the Owner may move in a tick and still count as stopped. */
+    private static final double STILL = 1e-4;
 
     private record View(String shot, CameraType camera, float pitch) {
     }
 
-    private static final List<View> BLOCK_VIEWS = List.of(new View("01_blocks_first_person.png", CameraType.FIRST_PERSON, 0f),
-            new View("02_blocks_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
-            new View("03_blocks_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
-            // Tilted, not straight down: straight down, the objects five blocks ahead would be out of the picture.
-            new View("04_blocks_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
+    private static final List<View> COLLISION_VIEWS = List.of(new View("01_collision_first_person.png", CameraType.FIRST_PERSON, 0f),
+            new View("02_collision_third_person_front.png", CameraType.THIRD_PERSON_FRONT, 0f),
+            new View("03_collision_third_person_back.png", CameraType.THIRD_PERSON_BACK, 0f),
+            // Tilted, not straight down: straight down, the objects ahead would be out of the picture.
+            new View("04_collision_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_BALLS, TAKING_THE_BLOCK_PICTURES,
-        LOOKING_AT_THE_SPHERE,
-        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, GAME_STARTED, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_BALLS, LOOKING_AT_THE_SPHERE,
+        LOOKING_AT_THE_HIDDEN_BOX, PAUSING, RESUMING, GOING_TO_THE_TILTED_BOX, WALKING_TO_THE_TILTED_BOX, RIDING_THE_PLATFORM,
+        STANDING_IN_THE_WALL_S_PATH, GOING_TO_THE_AREA, WALKING_THROUGH_THE_AREA, GOING_ABOVE_THE_FLOOR_PIECE, FALLING_ON_THE_FLOOR_PIECE,
+        TAKING_THE_COLLISION_PICTURES, FOCUS_TO_RESTART, RESTARTING, FOCUS_TO_STOP, STOPPING, STARTING_TO_LEAVE,
         REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
@@ -152,6 +180,7 @@ public final class ScreenshotDirector {
     private static BlockPos hole;
     private static long heldChanges;
     private static int ticksHeld;
+    private static double ownerZ;
 
     private ScreenshotDirector() {
     }
@@ -259,7 +288,7 @@ public final class ScreenshotDirector {
                 GameObjects objects = GameObjectRenderer.objects();
                 if (waitUntil(objects.count() == OBJECTS && objectAt(objects, SLIDER_REST, EXACTLY) >= 0
                         && objectAt(objects, FRONT_BALL_REST, AT_REST) >= 0 && objectAt(objects, CHARACTER_REST, AT_REST) >= 0,
-                        "the sample's seven objects, the Slider, the front ball and the character at rest")) {
+                        "the sample's 23 objects, the Slider, the front ball and the character at rest")) {
                     hiddenBox = hiddenObject(objects);
                     if (hiddenBox < 0) {
                         throw failed("None of the sample's objects is hidden");
@@ -273,28 +302,11 @@ public final class ScreenshotDirector {
                 if (waitUntil(objectAt(objects, FRONT_BALL_IN_THE_HOLE, AT_REST) >= 0 && objectAt(objects, OVERHEAD_BALL_REST, AT_REST) >= 0,
                         "the front ball to rest in the hole and the other ball on the Owner's head")) {
                     LOGGER.info("[screenshots] The game's bodies rest on Minecraft's blocks and the Owner, and fell when a block went");
-                    view = 0;
-                    enter(Phase.TAKING_THE_BLOCK_PICTURES);
+                    // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                    minecraft.options.hideGui = true;
+                    lookAt(minecraft, worldOrigin(objects, objectAt(objects, SPINNER, EXACTLY)));
+                    enter(Phase.LOOKING_AT_THE_SPHERE);
                 }
-            }
-            case TAKING_THE_BLOCK_PICTURES -> {
-                camera = BLOCK_VIEWS.get(view).camera();
-                pitch = BLOCK_VIEWS.get(view).pitch();
-                if (!shotSaved(BLOCK_VIEWS.get(view).shot())) {
-                    return;
-                }
-                if (++view < BLOCK_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_BLOCK_PICTURES);
-                    return;
-                }
-                if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
-                    throw failed("The renderer holds no buffer or no texture for the sample's objects");
-                }
-                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
-                minecraft.options.hideGui = true;
-                camera = CameraType.FIRST_PERSON;
-                lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), objectAt(GameObjectRenderer.objects(), SPINNER, EXACTLY)));
-                enter(Phase.LOOKING_AT_THE_SPHERE);
             }
             case LOOKING_AT_THE_SPHERE -> {
                 if (pixelRead()) {
@@ -334,9 +346,100 @@ public final class ScreenshotDirector {
             case RESUMING -> {
                 if (waitUntil(GameObjectRenderer.objects().transformChanges() != heldChanges, "the Spinner to turn again after the pause")) {
                     LOGGER.info("[screenshots] The game held still in Minecraft's pause and went on after it");
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_RESTART);
+                    teleport(minecraft, BEFORE_THE_TILTED_BOX);
+                    enter(Phase.GOING_TO_THE_TILTED_BOX);
                 }
+            }
+            case GOING_TO_THE_TILTED_BOX -> {
+                if (waitUntil(near(ownerFeet(minecraft), BEFORE_THE_TILTED_BOX), "the Owner to stand before the tilted box")) {
+                    holdForward(minecraft, true);
+                    ownerZ = BEFORE_THE_TILTED_BOX[2];
+                    ticksHeld = 0;
+                    enter(Phase.WALKING_TO_THE_TILTED_BOX);
+                }
+            }
+            case WALKING_TO_THE_TILTED_BOX -> {
+                double[] feet = ownerFeet(minecraft);
+                ticksHeld = Math.abs(feet[2] - ownerZ) < STILL ? ticksHeld + 1 : 0;
+                ownerZ = feet[2];
+                if (waitUntil(ticksHeld >= TICKS_TO_HOLD_STILL, "the Owner to stop at the tilted box")) {
+                    holdForward(minecraft, false);
+                    if (!near(feet, AT_THE_TILTED_BOX)) {
+                        throw failed("Walking at the tilted box, the Owner stopped at z %.3f in the game, not at %.3f".formatted(feet[2],
+                                AT_THE_TILTED_BOX[2]));
+                    }
+                    LOGGER.info("[screenshots] The Owner walked up to the tilted box and stopped short of it");
+                    teleport(minecraft, ON_THE_PLATFORM);
+                    enter(Phase.RIDING_THE_PLATFORM);
+                }
+            }
+            case RIDING_THE_PLATFORM -> {
+                if (waitUntil(objectAt(GameObjectRenderer.objects(), PLATFORM_END, EXACTLY) >= 0 && near(ownerFeet(minecraft), RIDDEN_TO),
+                        "the platform to carry the Owner to its end")) {
+                    LOGGER.info("[screenshots] The platform carried the Owner up and sideways to its end");
+                    teleport(minecraft, IN_THE_WALL_S_PATH);
+                    enter(Phase.STANDING_IN_THE_WALL_S_PATH);
+                }
+            }
+            case STANDING_IN_THE_WALL_S_PATH -> {
+                if (waitUntil(objectAt(GameObjectRenderer.objects(), WALL_END, EXACTLY) >= 0 && near(ownerFeet(minecraft), PUSHED_BY_THE_WALL),
+                        "the sliding wall to push the Owner to its end")) {
+                    LOGGER.info("[screenshots] The sliding wall pushed the Owner to its end");
+                    teleport(minecraft, BEFORE_THE_AREA);
+                    enter(Phase.GOING_TO_THE_AREA);
+                }
+            }
+            case GOING_TO_THE_AREA -> {
+                if (waitUntil(near(ownerFeet(minecraft), BEFORE_THE_AREA), "the Owner to stand before the Area3D")) {
+                    holdForward(minecraft, true);
+                    enter(Phase.WALKING_THROUGH_THE_AREA);
+                }
+            }
+            case WALKING_THROUGH_THE_AREA -> {
+                if (waitUntil(ownerFeet(minecraft)[2] < PAST_THE_AREA, "the Owner to walk through the Area3D")) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] The Owner walked through the Area3D");
+                    teleport(minecraft, ABOVE_THE_FLOOR_PIECE);
+                    enter(Phase.GOING_ABOVE_THE_FLOOR_PIECE);
+                }
+            }
+            case GOING_ABOVE_THE_FLOOR_PIECE -> {
+                double[] feet = ownerFeet(minecraft);
+                // The Owner falls in the tick the teleport lands in, so it is seen just under where it was set.
+                if (waitUntil(feet[1] > ON_THE_FLOOR_PIECE[1] + 2 && Math.abs(feet[0] - ABOVE_THE_FLOOR_PIECE[0]) < OWNER_PLACED
+                        && Math.abs(feet[2] - ABOVE_THE_FLOOR_PIECE[2]) < OWNER_PLACED, "the Owner to fall from above the floor piece")) {
+                    enter(Phase.FALLING_ON_THE_FLOOR_PIECE);
+                }
+            }
+            case FALLING_ON_THE_FLOOR_PIECE -> {
+                if (waitUntil(minecraft.player.onGround(), "the Owner to land")) {
+                    double[] feet = ownerFeet(minecraft);
+                    if (!near(feet, ON_THE_FLOOR_PIECE) || minecraft.player.fallDistance != 0) {
+                        throw failed("Falling on the floor piece, the Owner landed at y %.3f in the game with a fall distance of %.2f".formatted(
+                                feet[1], minecraft.player.fallDistance));
+                    }
+                    LOGGER.info("[screenshots] The Owner fell three blocks onto the floor piece and stands on it with no fall distance");
+                    view = 0;
+                    enter(Phase.TAKING_THE_COLLISION_PICTURES);
+                }
+            }
+            case TAKING_THE_COLLISION_PICTURES -> {
+                camera = COLLISION_VIEWS.get(view).camera();
+                pitch = COLLISION_VIEWS.get(view).pitch();
+                if (!shotSaved(COLLISION_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < COLLISION_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_COLLISION_PICTURES);
+                    return;
+                }
+                if (GameObjectRenderer.openBuffers() == 0 || GameObjectRenderer.openTextures() == 0) {
+                    throw failed("The renderer holds no buffer or no texture for the sample's objects");
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0f;
+                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                enter(Phase.FOCUS_TO_RESTART);
             }
             case FOCUS_TO_RESTART -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus during the game")) {
@@ -482,8 +585,9 @@ public final class ScreenshotDirector {
                 && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
     }
 
+    /** A body is never drawn, so the hidden object is the one invisible object that is not a body. */
     private static int hiddenObject(GameObjects objects) {
-        return firstObject(objects, id -> !objects.visible(id));
+        return firstObject(objects, id -> !objects.visible(id) && objects.body(id) == null);
     }
 
     /** The first live object that passes {@code test}, or -1. */
@@ -505,6 +609,40 @@ public final class ScreenshotDirector {
         double[] point = {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)};
         placement.toWorld(point);
         return new Vec3(point[0], point[1], point[2]);
+    }
+
+    /** Where the Owner's feet are in the game. */
+    private static double[] ownerFeet(Minecraft minecraft) {
+        double[] feet = {minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ()};
+        placement().toGame(feet);
+        return feet;
+    }
+
+    private static boolean near(double[] feet, double[] target) {
+        return Math.abs(feet[0] - target[0]) < OWNER_PLACED && Math.abs(feet[1] - target[1]) < OWNER_PLACED
+                && Math.abs(feet[2] - target[2]) < OWNER_PLACED;
+    }
+
+    /** Sets the Owner's feet at a game point on the integrated server's thread, so the client hears of it as of any teleport. */
+    private static void teleport(Minecraft minecraft, double[] feet) {
+        double[] point = feet.clone();
+        placement().toWorld(point);
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        UUID owner = minecraft.player.getUUID();
+        server.execute(() -> server.getPlayerList().getPlayer(owner).teleportTo(point[0], point[1], point[2]));
+    }
+
+    /** Holds or lets go of the forward key the way the keyboard handler does, so the Owner walks as a player's key makes it. */
+    private static void holdForward(Minecraft minecraft, boolean held) {
+        KeyMapping.set(minecraft.options.keyUp.getKey(), held);
+    }
+
+    private static Placement placement() {
+        Placement placement = GamePlay.placement();
+        if (placement == null) {
+            throw failed("The game is gone");
+        }
+        return placement;
     }
 
     /** Presses a key into the open Editor Screen, which hands it to Godot. */

@@ -7,7 +7,9 @@ import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -67,6 +69,17 @@ public final class GamePlay {
 
     static @Nullable Placement placement() {
         return placement;
+    }
+
+    /**
+     * The movement {@code entity} makes this tick, changed by the game's bodies when it is the Owner and a game plays. Called for
+     * every entity that moves, on the server's thread too, so it returns at once for any other.
+     */
+    public static Vec3 ownerMovement(Entity entity, Vec3 movement) {
+        if (playingOn == null || entity != Minecraft.getInstance().player) {
+            return movement;
+        }
+        return GameBlocks.collide((LocalPlayer) entity, movement);
     }
 
     @SubscribeEvent

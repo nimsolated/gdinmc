@@ -94,6 +94,12 @@ func test_the_owner_moves_across_a_tick_and_snaps_past_the_teleport_distance() -
 	assert_vector(owner.position).is_equal(Vector3(20, 0.9, 0))
 
 
+func test_the_owner_s_body_goes_to_its_lead() -> void:
+	_start()
+	_owner(true, Vector3(0, 0.9, 0), Vector3(0.25, 0.9, 0))
+	assert_vector((_blocks.get_node(^"MinecraftOwner") as Node3D).position).is_equal(Vector3(0.25, 0.9, 0))
+
+
 func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	var ball := _ball(Vector3(0.5, 0.5, 0.5))
 	ball.freeze = true
@@ -148,9 +154,10 @@ func _cells(cells: Array[int]) -> void:
 	_blocks.take({&"type": GameProtocol.MessageType.BLOCK_CELLS, &"cells": PackedInt32Array(cells)})
 
 
-func _owner(present: bool, centre: Vector3) -> void:
+func _owner(present: bool, centre: Vector3, lead: Vector3 = centre) -> void:
 	var size := Vector3(0.6, 1.8, 0.6)
-	_blocks.take({&"type": GameProtocol.MessageType.OWNER, &"present": present, &"box": AABB(centre - size / 2, size)})
+	_blocks.take({&"type": GameProtocol.MessageType.OWNER, &"present": present, &"box": AABB(centre - size / 2, size),
+			&"lead": lead})
 
 
 func _ball(at: Vector3) -> RigidBody3D:

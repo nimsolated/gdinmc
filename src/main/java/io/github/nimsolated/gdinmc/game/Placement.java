@@ -49,6 +49,22 @@ public final class Placement {
         point[2] = sin * x + cos * z;
     }
 
+    /** Turns a world direction x, y, z, such as a movement, into the game's, in place. */
+    public void turnToGame(double[] direction) {
+        double x = direction[0];
+        double z = direction[2];
+        direction[0] = cos * x - sin * z;
+        direction[2] = sin * x + cos * z;
+    }
+
+    /** Turns a game direction x, y, z into the world's, in place. */
+    public void turnToWorld(double[] direction) {
+        double x = direction[0];
+        double z = direction[2];
+        direction[0] = cos * x + sin * z;
+        direction[2] = -sin * x + cos * z;
+    }
+
     /** Turns a game box min x, y, z then max x, y, z into the world's, in place. A quarter turn keeps a box axis aligned. */
     public void boxToWorld(double[] box) {
         turn(box, 0, 0, 0, -sin, originX, originZ);

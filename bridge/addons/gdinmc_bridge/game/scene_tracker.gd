@@ -1,20 +1,24 @@
 extends RefCounted
 
-## Sends the game's MeshInstance3D nodes to the mod as Game Objects and keeps them in step. Once per frame,
-## after the link's poll: the rare messages (meshes, textures, materials, objects, frees) first, then one
-## TRANSFORMS with only the objects that moved. Starts after WELCOME. Only nodes drawn by the root viewport:
-## a SubViewport's world is not Minecraft's.
+## Sends the game's MeshInstance3D nodes to the mod as Game Objects and keeps them in step, and its solid nodes
+## as bodies: every CollisionObject3D but an Area3D, every root CSGShape3D and every GridMap, whose shapes the
+## Owner collides with. Once per frame, after the link's poll: the rare messages (meshes, textures, materials,
+## objects, bodies, frees) first, then one TRANSFORMS with only the objects that moved. Starts after WELCOME.
+## Only nodes in the root viewport: a SubViewport's world is not Minecraft's. GDinMC's own nodes are left out.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
 const ObjectTracker := preload("object_tracker.gd")
 const ResourceEncoder := preload("resource_encoder.gd")
-## Mesh and material identity and material values change with no signal, so they are polled this often.
+## Mesh and material identity, material values and bodies' shape sets change with no signal, so they are polled
+## this often.
 const STATE_POLLS_PER_SECOND := 20
 
 var _tree: SceneTree
 var _connection: GameConnection
+## GDinMC's own node, whose bodies are Minecraft's blocks and the Owner, or null.
+var _own: Node
 ## Instance ids, not nodes: a node added this frame may be freed before the next.
 var _added := PackedInt64Array()
 var _objects := Pool.new()
@@ -41,13 +45,21 @@ var _changed_meshes := PackedInt32Array()
 var _changed_textures := PackedInt32Array()
 var _transform_buffers: Array[PackedByteArray] = []
 var _next_poll_usec := 0
+# Indexed by object id, for bodies: what the BODY last sent was made from, the same written by this poll, and that BODY.
+# The two keys swap when they differ, so a poll that finds no change allocates nothing.
+var _body_keys: Array[PackedByteArray] = []
+var _next_body_keys: Array[PackedByteArray] = []
+var _body_bytes: Array[PackedByteArray] = []
+## Per shape a body has had, by instance id: how often it changed, so a key holds a shape's change and not its values.
+var _shape_versions: Dictionary[int, int] = {}
 
 
-func _init(tree: SceneTree, connection: GameConnection) -> void:
+func _init(tree: SceneTree, connection: GameConnection, own: Node = null) -> void:
 	_tree = tree
 	_connection = connection
-	for node in tree.root.find_children("*", "MeshInstance3D", true, false):
-		_added.push_back(node.get_instance_id())
+	_own = own
+	for node in tree.root.find_children("*", "Node3D", true, false):
+		_on_node_added(node)
 	tree.node_added.connect(_on_node_added)
 	tree.process_frame.connect(flush)
 
@@ -71,8 +83,9 @@ func flush() -> void:
 			_connection.send(GameProtocol.encode_mesh(id, ResourceEncoder.mesh_surfaces(_meshes.items[id])))
 	_changed_meshes.clear()
 	for instance_id in _added:
-		var node := instance_from_id(instance_id) as MeshInstance3D
-		if node != null and node.is_inside_tree() and node.get_viewport() == _tree.root and _objects.find(node) < 0:
+		var node := instance_from_id(instance_id) as Node3D
+		if node != null and node.is_inside_tree() and node.get_viewport() == _tree.root and _objects.find(node) < 0 \
+				and (_own == null or not _own.is_ancestor_of(node)):
 			_attach(node)
 	_added.clear()
 	var now := Time.get_ticks_usec()
@@ -107,12 +120,14 @@ func mark_gone(id: int) -> void:
 	_gone.push_back(id)
 
 
+## A CSG shape inside another is part of its root's mesh.
 func _on_node_added(node: Node) -> void:
-	if node is MeshInstance3D:
+	if node is MeshInstance3D or node is CollisionObject3D and node is not Area3D or node is GridMap \
+			or node is CSGShape3D and (node as CSGShape3D).is_root_shape():
 		_added.push_back(node.get_instance_id())
 
 
-func _attach(node: MeshInstance3D) -> void:
+func _attach(node: Node3D) -> void:
 	var id := _objects.add(node)
 	if id == _object_meshes.size():
 		_object_meshes.push_back(-1)
@@ -120,23 +135,34 @@ func _attach(node: MeshInstance3D) -> void:
 		_object_visible.push_back(0)
 		_moved.push_back(0)
 		_moved_ids.push_back(0)
+		_body_keys.push_back(PackedByteArray())
+		_next_body_keys.push_back(PackedByteArray())
+		_body_bytes.push_back(PackedByteArray())
 	else:
 		_object_meshes[id] = -1
 		_object_materials[id] = PackedInt32Array()
+		_body_keys[id] = PackedByteArray()
+		_body_bytes[id] = PackedByteArray()
 	_object_visible[id] = 1 if node.is_visible_in_tree() else 0
 	var watcher := ObjectTracker.new()
 	watcher.tracker = self
 	watcher.id = id
 	node.add_child(watcher, false, Node.INTERNAL_MODE_BACK)
-	_refresh(id, node)
+	if node is MeshInstance3D:
+		_refresh(id, node as MeshInstance3D)
+	else:
+		_poll_body(id, node)
 	mark_moved(id)
 
 
 func _poll_state() -> void:
 	for id in _objects.items.size():
-		var node := _objects.items[id] as MeshInstance3D
-		if node != null and _draw_state_changed(id, node):
-			_refresh(id, node)
+		var item: Object = _objects.items[id]
+		if item is MeshInstance3D:
+			if _draw_state_changed(id, item as MeshInstance3D):
+				_refresh(id, item as MeshInstance3D)
+		elif item != null:
+			_poll_body(id, item as Node3D)
 	for id in _materials.items.size():
 		var material := _materials.items[id] as BaseMaterial3D
 		if material != null:
@@ -176,6 +202,92 @@ func _refresh(id: int, node: MeshInstance3D) -> void:
 		_release_material(material_id)
 
 
+## Sends the body's BODY when what it is made from changed, and its bytes did too.
+func _poll_body(id: int, node: Node3D) -> void:
+	var key := _next_body_keys[id]
+	_write_body_key(key, node)
+	if key == _body_keys[id]:
+		return
+	_next_body_keys[id] = _body_keys[id]
+	_body_keys[id] = key
+	var bytes := GameProtocol.encode_body(id, node.get(&"collision_mask"), _body_flags(node),
+			ResourceEncoder.body_shapes(node))
+	if bytes != _body_bytes[id]:
+		_body_bytes[id] = bytes
+		_connection.send(bytes)
+
+
+## What the body's BODY is made from, written into [param key]: its mask and flags, then a CollisionObject3D's shape
+## owners and shapes with their versions, a CSG root's mesh, or a GridMap's cells. A key keeps its size from poll to
+## poll, so writing it does not allocate.
+## shortcut: get_shape_owners(), get_meshes() and get_used_cells() each make an array at every poll, and a GridMap is
+## read whole, since its cells change with no signal; keep each body's shapes if a profile shows it.
+func _write_body_key(key: PackedByteArray, node: Node3D) -> void:
+	var at := _put_s64(key, 0, node.get(&"collision_mask"))
+	at = _put_s64(key, at, _body_flags(node))
+	if node is CollisionObject3D:
+		var body := node as CollisionObject3D
+		for owner_id in body.get_shape_owners():
+			if body.is_shape_owner_disabled(owner_id):
+				continue
+			var place := body.shape_owner_get_transform(owner_id)
+			at = _put_vector(key, at, place.basis.x)
+			at = _put_vector(key, at, place.basis.y)
+			at = _put_vector(key, at, place.basis.z)
+			at = _put_vector(key, at, place.origin)
+			for s in body.shape_owner_get_shape_count(owner_id):
+				var shape := body.shape_owner_get_shape(owner_id, s)
+				at = _put_s64(key, at, shape.get_instance_id() if shape != null else 0)
+				at = _put_s64(key, at, _shape_version(shape) if shape != null else 0)
+	elif node is CSGShape3D:
+		var csg := node as CSGShape3D
+		var meshes := csg.get_meshes()
+		at = _put_s64(key, at, int(csg.use_collision))
+		at = _put_s64(key, at, (meshes[1] as Object).get_instance_id() if meshes.size() == 2 else 0)
+	else:
+		var grid := node as GridMap
+		at = _put_s64(key, at, grid.mesh_library.get_instance_id() if grid.mesh_library != null else 0)
+		at = _put_vector(key, at, grid.cell_size)
+		at = _put_vector(key, at, Vector3(grid.cell_scale, int(grid.cell_center_x) + 2 * int(grid.cell_center_y)
+				+ 4 * int(grid.cell_center_z), 0))
+		for cell in grid.get_used_cells():
+			at = _put_vector(key, at, Vector3(cell))
+			at = _put_s64(key, at, grid.get_cell_item(cell) * 32 + grid.get_cell_item_orientation(cell))
+	key.resize(at)
+
+
+func _put_s64(key: PackedByteArray, at: int, value: int) -> int:
+	if key.size() < at + 8:
+		key.resize(at + 8)
+	key.encode_s64(at, value)
+	return at + 8
+
+
+func _put_vector(key: PackedByteArray, at: int, value: Vector3) -> int:
+	if key.size() < at + 12:
+		key.resize(at + 12)
+	key.encode_float(at, value.x)
+	key.encode_float(at + 4, value.y)
+	key.encode_float(at + 8, value.z)
+	return at + 12
+
+
+static func _body_flags(node: Node3D) -> int:
+	return GameProtocol.MOVING_RIGID_BODY if node is RigidBody3D and not (node as RigidBody3D).freeze else 0
+
+
+func _shape_version(shape: Shape3D) -> int:
+	var key := shape.get_instance_id()
+	if not _shape_versions.has(key):
+		_shape_versions[key] = 0
+		shape.changed.connect(_on_shape_changed.bind(key))
+	return _shape_versions[key]
+
+
+func _on_shape_changed(key: int) -> void:
+	_shape_versions[key] += 1
+
+
 func _send_object(id: int) -> void:
 	_connection.send(GameProtocol.encode_object(id, _object_meshes[id], _object_visible[id] == 1, _object_materials[id]))
 
@@ -189,7 +301,7 @@ func _send_transforms() -> void:
 		var bytes := GameProtocol.transforms_buffer(_transform_buffers, count)
 		var entry := 0
 		for i in _moved_count:
-			var node := _objects.items[_moved_ids[i]] as MeshInstance3D
+			var node := _objects.items[_moved_ids[i]] as Node3D
 			if node != null:
 				GameProtocol.write_transform(bytes, entry, _moved_ids[i], node.global_transform)
 				entry += 1

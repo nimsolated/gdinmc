@@ -38,7 +38,7 @@ class GameLinkTest {
             hello(game, TOKEN);
             readBytes(game, 5);
             waitFor(() -> events.drained(link).equals(List.of("started")));
-            ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6]);
+            ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6], new double[3]);
             byte[] expected = bytes(owner.duplicate());
             events.game.send(owner);
             assertArrayEquals(expected, readBytes(game, expected.length));

@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.game;
 
+import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
@@ -11,16 +12,18 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The game's objects as the render thread knows them: which are live, what they draw and where, in the game's space. Ids index
  * plain arrays, since the game keeps them small and reuses them. The GPU side of meshes, textures and materials is the
- * renderer's; this keeps only what drawing and culling need. Touched by the render thread only; the reader thread fills an
- * {@link Inbox}.
+ * renderer's; this keeps only what drawing and culling need, and each collision object's latest BODY. Touched by the render thread
+ * only, which is also the client tick's; the reader thread fills an {@link Inbox}.
  */
 public final class GameObjects {
 
     private static final int FIRST_CAPACITY = 16;
+    private static final int[] NO_MATERIALS = {};
 
     private boolean[] live = new boolean[FIRST_CAPACITY];
     private boolean[] visible = new boolean[FIRST_CAPACITY];
@@ -28,6 +31,8 @@ public final class GameObjects {
     private boolean[] placed = new boolean[FIRST_CAPACITY];
     private int[] mesh = new int[FIRST_CAPACITY];
     private int[][] materials = new int[FIRST_CAPACITY][];
+    /** Per object, its latest BODY, or null for an object that draws. */
+    private @Nullable Body[] bodies = new Body[FIRST_CAPACITY];
     private float[] transforms = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
     private int[] light = new int[FIRST_CAPACITY];
     private boolean[] meshLive = new boolean[FIRST_CAPACITY];
@@ -61,6 +66,16 @@ public final class GameObjects {
     /** How many transforms the store has taken, so a check can tell a moving game from a still one. */
     public long transformChanges() {
         return transformChanges;
+    }
+
+    /** Whether the object has had its first transform. */
+    public boolean placed(int id) {
+        return live(id) && placed[id];
+    }
+
+    /** The collision object's latest BODY, or null for an object that draws. */
+    public @Nullable Body body(int id) {
+        return live(id) ? bodies[id] : null;
     }
 
     /** Whether the object has something to draw now. */
@@ -116,20 +131,24 @@ public final class GameObjects {
                 measure(m);
             }
             case GameObject o -> {
-                growObjects(o.id());
-                if (!live[o.id()]) {
-                    live[o.id()] = true;
-                    placed[o.id()] = false;
-                    light[o.id()] = -1;
-                    count++;
-                }
+                take(o.id());
                 visible[o.id()] = o.visible();
                 mesh[o.id()] = o.mesh();
                 materials[o.id()] = o.materials();
+                bodies[o.id()] = null;
+            }
+            // A collision object draws nothing, but its transforms come as an object's do.
+            case Body b -> {
+                take(b.id());
+                visible[b.id()] = false;
+                mesh[b.id()] = -1;
+                materials[b.id()] = NO_MATERIALS;
+                bodies[b.id()] = b;
             }
             case Free f when f.kind() == GameMessages.FREE_OBJECT && live(f.id()) -> {
                 live[f.id()] = false;
                 materials[f.id()] = null;
+                bodies[f.id()] = null;
                 count--;
             }
             case Free f when f.kind() == GameMessages.FREE_MESH && meshLive(f.id()) -> meshLive[f.id()] = false;
@@ -153,7 +172,19 @@ public final class GameObjects {
         Arrays.fill(live, false);
         Arrays.fill(meshLive, false);
         Arrays.fill(materials, null);
+        Arrays.fill(bodies, null);
         count = 0;
+    }
+
+    /** Makes the id live, a new object at its first message. */
+    private void take(int id) {
+        growObjects(id);
+        if (!live[id]) {
+            live[id] = true;
+            placed[id] = false;
+            light[id] = -1;
+            count++;
+        }
     }
 
     private boolean meshLive(int id) {
@@ -187,6 +218,7 @@ public final class GameObjects {
         placed = Arrays.copyOf(placed, capacity);
         mesh = Arrays.copyOf(mesh, capacity);
         materials = Arrays.copyOf(materials, capacity);
+        bodies = Arrays.copyOf(bodies, capacity);
         transforms = Arrays.copyOf(transforms, capacity * GameMessages.TRANSFORM_FLOATS);
         light = Arrays.copyOf(light, capacity);
     }

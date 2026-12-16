@@ -46,7 +46,7 @@ func _on_message(message: Dictionary) -> void:
 		if _blocks != null:
 			_blocks.take(message)
 	elif _tracker == null:
-		_tracker = SceneTracker.new(get_tree(), _connection)
+		_tracker = SceneTracker.new(get_tree(), _connection, self)
 		_blocks = GameBlocks.new(_connection)
 		add_child(_blocks)
 
