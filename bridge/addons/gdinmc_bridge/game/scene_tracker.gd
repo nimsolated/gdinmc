@@ -5,8 +5,9 @@ extends RefCounted
 ## nodes as bodies, whose shapes the Owner collides with: every CollisionObject3D but an Area3D, every root
 ## CSGShape3D and every GridMap, the last two with a body id beside the ids they draw with. Once per frame, after the
 ## link's poll: the rare messages (meshes, textures, materials, objects, bodies, sprites, instances, frees) first,
-## then one TRANSFORMS with only the objects that moved. Starts after WELCOME. Only nodes in the root viewport: a
-## SubViewport's world is not Minecraft's. GDinMC's own nodes are left out.
+## then one TRANSFORMS with only the objects that moved. Starts after WELCOME. Only nodes in the root's World3D, in
+## whichever viewport: a SubViewport with a world of its own has its own physics space, not the one Minecraft's
+## blocks are in. GDinMC's own nodes are left out.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
 const GameConnection := preload("game_connection.gd")
@@ -98,9 +99,12 @@ func flush() -> void:
 	_changed_meshes.clear()
 	for instance_id in _added:
 		var node := instance_from_id(instance_id) as Node3D
-		# A CSG shape inside another draws and collides as part of its root.
-		if node != null and node.is_inside_tree() and node.get_viewport() == _tree.root and _objects.find(node) < 0 \
-				and (node is not CSGShape3D or (node as CSGShape3D).is_root_shape()) \
+		# A CSG shape inside another draws and collides as part of its root. A node under a SubViewport starts a new
+		# transform chain, so its global transform is the one Godot draws it with.
+		# shortcut: a node is checked once, so one whose SubViewport takes or drops a world of its own later keeps its first
+		# answer, upgrade by watching NOTIFICATION_ENTER_WORLD if a game switches a viewport's world while it runs.
+		if node != null and node.is_inside_tree() and node.get_world_3d() == _tree.root.find_world_3d() \
+				and _objects.find(node) < 0 and (node is not CSGShape3D or (node as CSGShape3D).is_root_shape()) \
 				and (_own == null or not _own.is_ancestor_of(node)):
 			_attach(node)
 	_added.clear()

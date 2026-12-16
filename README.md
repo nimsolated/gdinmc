@@ -77,7 +77,10 @@ and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh dr
 cut out, and other transparent materials blend. Water and stained glass behind a transparent object draw over it. A billboard sprite
 does not turn to face you. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script
 with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw
-Label3D, particles, decals, lights, the sky or the game's UI.
+Label3D, particles, decals, lights, the sky or the game's UI. Nodes under a SubViewport, as in a pixel-art or split-screen game,
+draw and collide like the others while the SubViewport shares the root viewport's World3D, as it does by default. A SubViewport with
+Own World 3D on, or with a World3D of its own, has its own physics space, apart from Minecraft's blocks, so Minecraft leaves its
+nodes out.
 
 Minecraft draws each Game Object, GridMap cell and MultiMesh instance on its own, so a game with thousands of them lowers your
 frame rate.
@@ -203,7 +206,8 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 34 Game Objects. `F8` in Focus stops it and leaves no object, buffer or texture behind, and
+run waits for the sample scene's 35 Game Objects. It takes pictures of the box that the sample's SubViewport holds from four views
+and finds the box's rose at the window's centre. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
 `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
 close, and closes the game.
 

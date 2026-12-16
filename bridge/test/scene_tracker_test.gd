@@ -211,6 +211,39 @@ func test_an_area_and_gdinmc_s_own_bodies_are_not_sent() -> void:
 	assert_array(_connection.sent).is_empty()
 
 
+func test_a_node_in_a_subviewport_of_the_root_s_world_is_sent_at_its_global_transform() -> void:
+	# A SubViewport is not a Node3D, so the box's global transform, the one Godot draws it with, skips the holder's.
+	var holder: Node3D = auto_free(Node3D.new())
+	holder.position = Vector3(100, 0, 0)
+	var viewport := SubViewport.new()
+	holder.add_child(viewport)
+	var node := MeshInstance3D.new()
+	node.mesh = _mesh
+	node.position = Vector3(1, 2, 3)
+	viewport.add_child(node)
+	get_tree().root.add_child(holder)
+	_start()
+	await _frames(1)
+	assert_array(_types()).is_equal([MESH, OBJECT, TRANSFORMS])
+	assert_vector(node.global_position).is_equal(Vector3(1, 2, 3))
+	assert_array(_origin(_connection.sent[2], 0)).is_equal([1.0, 2.0, 3.0])
+
+
+func test_a_subviewport_with_a_world_of_its_own_is_left_out() -> void:
+	_start()
+	var viewport: SubViewport = auto_free(SubViewport.new())
+	viewport.own_world_3d = true
+	var node := MeshInstance3D.new()
+	node.mesh = _mesh
+	viewport.add_child(node)
+	var body := StaticBody3D.new()
+	body.add_child(_box_shape())
+	viewport.add_child(body)
+	get_tree().root.add_child(viewport)
+	await _frames(2)
+	assert_array(_connection.sent).is_empty()
+
+
 ## Frames are driven by hand for 150 ms, so the 20-a-second state poll runs at least twice inside the measured block. The
 ## peak catches an allocation freed again before the next frame; arming puts usage at the peak so any allocation raises it.
 func test_frames_that_only_move_objects_allocate_nothing() -> void:

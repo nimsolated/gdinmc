@@ -56,10 +56,11 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
- * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
- * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
- * picture taking they use, are in the git history of this file and come back when that work changes.
+ * the sample's 35 Game Objects. It takes pictures of the box a SubViewport holds from four views and finds the box's rose at its centre.
+ * F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project
+ * afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1
+ * to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they
+ * use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -81,7 +82,9 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 35;
+    /** Where {@code bridge/sample/main.tscn} puts the box in its SubViewport, in the game's units. */
+    private static final double[] VIEWPORT_BOX = {1, 3, -6};
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -94,10 +97,13 @@ public final class ScreenshotDirector {
                 new View("04_" + topic + "_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
     }
 
+    // [P] The picture prefix is a placeholder the owner has not given.
+    private static final List<View> VIEWPORT_VIEWS = views("subviewport");
+
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_VIEWPORT_PICTURES, LOOKING_AT_THE_VIEWPORT_BOX,
+        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -212,6 +218,37 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
+                    view = 0;
+                    enter(Phase.TAKING_THE_VIEWPORT_PICTURES);
+                }
+            }
+            case TAKING_THE_VIEWPORT_PICTURES -> {
+                camera = VIEWPORT_VIEWS.get(view).camera();
+                pitch = VIEWPORT_VIEWS.get(view).pitch();
+                if (!shotSaved(VIEWPORT_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < VIEWPORT_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_VIEWPORT_PICTURES);
+                    return;
+                }
+                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                minecraft.options.hideGui = true;
+                camera = CameraType.FIRST_PERSON;
+                lookAt(minecraft, worldOrigin(GameObjectRenderer.objects(), objectAt(GameObjectRenderer.objects(), VIEWPORT_BOX)));
+                enter(Phase.LOOKING_AT_THE_VIEWPORT_BOX);
+            }
+            case LOOKING_AT_THE_VIEWPORT_BOX -> {
+                if (pixelRead()) {
+                    float hue = hue(centrePixel);
+                    if (hue < 310 || hue > 350) {
+                        throw failed("The SubViewport's box should be the sample's rose, hue 330, but its centre is %08x, hue %.0f"
+                                .formatted(centrePixel, hue));
+                    }
+                    LOGGER.info("[screenshots] The box in the SubViewport is drawn, in its rose");
+                    minecraft.options.hideGui = false;
+                    yaw = START_YAW;
+                    pitch = 0f;
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
