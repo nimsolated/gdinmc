@@ -29,6 +29,42 @@ class PlacementTest {
     }
 
     @Test
+    void aheadPutsTheOriginUnderTheSpotAheadAndFacesThatWay() {
+        double[] point = {0, 0, 0};
+        Placement north = Placement.ahead(0.5, 64.9, 0.5, 180, 2);
+        north.toWorld(point);
+        assertArrayEquals(new double[] {0, 64, -2}, point);
+        assertEquals(2, north.turns());
+        point = new double[] {0, 0, 0};
+        Placement east = Placement.ahead(0.5, 64.9, 0.5, 270, 2);
+        east.toWorld(point);
+        assertArrayEquals(new double[] {2, 64, 0}, point);
+        assertEquals(3, east.turns());
+        // 50 degrees past north, the spot is 1.53 east and 1.29 north of the eyes, and the facing rounds to east.
+        point = new double[] {0, 0, 0};
+        Placement between = Placement.ahead(0.5, 64.9, 0.5, 230, 2);
+        between.toWorld(point);
+        assertArrayEquals(new double[] {2, 64, -1}, point);
+        assertEquals(3, between.turns());
+    }
+
+    @Test
+    void aDirectionTurnsAsTheDifferenceOfTwoPointsDoes() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            double[] from = {0.5, 1, 2};
+            double[] to = {1.5, 0.75, -1};
+            placement.toGame(from);
+            placement.toGame(to);
+            double[] direction = {1, -0.25, -3};
+            placement.turnToGame(direction);
+            assertArrayEquals(new double[] {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, direction, 1e-12);
+            placement.turnToWorld(direction);
+            assertArrayEquals(new double[] {1, -0.25, -3}, direction, 1e-12);
+        }
+    }
+
+    @Test
     void aRoundTripReturnsTheSamePoint() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
             Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
@@ -45,6 +81,33 @@ class PlacementTest {
         double[] box = {1, 2, 3, 4, 5, 6};
         new Placement(10, 20, 30, 90f).boxToWorld(box);
         assertArrayEquals(new double[] {10 + 3, 22, 30 - 4, 10 + 6, 25, 30 - 1}, box);
+    }
+
+    @Test
+    void aWorldBoxTurnsIntoTheGameAndBack() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            double[] box = {1.2, -6, 9.5, 1.8, -4.2, 10.1};
+            placement.boxToGame(box);
+            placement.boxToWorld(box);
+            assertArrayEquals(new double[] {1.2, -6, 9.5, 1.8, -4.2, 10.1}, box, 1e-12, "yaw " + yaw);
+        }
+    }
+
+    @Test
+    void aBlockAndItsShapeMapOntoItsCell() {
+        for (float yaw = 0; yaw < 360; yaw += 90) {
+            Placement placement = new Placement(-3.7, 64, 12.2, yaw);
+            int[] cell = new int[3];
+            placement.blockToGame(-5, 62, 20, cell, 0);
+            // Not symmetric on any axis, so a wrong turn shows.
+            double[] shape = {0, 0, 0, 0.25, 0.5, 0.75};
+            placement.turnInBlock(shape);
+            double[] box = {cell[0] + shape[0], cell[1] + shape[1], cell[2] + shape[2], cell[0] + shape[3], cell[1] + shape[4],
+                cell[2] + shape[5]};
+            placement.boxToWorld(box);
+            assertArrayEquals(new double[] {-5, 62, 20, -4.75, 62.5, 20.75}, box, 1e-12, "yaw " + yaw);
+        }
     }
 
     @Test

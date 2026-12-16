@@ -68,18 +68,49 @@ monitor the game hid comes back when the game ends.
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
 when you leave the world or change dimension. A Play during a game restarts it.
 
-The game's scene starts at the block you stand on when you press Play, turned so that Godot's -Z points the way you face, to the
-nearest quarter turn. One unit in Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D,
-GridMap, Sprite3D and AnimatedSprite3D nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites'
-frames. Each object takes the block light and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in
-its rest pose. Alpha scissor and alpha hash cut out, and other transparent materials blend. Water and stained glass behind a
-transparent object draw over it. A billboard sprite does not turn to face you. A MultiMesh shows the instances saved in the scene or
-written to its `buffer`, but one filled by script with `set_instance_transform` shows nothing, because Godot ignores that call in a
-game with no window. Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's UI. Issue #63 tracks the
-rest of milestone 4.
+The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the block under the panel's centre,
+level with the block you stand in, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter
+turn. With the monitor hidden, the scene starts where the panel would float if you showed it, straight ahead of you. One unit in
+Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D, GridMap, Sprite3D and AnimatedSprite3D
+nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites' frames. Each object takes the block light
+and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in its rest pose. Alpha scissor and alpha hash
+cut out, and other transparent materials blend. Water and stained glass behind a transparent object draw over it. A billboard sprite
+does not turn to face you. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script
+with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw
+Label3D, particles, decals, lights, the sky or the game's UI.
 
 Minecraft draws each Game Object, GridMap cell and MultiMesh instance on its own, so a game with thousands of them lowers your
 frame rate.
+
+Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
+sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
+sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
+Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Up to 32768 blocks
+around the game's bodies are solid. Past that, Minecraft writes one warning to its log and the other blocks are air.
+
+You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak.
+While you are dead or a spectator, you have no body in the game.
+
+The game's bodies are solid to you too. You stand on them, walk up their slopes of up to 45 degrees, ride them while they move or
+turn, and they push you when they move into you. Steeper faces stop you. Minecraft steps you up onto blocks only, so the edge of a
+game body stops you like a wall until you jump. A RigidBody3D stops you as well, and your body in the game keeps going where you
+would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
+
+What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
+cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,
+and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
+
+On a dedicated server, standing on a game body looks like flying to the server, and it kicks a player who flies without
+permission. Set `allow-flight=true` in the server's `server.properties`. Singleplayer worlds and worlds open to LAN allow flight
+already.
+
+The blocks and your body are on collision layer 32 (`1 << 31` in code). The Bridge adds layer 32 to the collision mask of every
+physics body, CSG node with collision, GridMap, RayCast3D and ShapeCast3D in the game's world, when the node enters the tree and
+again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not notice blocks or you
+unless you put layer 32 in their mask yourself. A
+ray, cast or slide that hits a block reports the `MinecraftBlocks` node as its collider, and one that hits you reports
+`MinecraftOwner`. These names may still change. Rays hit only the blocks near a RigidBody3D or a CharacterBody3D, so a ray far
+from every such body passes through blocks.
 
 A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
 Minecraft: with Godot's Run Instances above 1, the other instances quit.
@@ -172,12 +203,13 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor. It waits for the sample scene's thirteen Game Objects, with a mesh, a
-CSG shape, a MultiMesh, a GridMap and two sprites among them, and takes their pictures from four views. It checks the window's
+starts a game that closes the screen and hides the monitor. It waits for the sample scene's 34 Game Objects, bodies among them,
+with a mesh, a CSG shape, a MultiMesh, a GridMap and two sprites, and takes their pictures from four views. It checks the window's
 centre: the spinning sphere's blue, no hidden box, a green box through a half-transparent red one, a sprite's yellow centre and
-the sky through its transparent corner, and a box with a ShaderMaterial in white. Minecraft's pause menu holds the sphere still, and it turns again after. `F5` in Focus restarts the game, `F8` stops it and
-leaves no object, buffer or texture behind, leaving the world stops it, and `project.godot` holds no game autoload afterwards.
-Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
+the sky through its transparent corner, and a box with a ShaderMaterial in white. Minecraft's pause menu holds the sphere still,
+and it turns again after. `F5` in Focus restarts the game, `F8` stops it and leaves no object, buffer or texture behind, leaving
+the world stops it, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the
+screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

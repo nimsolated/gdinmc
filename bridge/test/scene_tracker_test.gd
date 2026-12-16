@@ -1,5 +1,6 @@
 extends GdUnitTestSuite
-## The scene tracker sends the game's drawn nodes and their changes, and frames that only move them allocate nothing.
+## The scene tracker sends the game's drawn nodes and solid nodes and their changes, and frames that only move them
+## allocate nothing.
 
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const SceneTracker := preload("res://addons/gdinmc_bridge/game/scene_tracker.gd")
@@ -10,6 +11,9 @@ const SPRITE := GameProtocol.MessageType.SPRITE
 const INSTANCES := GameProtocol.MessageType.INSTANCES
 const FREE := GameProtocol.MessageType.FREE
 const TRANSFORMS := GameProtocol.MessageType.TRANSFORMS
+const BODY := GameProtocol.MessageType.BODY
+## A BODY's flags byte, after the header, its id and its mask.
+const BODY_FLAGS := 13
 
 var _mesh := BoxMesh.new()
 var _connection: FakeConnection
@@ -79,20 +83,22 @@ func test_a_grid_map_sends_a_cell_set_by_script_at_its_place_and_frees_a_cleared
 	get_tree().root.add_child(grid)
 	_start()
 	await _frames(1)
-	assert_array(_types()).is_equal([MESH, OBJECT, TRANSFORMS])
+	# The cells draw, and the GridMap collides through an id of its own.
+	assert_array(_types()).is_equal([MESH, OBJECT, BODY, TRANSFORMS])
+	assert_int(_connection.sent[2].decode_u32(5)).is_equal(1)
 	# A cell's centre: the GridMap's place, plus the cell times its size, plus half a cell.
-	assert_array(_origin(_connection.sent[2], 0)).is_equal([12.5, 0.5, -0.5])
+	assert_array(_origin(_connection.sent[3], 0)).is_equal([12.5, 0.5, -0.5])
 	await _frames(2)
 	_connection.sent.clear()
 	grid.set_cell_item(Vector3i(0, 1, 0), 0)
 	await _state_poll()
 	assert_array(_types()).is_equal([OBJECT, TRANSFORMS])
-	assert_array(_moved_ids()).is_equal([0, 1])
+	assert_array(_moved_ids()).is_equal([0, 2])
 	assert_array(_origin(_connection.sent[1], 1)).is_equal([10.5, 1.5, 0.5])
 	_connection.sent.clear()
 	grid.set_cell_item(Vector3i(0, 1, 0), -1)
 	await _state_poll()
-	assert_array(_connection.sent[0]).is_equal(GameProtocol.encode_free(GameProtocol.FreeKind.OBJECT, 1))
+	assert_array(_connection.sent[0]).is_equal(GameProtocol.encode_free(GameProtocol.FreeKind.OBJECT, 2))
 	assert_array(_types()).is_equal([FREE, TRANSFORMS])
 
 
@@ -102,16 +108,27 @@ func test_a_csg_tree_is_one_object_that_takes_its_mesh_once_built() -> void:
 	hole.operation = CSGShape3D.OPERATION_SUBTRACTION
 	hole.size = Vector3(0.5, 0.5, 2)
 	box.add_child(hole)
+	box.use_collision = true
 	get_tree().root.add_child(box)
 	_start()
 	await _state_poll()
 	var last_object := PackedByteArray()
+	var bodies: Array[PackedByteArray] = []
 	for message in _connection.sent:
 		if message[4] == OBJECT:
 			assert_int(message.decode_u32(5)).is_equal(0)
 			last_object = message
+		elif message[4] == BODY:
+			# The root collides through an id of its own.
+			assert_int(message.decode_u32(5)).is_equal(1)
+			bodies.push_back(message)
 	# Godot builds a CSG mesh a frame after the tree, so the object's first OBJECT names none.
 	assert_int(last_object.decode_s32(9)).is_greater_equal(0)
+	assert_int(bodies.size()).is_greater(0)
+	_connection.sent.clear()
+	# A smaller hole no longer goes through the box, so the rebuilt root collides with other triangles.
+	hole.size = Vector3(0.5, 0.5, 0.5)
+	assert_bool(await _until_sent(BODY)).is_true()
 
 
 func test_a_frame_shown_before_sends_only_its_sprite() -> void:
@@ -154,6 +171,44 @@ func test_a_multimesh_sends_its_instances_and_again_when_its_buffer_changes() ->
 	multimesh.buffer = buffer
 	await _state_poll()
 	assert_array(_types()).is_equal([INSTANCES])
+func test_a_moving_rigid_body_is_flagged_and_a_frozen_one_is_not() -> void:
+	_body(RigidBody3D.new())
+	var frozen: RigidBody3D = _body(RigidBody3D.new())
+	frozen.freeze = true
+	_start()
+	await _frames(1)
+	assert_array(_types()).is_equal([BODY, BODY, TRANSFORMS])
+	assert_int(_connection.sent[0][BODY_FLAGS]).is_equal(GameProtocol.MOVING_RIGID_BODY)
+	assert_int(_connection.sent[1][BODY_FLAGS]).is_equal(0)
+	_connection.sent.clear()
+	frozen.freeze = false
+	assert_bool(await _until_sent(BODY)).is_true()
+	assert_int(_last(BODY).decode_u32(5)).is_equal(1)
+	assert_int(_last(BODY)[BODY_FLAGS]).is_equal(GameProtocol.MOVING_RIGID_BODY)
+
+
+func test_a_body_s_changed_shape_is_sent_again() -> void:
+	var wall: StaticBody3D = _body(StaticBody3D.new())
+	_start()
+	await _frames(1)
+	_connection.sent.clear()
+	((wall.get_child(0) as CollisionShape3D).shape as BoxShape3D).size = Vector3(2, 2, 2)
+	assert_bool(await _until_sent(BODY)).is_true()
+	# After the id, mask, flags and shape count, the shape's type, transform and value count.
+	assert_float(_last(BODY).decode_float(GameProtocol.HEADER_BYTES + 13 + 1 + 48 + 4)).is_equal(2.0)
+
+
+func test_an_area_and_gdinmc_s_own_bodies_are_not_sent() -> void:
+	_body(Area3D.new())
+	var own: Node3D = auto_free(Node3D.new())
+	var inside := StaticBody3D.new()
+	inside.add_child(_box_shape())
+	own.add_child(inside)
+	get_tree().root.add_child(own)
+	_connection = FakeConnection.new()
+	_tracker = SceneTracker.new(get_tree(), _connection, own)
+	await _frames(2)
+	assert_array(_connection.sent).is_empty()
 
 
 ## Frames are driven by hand for 150 ms, so the 20-a-second state poll runs at least twice inside the measured block. The
@@ -222,6 +277,27 @@ func _state_poll() -> void:
 func _origin(transforms: PackedByteArray, entry: int) -> Array[float]:
 	var at := 9 + entry * GameProtocol.TRANSFORM_ENTRY_BYTES + 40
 	return [transforms.decode_float(at), transforms.decode_float(at + 4), transforms.decode_float(at + 8)]
+## Adds [param body] with a unit box shape.
+func _body(body: CollisionObject3D) -> CollisionObject3D:
+	body.add_child(_box_shape())
+	get_tree().root.add_child(auto_free(body))
+	return body
+
+
+func _box_shape() -> CollisionShape3D:
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	return shape
+
+
+## Waits frames, a poll's worth of time at most a few times over, until a message of [param type] went.
+func _until_sent(type: int) -> bool:
+	var end := Time.get_ticks_msec() + 500
+	while Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+		if _types().has(type):
+			return true
+	return false
 
 
 func _frames(count: int) -> void:
@@ -259,6 +335,13 @@ func _types() -> Array[int]:
 	for message in _connection.sent:
 		types.append(message[4])
 	return types
+
+
+func _last(type: int) -> PackedByteArray:
+	for i in range(_connection.sent.size() - 1, -1, -1):
+		if _connection.sent[i][4] == type:
+			return _connection.sent[i]
+	return PackedByteArray()
 
 
 func _moved_ids() -> Array[int]:

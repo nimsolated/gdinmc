@@ -12,6 +12,16 @@ const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
 ## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
 const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 41
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
+## A region is min x, y, z then max x, y, z in whole cells, as i32.
+const REGION_BYTES := 6 * 4
+## A box of a block shape is min x, y, z then max x, y, z, as f32.
+const BOX_BYTES := 6 * 4
+## A cell is x, y, z then its shape id, as i32.
+const CELL_BYTES := 4 * 4
+## Whether the Owner is in the game, its box, then where its body goes.
+const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 9 * 4
+## BODY's flag for a RigidBody3D that is not frozen: the Owner's body leads into it, so the Owner pushes it.
+const MOVING_RIGID_BODY := 1
 
 enum MessageType {
 	HELLO = 1,
@@ -23,8 +33,24 @@ enum MessageType {
 	INSTANCES = 7,
 	FREE = 8,
 	TRANSFORMS = 9,
-	# 10 and 11 are kept for BLOCK_REGIONS and BODY.
+	BLOCK_REGIONS = 10,
+	BODY = 11,
 	WELCOME = 101,
+	BLOCK_SHAPES = 102,
+	BLOCK_CELLS = 103,
+	OWNER = 104,
+}
+
+## BODY's shape types. Each carries Godot's own values: a box's size, a sphere's radius, a capsule's and a
+## cylinder's radius then height, a hull's points, triangles as 3 points each, and a plane's normal then distance.
+enum ShapeType {
+	BOX = 1,
+	SPHERE = 2,
+	CAPSULE = 3,
+	CYLINDER = 4,
+	HULL = 5,
+	TRIANGLES = 6,
+	PLANE = 7,
 }
 
 enum FreeKind {
@@ -159,6 +185,27 @@ static func encode_free(kind: FreeKind, id: int) -> PackedByteArray:
 	return _end(message)
 
 
+## A collision object's shapes. [param shapes] holds one [code][ShapeType, Transform3D, PackedFloat32Array][/code] per
+## shape: its type, its place in the body and its values.
+static func encode_body(id: int, mask: int, flags: int, shapes: Array[Array]) -> PackedByteArray:
+	var message := _begin(MessageType.BODY)
+	message.put_u32(id)
+	message.put_u32(mask)
+	message.put_u8(flags)
+	message.put_u32(shapes.size())
+	for shape in shapes:
+		var place: Transform3D = shape[1]
+		var values: PackedFloat32Array = shape[2]
+		message.put_u8(shape[0])
+		for axis: Vector3 in [place.basis.x, place.basis.y, place.basis.z, place.origin]:
+			message.put_float(axis.x)
+			message.put_float(axis.y)
+			message.put_float(axis.z)
+		message.put_u32(values.size())
+		message.put_data(values.to_byte_array())
+	return _end(message)
+
+
 ## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. put_data sends a
 ## whole array, so it is exactly the message's size. Taken from [param pool], so a warm pool allocates nothing: a
 ## PackedByteArray grows its buffer to the larger of the new size and 1.5 times the old buffer, and moves to a smaller one
@@ -196,8 +243,31 @@ static func write_transform(bytes: PackedByteArray, index: int, id: int, transfo
 	bytes.encode_float(at + 48, transform.origin.z)
 
 
+## Region [param index] of a BLOCK_REGIONS message in [param bytes], which grows to hold it. [param region] holds whole cells.
+static func write_block_region(bytes: PackedByteArray, index: int, region: AABB) -> void:
+	var at := HEADER_BYTES + 4 + index * REGION_BYTES
+	if bytes.size() < at + REGION_BYTES:
+		bytes.resize(at + REGION_BYTES)
+	bytes.encode_s32(at, int(region.position.x))
+	bytes.encode_s32(at + 4, int(region.position.y))
+	bytes.encode_s32(at + 8, int(region.position.z))
+	bytes.encode_s32(at + 12, int(region.end.x))
+	bytes.encode_s32(at + 16, int(region.end.y))
+	bytes.encode_s32(at + 20, int(region.end.z))
+
+
+## Makes [param bytes] a whole BLOCK_REGIONS message of its first [param count] regions.
+static func finish_block_regions(bytes: PackedByteArray, count: int) -> void:
+	bytes.resize(HEADER_BYTES + 4 + count * REGION_BYTES)
+	bytes.encode_u32(0, bytes.size() - 4)
+	bytes[4] = MessageType.BLOCK_REGIONS
+	bytes.encode_u32(HEADER_BYTES, count)
+
+
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
-## it is malformed or of a type this game does not read.
+## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
+## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
+## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -207,7 +277,39 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != HEADER_BYTES:
 				return {}
 			return {&"type": type}
+		MessageType.BLOCK_SHAPES:
+			return _decode_block_shapes(message)
+		MessageType.BLOCK_CELLS:
+			if message.size() < HEADER_BYTES + 4 or message.size() != HEADER_BYTES + 4 + message.decode_u32(HEADER_BYTES) * CELL_BYTES:
+				return {}
+			return {&"type": type, &"cells": message.slice(HEADER_BYTES + 4).to_int32_array()}
+		MessageType.OWNER:
+			if message.size() != OWNER_MESSAGE_BYTES:
+				return {}
+			var low := Vector3(message.decode_float(6), message.decode_float(10), message.decode_float(14))
+			var high := Vector3(message.decode_float(18), message.decode_float(22), message.decode_float(26))
+			var lead := Vector3(message.decode_float(30), message.decode_float(34), message.decode_float(38))
+			return {&"type": type, &"present": message[5] != 0, &"box": AABB(low, high - low), &"lead": lead}
 	return {}
+
+
+static func _decode_block_shapes(message: PackedByteArray) -> Dictionary:
+	if message.size() < HEADER_BYTES + 4:
+		return {}
+	var shapes: Dictionary[int, PackedFloat32Array] = {}
+	var at := HEADER_BYTES + 4
+	for _i in message.decode_u32(HEADER_BYTES):
+		# Each shape is checked before it is read, so a count larger than the message stops at its end.
+		if at + 6 > message.size():
+			return {}
+		var end := at + 6 + message.decode_u16(at + 4) * BOX_BYTES
+		if end > message.size():
+			return {}
+		shapes[message.decode_u32(at)] = message.slice(at + 6, end).to_float32_array()
+		at = end
+	if at != message.size():
+		return {}
+	return {&"type": MessageType.BLOCK_SHAPES, &"shapes": shapes}
 
 
 static func _begin(type: MessageType) -> StreamPeerBuffer:

@@ -57,9 +57,9 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then come the checks of the game link (ADR 0006): with the Editor Monitor out, F5 in the editor starts
- * a game that closes the screen and hides the monitor. The sample's thirteen Game Objects arrive, one of them hidden: meshes, a CSG
- * shape, a MultiMesh, a GridMap's two cells and two sprites. Once the Slider is at rest and the AnimatedSprite3D shows its second
- * frame, the run takes their pictures from four views, finds the Spinner's blue at its centre and no magenta where the hidden box is.
+ * a game that closes the screen and hides the monitor. The sample's 34 Game Objects arrive, bodies and one hidden box among them, with
+ * meshes, a CSG shape, a MultiMesh, a GridMap's two cells and two sprites. Once the Slider is at rest and the AnimatedSprite3D shows
+ * its second frame, the run takes their pictures from four views, finds the Spinner's blue at its centre and no magenta where the hidden box is.
  * It finds the opaque box through the half-transparent one, the sprite's yellow centre, the world through the sprite's transparent
  * corner, and the box with a ShaderMaterial white. Minecraft's pause holds the Spinner still, and it turns again after. F5 in Focus
  * restarts the game, F8 stops it and leaves no object, buffer or texture behind, leaving the world stops it, and the game's
@@ -100,14 +100,16 @@ public final class ScreenshotDirector {
     /** Where {@code bridge/sample/main.tscn} puts the Slider when it comes to rest and the Spinner, in the game's units. */
     private static final double[] SLIDER_REST = {1.5, 0.5, -5};
     private static final double[] SPINNER = {0, 1.5, -5};
-    private static final int SAMPLE_OBJECTS = 13;
+    /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
+    private static final int SAMPLE_OBJECTS = 34;
     /** The rest of the sample's objects the run looks at, each where main.tscn puts it, in the game's units. */
     private static final double[] SEE_THROUGH_BOX = {4.5, 0.5, -8};
     private static final double[] SPRITE = {-2, 3, -9};
     /** Inside the sprite's quad, near its top left corner, where its round texture has faded out. */
     private static final double[] SPRITE_CORNER = {-2.4, 3.4, -9};
     private static final double[] ANIMATED_SPRITE = {-5.5, 2.5, -9};
-    private static final double[] SHADER_BOX = {7, 0.5, -9};
+    /** Lifted, so the tilted box in front of the player does not hide it. */
+    private static final double[] SHADER_BOX = {7, 2.5, -9};
 
     private record View(String shot, CameraType camera, float pitch) {
     }
@@ -511,7 +513,7 @@ public final class ScreenshotDirector {
     }
 
     private static int hiddenObject(GameObjects objects) {
-        return firstObject(objects, id -> !objects.visible(id));
+        return firstObject(objects, id -> !objects.visible(id) && objects.body(id) == null);
     }
 
     /** The first live object that passes {@code test}, or -1. */

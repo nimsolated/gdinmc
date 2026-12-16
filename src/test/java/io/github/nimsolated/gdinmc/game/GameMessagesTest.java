@@ -3,8 +3,10 @@ package io.github.nimsolated.gdinmc.game;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
@@ -23,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -173,6 +176,72 @@ class GameMessagesTest {
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, -3,
             0, 0, -1, 0, 1, 0, 1, 0, 0, 0.5f, 0, 0}, values);
+    }
+
+    @Test
+    void blockRegionsMatchTheExample() throws ProtocolException {
+        ByteBuffer payload = payload("block_regions");
+        int count = GameMessages.regionCount(payload);
+        assertEquals(2, count);
+        int[] regions = new int[count * GameMessages.REGION_INTS];
+        GameMessages.decodeRegions(payload, count, regions);
+        assertArrayEquals(new int[] {-1, -3, -5, 3, 2, 0, 0, 0, 0, 1, 1, 1}, regions);
+        ByteBuffer wrong = copy("block_regions");
+        wrong.putInt(0, 3);
+        assertThrows(ProtocolException.class, () -> GameMessages.regionCount(wrong));
+    }
+
+    @Test
+    void blockShapesMatchTheExampleAndStartAtTheGivenId() {
+        double[] stair = {0, 0, 0, 1, 0.5, 1, 0, 0.5, 0.5, 1, 1, 1};
+        List<double[]> shapes = List.of(new double[] {0, 0, 0, 1, 1, 1}, stair);
+        assertArrayEquals(examples.get("block_shapes"), bytes(GameMessages.encodeBlockShapes(shapes, 0)));
+        ByteBuffer onlyTheStair = GameMessages.encodeBlockShapes(shapes, 1);
+        assertEquals(1, onlyTheStair.getInt(Messages.HEADER_BYTES), "shape count");
+        assertEquals(1, onlyTheStair.getInt(Messages.HEADER_BYTES + 4), "the stair's id");
+    }
+
+    @Test
+    void blockCellsMatchTheExampleAndReuseABigEnoughBuffer() {
+        int[] cells = {1, -1, -3, 0, -2, 5, 7, GameMessages.NO_BLOCK, 99, 99, 99, 99};
+        ByteBuffer first = GameMessages.encodeBlockCells(ByteBuffer.allocate(0), cells, 2);
+        assertArrayEquals(examples.get("block_cells"), bytes(first.duplicate()));
+        ByteBuffer big = ByteBuffer.allocate(256);
+        ByteBuffer reused = GameMessages.encodeBlockCells(big, cells, 2);
+        assertSame(big, reused);
+        assertArrayEquals(examples.get("block_cells"), bytes(reused));
+    }
+
+    @Test
+    void ownerMatchesTheExample() {
+        double[] box = {0.2, 0, 0.2, 0.8, 1.8, 0.8};
+        double[] lead = {0.5, 0.9, 0.5};
+        assertArrayEquals(examples.get("owner"), bytes(GameMessages.encodeOwner(ByteBuffer.allocate(0), true, box, lead)));
+    }
+
+    @Test
+    void bodyMatchesTheExample() throws ProtocolException {
+        Body body = (Body) decode("body");
+        assertEquals(4, body.id());
+        assertEquals(0x80000001, body.mask());
+        assertEquals(GameMessages.MOVING_RIGID_BODY, body.flags());
+        assertEquals(2, body.shapes().length);
+        assertEquals(GameMessages.SHAPE_BOX, body.shapes()[0].type());
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5f, 0}, body.shapes()[0].transform());
+        assertArrayEquals(new float[] {1, 2, 3}, body.shapes()[0].values());
+        assertEquals(GameMessages.SHAPE_SPHERE, body.shapes()[1].type());
+        assertArrayEquals(new float[] {0.5f}, body.shapes()[1].values());
+    }
+
+    @Test
+    void aShapeWithTheWrongValueCountOrAnUnknownTypeIsRefused() {
+        // The first shape's type, after id, mask, flags and count: the box's 3 values do not make a sphere.
+        ByteBuffer sphere = copy("body");
+        sphere.put(13, (byte) GameMessages.SHAPE_SPHERE);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.BODY, sphere));
+        ByteBuffer unknown = copy("body");
+        unknown.put(13, (byte) 8);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.BODY, unknown));
     }
 
     @Test

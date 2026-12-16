@@ -5,6 +5,7 @@ extends Node
 ## game headless: then it connects to Minecraft, and the game quits when the link fails.
 ## Not @tool: the editor must never run it.
 
+const GameBlocks := preload("game_blocks.gd")
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
 const SceneTracker := preload("scene_tracker.gd")
@@ -12,6 +13,7 @@ const SceneTracker := preload("scene_tracker.gd")
 var _connection: GameConnection
 ## Signals hold no reference to it, so this does.
 var _tracker: SceneTracker
+var _blocks: GameBlocks
 
 
 func _ready() -> void:
@@ -35,12 +37,18 @@ func _exit_tree() -> void:
 		_connection.close()
 		_connection = null
 	_tracker = null
+	_blocks = null
 
 
 ## The mod reads game messages only once it has accepted the HELLO, which WELCOME says.
 func _on_message(message: Dictionary) -> void:
-	if message[&"type"] == GameProtocol.MessageType.WELCOME and _tracker == null:
-		_tracker = SceneTracker.new(get_tree(), _connection)
+	if message[&"type"] != GameProtocol.MessageType.WELCOME:
+		if _blocks != null:
+			_blocks.take(message)
+	elif _tracker == null:
+		_tracker = SceneTracker.new(get_tree(), _connection, self)
+		_blocks = GameBlocks.new(_connection)
+		add_child(_blocks)
 
 
 ## Nobody can see or stop a headless game but through Minecraft, so without the link it must not run on.

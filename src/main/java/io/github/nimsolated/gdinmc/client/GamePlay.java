@@ -1,14 +1,16 @@
 package io.github.nimsolated.gdinmc.client;
 
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
-import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -24,8 +26,8 @@ public final class GamePlay {
 
     private static final GameLink.GameSink SINK = new GameLink.GameSink() {
         @Override
-        public void gameStarted(GameObjects.Inbox inbox) {
-            started(Minecraft.getInstance(), inbox);
+        public void gameStarted(GameLink.Game game) {
+            started(Minecraft.getInstance(), game);
         }
 
         @Override
@@ -70,6 +72,17 @@ public final class GamePlay {
         return placement;
     }
 
+    /**
+     * The movement {@code entity} makes this tick, changed by the game's bodies when it is the Owner and a game plays. Called for
+     * every entity that moves, on the server's thread too, so it returns at once for any other.
+     */
+    public static Vec3 ownerMovement(Entity entity, Vec3 movement) {
+        if (playingOn == null || entity != Minecraft.getInstance().player) {
+            return movement;
+        }
+        return GameBlocks.collide((LocalPlayer) entity, movement);
+    }
+
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         if (playingOn != null) {
@@ -90,10 +103,13 @@ public final class GamePlay {
         } else if (player == null || player.level().dimension() != dimension) {
             // The Owner left the world or the dimension at Play, also by respawning in another.
             end();
-        } else if (minecraft.isPaused() != paused) {
+        } else {
             // This event fires while the world is paused too.
-            paused = !paused;
-            session.gameSuspend(paused);
+            if (minecraft.isPaused() != paused) {
+                paused = !paused;
+                session.gameSuspend(paused);
+            }
+            GameBlocks.tick(minecraft.level, player);
         }
     }
 
@@ -105,7 +121,7 @@ public final class GamePlay {
         }
     }
 
-    private static void started(Minecraft minecraft, GameObjects.Inbox inbox) {
+    private static void started(Minecraft minecraft, GameLink.Game game) {
         EditorSession session = EditorSessions.current();
         if (minecraft.player == null) {
             // Play pressed in the editor's own window while Minecraft shows its menus: no world to play in.
@@ -115,9 +131,12 @@ public final class GamePlay {
         playingOn = session;
         LocalPlayer player = minecraft.player;
         dimension = player.level().dimension();
-        // Fixed at Play, so the game's objects stay put while the Owner walks among them.
-        placement = new Placement(player.getX(), player.getY(), player.getZ(), player.getYRot());
-        GameObjectRenderer.start(inbox, placement);
+        // Fixed at Play, so the game's objects stay put while the Owner walks among them. Under where the monitor floats, or would
+        // float if it were out, so the scene starts where its editor was.
+        double yaw = EditorMonitor.isOut() ? EditorMonitor.anchorYaw() : player.getYRot();
+        placement = Placement.ahead(player.getX(), player.getY(), player.getZ(), yaw, ClientConfig.MONITOR_DISTANCE.get());
+        GameObjectRenderer.start(game.inbox(), placement);
+        GameBlocks.start(game, placement);
         paused = false;
         hidesMonitor = EditorMonitor.isOut();
         starts++;
@@ -133,5 +152,6 @@ public final class GamePlay {
         hidesMonitor = false;
         placement = null;
         GameObjectRenderer.clear();
+        GameBlocks.clear();
     }
 }
