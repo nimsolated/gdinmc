@@ -78,9 +78,10 @@ and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh dr
 cut out, and other transparent materials blend. Water and stained glass behind a transparent object show through it, and water or
 stained glass in front of it tints it. Minecraft judges this at the object's centre alone. If the centre is behind water or glass,
 water or glass behind another part of the object draws over that part. If not, water or glass in front of another part hides that
-part. A billboard sprite does not turn to face you. A MultiMesh shows the instances saved in the scene or written to its `buffer`,
-but one filled by script with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window.
-Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's UI.
+part. A billboard sprite turns to face your camera as Godot turns it to the game's camera: Enabled all the way, Y-Billboard only
+about the up axis. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script with
+`set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw Label3D,
+particles, decals, lights, the sky or the game's UI.
 
 Minecraft draws each Game Object and GridMap cell on its own, so a game with thousands of them lowers your frame rate. It draws
 all the instances of a MultiMesh with one draw call for each of the mesh's surfaces.
@@ -248,11 +249,11 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 41 Game Objects. It takes pictures of the MultiMesh and the GridMap beside it from four views,
-then reads the window's centre on the MultiMesh's last instance, which must show that instance's blue, and checks that the frame
-drew more instances than it made draw calls. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 43 Game Objects. It takes pictures of the billboard sprites from four views, then moves you beside
+and above them and reads the window's centre: the Enabled sprite shows its colour from the side and from above, the Y-Billboard one
+from the side but not from straight above, and the plain sprite not from the side. `F8` in Focus stops the game and leaves no object,
+buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the
+screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

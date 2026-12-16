@@ -4,13 +4,13 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
-const GAME_PROTOCOL_VERSION := 1
+const GAME_PROTOCOL_VERSION := 2
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
 const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
 ## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
-const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 41
+const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 42
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
 const REGION_BYTES := 6 * 4
@@ -149,8 +149,9 @@ static func encode_object(id: int, mesh_id: int, visible: bool, material_ids: Pa
 
 ## Writes a whole SPRITE message into [param bytes] in place, so a frame change allocates nothing. [param rect] is the quad on
 ## the plane of [param axis] in the sprite's own space; [param uv_scale] and [param uv_offset] put the frame on the quad.
+## [param billboard] is the sprite's BaseMaterial3D.BillboardMode: disabled, enabled or Y-billboard.
 static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis: Vector3.Axis, rect: Rect2, uv_scale: Vector2,
-		uv_offset: Vector2) -> void:
+		uv_offset: Vector2, billboard: BaseMaterial3D.BillboardMode) -> void:
 	bytes.resize(SPRITE_MESSAGE_BYTES)
 	bytes.encode_u32(0, SPRITE_MESSAGE_BYTES - 4)
 	bytes[4] = MessageType.SPRITE
@@ -165,6 +166,7 @@ static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis:
 	bytes.encode_float(34, uv_scale.y)
 	bytes.encode_float(38, uv_offset.x)
 	bytes.encode_float(42, uv_offset.y)
+	bytes[46] = billboard
 
 
 ## [param floats] is a MultiMesh buffer's floats for each instance: its transform a row at a time, then its colour and its custom

@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
@@ -56,12 +57,12 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 41 Game Objects. It takes pictures of the MultiMesh InstanceRow and the GridMap beside it from four views, then looks at
- * the row's last instance: its centre shows the instance's blue, and the frame drew more instances than it made draw calls. F8 in Focus
- * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the
- * run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work
- * merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git
- * history of this file and come back when that work changes.
+ * the sample's 43 Game Objects. It takes pictures of the billboard sprites from four views, then moves the player beside and above
+ * them: the Enabled one shows its colour from the side and from above, the Y-billboard from the side but not from straight above,
+ * and the plain sprite not from the side. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's
+ * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
+ * normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the
+ * input calls and the picture taking they use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -83,11 +84,31 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 41;
-    /** Where main.tscn puts the middle of the MultiMesh InstanceRow and the centre of its last instance, blue, in the game's units. */
-    private static final double[] INSTANCE_ROW = {-5.5, 0.25, -9};
-    private static final double[] LAST_INSTANCE = {-4.9, 0.25, -9};
+    private static final int SAMPLE_OBJECTS = 43;
+    /** Where main.tscn puts its sprites' centres, in the game's units: the plain yellow one and the two billboards. */
+    private static final double[] SPRITE = {-2, 3, -9};
+    private static final double[] BILLBOARD = {-5, 1.5, -6.5};
+    private static final double[] Y_BILLBOARD = {5, 1.5, -6.5};
+    private static final float YELLOW = 60;
+    private static final float MAGENTA = 300;
+    private static final float ORANGE = 30;
+    /** How far from a sprite's hue its centre pixel may be and still be its colour. */
+    private static final float HUE_SPREAD = 25;
+    /**
+     * Each spot the player's feet go to, in the game's units, to look at a sprite's centre, square to its axis or straight down, and
+     * whether that centre shows the sprite's hue. Seen edge on, a sprite that does not turn leaves its centre pixel to what is behind.
+     */
+    private static final List<Look> BILLBOARD_LOOKS = List.of(
+            new Look("the Enabled billboard from the side", new double[] {-9, 0, -6.5}, BILLBOARD, MAGENTA, true),
+            new Look("the Enabled billboard from above", new double[] {-5, 4, -6.5}, BILLBOARD, MAGENTA, true),
+            new Look("the Y-billboard from the side", new double[] {9, 0, -6.5}, Y_BILLBOARD, ORANGE, true),
+            new Look("the Y-billboard from straight above", new double[] {5, 4, -6.5}, Y_BILLBOARD, ORANGE, false),
+            new Look("the plain sprite from the side", new double[] {-4.3, 0, -9}, SPRITE, YELLOW, false));
+
     private record View(String shot, CameraType camera, float pitch) {
+    }
+
+    private record Look(String what, double[] feet, double[] target, float hue, boolean shows) {
     }
 
     /** The four views every new kind of picture is taken from, named after its {@code topic}. */
@@ -101,8 +122,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_INSTANCE_PICTURES, LOOKING_AT_AN_INSTANCE,
-        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_BILLBOARD_PICTURES, MOVING_TO_A_SPRITE,
+        LOOKING_AT_A_SPRITE, RETURNING, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -115,6 +136,9 @@ public final class ScreenshotDirector {
     private static float yaw = START_YAW;
     private static float pitch;
     private static int view;
+    private static int look;
+    /** Where the player stood before the billboard checks moved it. */
+    private static Vec3 start = Vec3.ZERO;
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
@@ -217,53 +241,68 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    lookAt(minecraft, worldPoint(INSTANCE_ROW));
                     view = 0;
-                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
+                    enter(Phase.TAKING_THE_BILLBOARD_PICTURES);
                 }
             }
-            case TAKING_THE_INSTANCE_PICTURES -> {
+            case TAKING_THE_BILLBOARD_PICTURES -> {
                 // [P] The pictures' topic is a placeholder the owner has not given.
-                List<View> views = views("instances");
+                List<View> views = views("billboard");
                 camera = views.get(view).camera();
                 pitch = views.get(view).pitch();
                 if (!shotSaved(views.get(view).shot())) {
                     return;
                 }
                 if (++view < views.size()) {
-                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
+                    enter(Phase.TAKING_THE_BILLBOARD_PICTURES);
                     return;
                 }
                 // The crosshair inverts the centre pixel, and the hand covers the view's corner.
                 minecraft.options.hideGui = true;
                 camera = CameraType.FIRST_PERSON;
-                lookAt(minecraft, worldPoint(LAST_INSTANCE));
-                enter(Phase.LOOKING_AT_AN_INSTANCE);
+                start = minecraft.player.position();
+                look = 0;
+                moveTo(minecraft, worldPoint(BILLBOARD_LOOKS.get(look).feet()));
+                enter(Phase.MOVING_TO_A_SPRITE);
             }
-            case LOOKING_AT_AN_INSTANCE -> {
+            case MOVING_TO_A_SPRITE -> {
+                // Flying holds the player still at the spots above the sprites; Minecraft lands it again at the spots on the ground.
+                minecraft.player.getAbilities().flying = true;
+                Look next = BILLBOARD_LOOKS.get(look);
+                if (waitUntil(arrived(minecraft, worldPoint(next.feet())), "the player to reach the spot to see " + next.what())) {
+                    lookAt(minecraft, worldPoint(next.target()));
+                    enter(Phase.LOOKING_AT_A_SPRITE);
+                }
+            }
+            case LOOKING_AT_A_SPRITE -> {
+                minecraft.player.getAbilities().flying = true;
                 if (!pixelRead()) {
                     return;
                 }
-                // The instances are red, green and blue in a row, so only the last one's own place and colour give blue here.
+                Look seen = BILLBOARD_LOOKS.get(look);
                 float hue = hue(centrePixel);
-                if (hue < 215 || hue > 265) {
-                    throw failed("The centre of InstanceRow's last instance should be its blue, hue 240, but it is %08x, hue %.0f"
-                            .formatted(centrePixel, hue));
+                if ((Math.abs(hue - seen.hue()) <= HUE_SPREAD) != seen.shows()) {
+                    throw failed("The centre of %s should %sbe its hue %.0f, but it is %08x, hue %.0f".formatted(seen.what(),
+                            seen.shows() ? "" : "not ", seen.hue(), centrePixel, hue));
                 }
-                // Before, each instance cost a draw call of its own, so the two counts were equal.
-                int calls = GameObjectRenderer.drawCalls();
-                int drawn = GameObjectRenderer.instancesDrawn();
-                LOGGER.info("[screenshots] The last instance shows its blue, and the frame drew {} instances with {} draw calls", drawn,
-                        calls);
-                if (calls >= drawn) {
-                    throw failed("The frame drew %d instances with %d draw calls, so no MultiMesh drew its instances in one call"
-                            .formatted(drawn, calls));
+                LOGGER.info("[screenshots] The centre of {} is {}, hue {}", seen.what(), "%08x".formatted(centrePixel), hue);
+                if (++look < BILLBOARD_LOOKS.size()) {
+                    moveTo(minecraft, worldPoint(BILLBOARD_LOOKS.get(look).feet()));
+                    enter(Phase.MOVING_TO_A_SPRITE);
+                } else {
+                    moveTo(minecraft, start);
+                    enter(Phase.RETURNING);
                 }
-                minecraft.options.hideGui = false;
-                yaw = START_YAW;
-                pitch = 0f;
-                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                enter(Phase.FOCUS_TO_STOP);
+            }
+            case RETURNING -> {
+                if (waitUntil(arrived(minecraft, start), "the player to return to where it stood")) {
+                    minecraft.player.getAbilities().flying = false;
+                    minecraft.options.hideGui = false;
+                    yaw = START_YAW;
+                    pitch = 0f;
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
+                }
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
@@ -376,6 +415,19 @@ public final class ScreenshotDirector {
         minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
         yaw = minecraft.player.getYRot();
         pitch = minecraft.player.getXRot();
+    }
+
+    /** Teleports the player on the integrated server, its feet to {@code feet}. */
+    private static void moveTo(Minecraft minecraft, Vec3 feet) {
+        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp @p %.4f %.4f %.4f", feet.x, feet.y, feet.z)));
+    }
+
+    /**
+     * Whether the teleport to {@code feet} has landed. Each spot is blocks from the last, and the Owner lands a little off one only
+     * when a Game Object pushes it out, as the sample's falling ball does where the player stood at Play.
+     */
+    private static boolean arrived(Minecraft minecraft, Vec3 feet) {
+        return minecraft.player.position().distanceTo(feet) < 1;
     }
 
     /** The live object whose origin is at {@code point} in the game, or -1. */
@@ -499,13 +551,17 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
+        runCommands(minecraft, SETUP_COMMANDS);
+    }
+
+    private static void runCommands(Minecraft minecraft, List<String> commands) {
         IntegratedServer server = minecraft.getSingleplayerServer();
         if (server == null) {
-            throw failed("There is no integrated server to set the scene on");
+            throw failed("There is no integrated server to run commands on");
         }
         server.execute(() -> {
             CommandSourceStack source = server.createCommandSourceStack().withSuppressedOutput();
-            for (String command : SETUP_COMMANDS) {
+            for (String command : commands) {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });

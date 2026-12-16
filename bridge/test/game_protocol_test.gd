@@ -61,7 +61,8 @@ func test_object_matches_the_example() -> void:
 
 func test_sprite_matches_the_example() -> void:
 	var bytes := PackedByteArray()
-	GameProtocol.write_sprite(bytes, 4, 1, Vector3.AXIS_Z, Rect2(-0.5, -0.25, 1, 0.5), Vector2(-0.5, 1), Vector2(1, 0))
+	GameProtocol.write_sprite(bytes, 4, 1, Vector3.AXIS_Z, Rect2(-0.5, -0.25, 1, 0.5), Vector2(-0.5, 1), Vector2(1, 0),
+			BaseMaterial3D.BILLBOARD_ENABLED)
 	assert_array(bytes).is_equal(_examples["sprite"])
 
 

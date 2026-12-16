@@ -29,6 +29,13 @@ class GameObjectsTest {
 
     private static final Mesh TRIANGLE = new Mesh(0, new Surface[] {new Surface(new float[] {0, 0, 0, 1, 0, 0, 0, 1, 0},
         new float[9], new float[6], null, new int[] {0, 1, 2})});
+    /** A camera's right, up and back looking along -Z. */
+    private static final float[] AHEAD = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    private static final float HALF = (float) Math.sqrt(0.5);
+    /** Looking along -Z and down by 45 degrees. */
+    private static final float[] DOWN_AHEAD = {1, 0, 0, 0, HALF, -HALF, 0, HALF, HALF};
+    /** Looking straight down, the top of the view toward -Z. */
+    private static final float[] STRAIGHT_DOWN = {1, 0, 0, 0, 0, -1, 0, 1, 0};
 
     private final GameObjects objects = new GameObjects();
     private final GameObjects.Inbox inbox = new GameObjects.Inbox();
@@ -242,19 +249,19 @@ class GameObjectsTest {
         inbox.add(new GameObject(2, -1, true, new int[] {0}));
         inbox.addTransforms(transforms(2, 10, 0, 0));
         // Facing along Y, a quad 2 wide and 4 high whose corner is at (1, 3) on the plane.
-        inbox.add(new Sprite(2, 0, 1, new float[] {1, 3, 2, 4}, new float[] {1, 1, 0, 0}));
+        inbox.add(new Sprite(2, 0, 1, new float[] {1, 3, 2, 4}, new float[] {1, 1, 0, 0}, GameMessages.BILLBOARD_DISABLED));
         replay();
         assertTrue(objects.draws(2));
         assertEquals(-1, objects.instanceCount(2));
         float[] placement = new float[12];
-        objects.placement(2, placement);
+        objects.placement(2, DOWN_AHEAD, placement);
         // Godot lays a Y sprite's width along +X and its height along -Z, facing +Y.
         assertArrayEquals(new float[] {2, 0, 0, 0, 0, -4, 0, 1, 0, 11, 0, -3}, placement);
         double[] box = new double[6];
         objects.bounds(2, box);
         assertArrayEquals(new double[] {11, 0, -7, 13, 0, -3}, box);
 
-        inbox.add(new Sprite(2, -1, 2, new float[] {0, 0, 1, 1}, new float[] {1, 1, 0, 0}));
+        inbox.add(new Sprite(2, -1, 2, new float[] {0, 0, 1, 1}, new float[] {1, 1, 0, 0}, GameMessages.BILLBOARD_DISABLED));
         replay();
         assertFalse(objects.draws(2), "A sprite with no texture draws nothing");
 
@@ -262,6 +269,66 @@ class GameObjectsTest {
         inbox.add(new GameObject(2, 0, true, new int[0]));
         replay();
         assertNull(objects.sprite(2), "The new object 2 is not the old sprite");
+    }
+
+    @Test
+    void anEnabledBillboardFacesTheCameraWithItsNodesScaleAndNotItsTurn() throws ProtocolException {
+        // Turned a quarter about +X and scaled 2 along its x and 3 along its y, at (1, 2, 3).
+        billboard(GameMessages.BILLBOARD_ENABLED, new float[] {2, 0, 0, 0, 0, 3, 0, -1, 0, 1, 2, 3});
+        float[] placement = new float[12];
+        objects.placement(0, DOWN_AHEAD, placement);
+        // The quad's width along the camera's right, its height along the camera's up and its face toward the camera.
+        assertArrayEquals(new float[] {2, 0, 0, 0, 1.5f * HALF, -1.5f * HALF, 0, HALF, HALF, 0, 2 - 0.75f * HALF, 3 + 0.75f * HALF},
+                placement, 1e-6f);
+    }
+
+    @Test
+    void aYBillboardTurnsOnlyAboutUpAndStaysUprightSeenFromStraightAbove() throws ProtocolException {
+        billboard(GameMessages.BILLBOARD_FIXED_Y, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});
+        float[] placement = new float[12];
+        float[] upright = {1, 0, 0, 0, 0.5f, 0, 0, 0, 1, -0.5f, -0.25f, 0};
+        objects.placement(0, DOWN_AHEAD, placement);
+        assertArrayEquals(upright, placement, 1e-6f);
+        objects.placement(0, STRAIGHT_DOWN, placement);
+        assertArrayEquals(upright, placement, 1e-6f, "Straight down, the level right still turns it");
+        // Seen from the east, the quad turns to face +X, its width along -Z.
+        objects.placement(0, new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0}, placement);
+        assertArrayEquals(new float[] {0, 0, -1, 0, 0.5f, 0, 1, 0, 0, 0, -0.25f, 0.5f}, placement, 1e-6f);
+    }
+
+    @Test
+    void aBillboardsBoundsDoNotDependOnItsTurnAndHoldItsQuadFromAnyView() throws ProtocolException {
+        billboard(GameMessages.BILLBOARD_ENABLED, new float[] {2, 0, 0, 0, 2, 0, 0, 0, 2, 10, 0, 0});
+        double[] box = new double[6];
+        objects.bounds(0, box);
+        // Twice as far out as the quad's corners, (0.5, 0.25) from its origin.
+        double reach = 2 * Math.sqrt(0.5 * 0.5 + 0.25 * 0.25);
+        assertArrayEquals(new double[] {10 - reach, -reach, -reach, 10 + reach, reach, reach}, box, 1e-6);
+
+        // The same node turned a quarter about +Y.
+        inbox.addTransforms(transform(0, new float[] {0, 0, -2, 0, 2, 0, 2, 0, 0, 10, 0, 0}));
+        replay();
+        double[] turned = new double[6];
+        objects.bounds(0, turned);
+        assertArrayEquals(box, turned, 1e-6);
+        float[] placement = new float[12];
+        for (float[] camera : new float[][] {AHEAD, DOWN_AHEAD, STRAIGHT_DOWN}) {
+            objects.placement(0, camera, placement);
+            for (int corner = 0; corner < 4; corner++) {
+                for (int i = 0; i < 3; i++) {
+                    float at = placement[9 + i] + (corner & 1) * placement[i] + (corner >> 1) * placement[3 + i];
+                    assertTrue(at >= box[i] - 1e-6 && at <= box[3 + i] + 1e-6, "Corner %d is out of the box".formatted(corner));
+                }
+            }
+        }
+    }
+
+    /** Object 0 as a billboard of {@code mode} facing along Z, a quad from (-0.5, -0.25) 1 wide and 0.5 high, at {@code transform}. */
+    private void billboard(int mode, float[] transform) throws ProtocolException {
+        inbox.add(new GameObject(0, -1, true, new int[] {0}));
+        inbox.addTransforms(transform(0, transform));
+        inbox.add(new Sprite(0, 0, 2, new float[] {-0.5f, -0.25f, 1, 0.5f}, new float[] {1, 1, 0, 0}, mode));
+        replay();
     }
 
     private void replay() {
