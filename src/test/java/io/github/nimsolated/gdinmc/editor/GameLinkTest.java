@@ -31,7 +31,7 @@ class GameLinkTest {
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
             assertArrayEquals(bytes(GameMessages.encodeWelcome()), readBytes(game, 5));
-            waitFor(() -> events.drained(link).equals(List.of("started")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
         }
     }
 
@@ -41,7 +41,7 @@ class GameLinkTest {
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
             readBytes(game, 5);
-            waitFor(() -> events.drained(link).equals(List.of("started")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
             ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6], new double[3]);
             byte[] expected = bytes(owner.duplicate());
             events.game.send(owner);
@@ -58,7 +58,7 @@ class GameLinkTest {
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
             readBytes(game, 5);
-            waitFor(() -> events.drained(link).equals(List.of("started")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
             // One buffer, rewritten for each message, as the senders reuse theirs.
             ByteBuffer message = ByteBuffer.allocate(ints * Integer.BYTES);
             assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
@@ -90,7 +90,7 @@ class GameLinkTest {
         try (SocketChannel game = connect(link)) {
             hello(game, TOKEN);
             readBytes(game, 5);
-            waitFor(() -> events.drained(link).equals(List.of("started")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
             events.game.send(ByteBuffer.allocate(Math.toIntExact(GameLink.Game.BACKLOG_BYTES)));
             // The writer began, and most of the message does not fit loopback's buffers, so it waits in the kernel.
             readBytes(game, 1);
@@ -110,15 +110,46 @@ class GameLinkTest {
     }
 
     @Test
-    void aSecondGameDuringALiveOneIsClosed() throws Exception {
+    void twoGamesBothStartAndOneEndingLeavesTheOtherRunning() throws Exception {
         Events events = new Events();
-        try (GameLink link = listening(); SocketChannel first = connect(link)) {
-            hello(first, TOKEN);
-            readBytes(first, 5);
-            try (SocketChannel second = connect(link)) {
-                assertEquals(-1, second.read(ByteBuffer.allocate(1)), "the second game's connection is closed");
+        try (GameLink link = listening(); SocketChannel second = connect(link)) {
+            try (SocketChannel first = connect(link)) {
+                hello(first, TOKEN);
+                readBytes(first, 5);
+                waitFor(() -> events.drained(link).equals(List.of("started 0")));
+                hello(second, TOKEN);
+                readBytes(second, 5);
+                waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1")));
             }
-            waitFor(() -> events.drained(link).equals(List.of("started")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1", "ended 0: The game stopped")));
+            ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6], new double[3]);
+            byte[] expected = bytes(owner.duplicate());
+            events.games.get(1).send(owner);
+            assertArrayEquals(expected, readBytes(second, expected.length));
+        }
+    }
+
+    @Test
+    void aGamePastTheMostLiveIsClosed() throws Exception {
+        Events events = new Events();
+        List<SocketChannel> games = new ArrayList<>();
+        try (GameLink link = listening()) {
+            for (int g = 0; g < GameLink.MAX_GAMES; g++) {
+                SocketChannel game = connect(link);
+                games.add(game);
+                hello(game, TOKEN);
+                readBytes(game, 5);
+            }
+            // A game counts as live once its start is queued.
+            waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1", "started 2", "started 3")));
+            try (SocketChannel extra = connect(link)) {
+                assertEquals(-1, extra.read(ByteBuffer.allocate(1)), "the extra game's connection is closed");
+            }
+            assertEquals(List.of("started 0", "started 1", "started 2", "started 3"), events.drained(link));
+        } finally {
+            for (SocketChannel game : games) {
+                game.close();
+            }
         }
     }
 
@@ -130,25 +161,28 @@ class GameLinkTest {
                 hello(first, TOKEN);
                 readBytes(first, 5);
             }
-            waitFor(() -> events.drained(link).equals(List.of("started", "ended: The game stopped")));
+            waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game stopped")));
             try (SocketChannel second = connect(link)) {
                 hello(second, TOKEN);
                 readBytes(second, 5);
-                waitFor(() -> events.drained(link).equals(List.of("started", "ended: The game stopped", "started")));
+                waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game stopped", "started 1")));
             }
         }
     }
 
     @Test
-    void closeDropsTheGameFreesThePortAndEndsBothThreads() throws Exception {
+    void closeDropsEveryGameFreesThePortAndEndsTheirThreads() throws Exception {
         GameLink link = listening();
         int port = link.port();
-        try (SocketChannel game = connect(link)) {
+        try (SocketChannel game = connect(link); SocketChannel other = connect(link)) {
             hello(game, TOKEN);
             readBytes(game, 5);
-            waitFor(() -> threadsNamed("GDinMC game reader") == 1);
+            hello(other, TOKEN);
+            readBytes(other, 5);
+            waitFor(() -> threadsNamed("GDinMC game reader") == 2);
             link.close();
             assertGone(game);
+            assertGone(other);
         }
         waitFor(() -> threadsNamed("GDinMC game") == 0);
         try (ServerSocketChannel again = ServerSocketChannel.open()) {
@@ -156,9 +190,10 @@ class GameLinkTest {
         }
     }
 
-    /** What the link reported, in order, across every drain so far. */
+    /** What the link reported, in order, across every drain so far. Each game is named by the order it started in. */
     private static final class Events implements GameLink.GameSink {
         private final List<String> log = new ArrayList<>();
+        private final List<GameLink.Game> games = new ArrayList<>();
         private GameLink.Game game;
 
         List<String> drained(GameLink link) {
@@ -169,12 +204,13 @@ class GameLinkTest {
         @Override
         public void gameStarted(GameLink.Game started) {
             game = started;
-            log.add("started");
+            log.add("started " + games.size());
+            games.add(started);
         }
 
         @Override
-        public void gameEnded(String reason) {
-            log.add("ended: " + reason);
+        public void gameEnded(GameLink.Game ended, String reason) {
+            log.add("ended " + games.indexOf(ended) + ": " + reason);
         }
     }
 

@@ -49,6 +49,30 @@ class PlacementTest {
     }
 
     @Test
+    void aPlacementMovedRightKeepsItsFacingAndItsBlocksOnWholeCells() {
+        // The Owner's right facing south, west, north and east.
+        double[][] rights = {{-1, 0, 0}, {0, 0, -1}, {1, 0, 0}, {0, 0, 1}};
+        for (int turns = 0; turns < 4; turns++) {
+            Placement placement = new Placement(-3.7, 64, 12.2, turns * 90f);
+            Placement moved = placement.movedRight(16);
+            assertEquals(turns, moved.turns());
+            double[] expected = {0, 0, 0};
+            placement.toWorld(expected);
+            for (int i = 0; i < 3; i++) {
+                expected[i] += 16 * rights[turns][i];
+            }
+            double[] origin = {0, 0, 0};
+            moved.toWorld(origin);
+            assertArrayEquals(expected, origin, "facing " + turns);
+            int[] cell = new int[3];
+            int[] movedCell = new int[3];
+            placement.blockToGame(-5, 62, 20, cell, 0);
+            moved.blockToGame(-5, 62, 20, movedCell, 0);
+            assertArrayEquals(new int[] {cell[0] - 16, cell[1], cell[2]}, movedCell, "facing " + turns);
+        }
+    }
+
+    @Test
     void aDirectionTurnsAsTheDifferenceOfTwoPointsDoes() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
             Placement placement = new Placement(3.7, -5.2, 8.1, yaw);

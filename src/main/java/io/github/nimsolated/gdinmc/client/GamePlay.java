@@ -4,6 +4,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -21,11 +22,15 @@ import net.neoforged.neoforge.event.level.ChunkEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * The game the editor's Play runs in the world (ADR 0006): it clears the view when the game starts, pauses the game with the world,
- * and stops it when the Owner leaves the world or its dimension. Main thread only.
+ * The games the editor's Play runs in the world (ADR 0006), one per instance of Godot's Run Instances, each in its own slot: it clears
+ * the view when the first game starts, pauses the games with the world, and stops them when the Owner leaves the world or its
+ * dimension. The Play lasts until its last game ends. Main thread only.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GamePlay {
+
+    /** Game k sits this many blocks times k to the Owner's right of game 0: a chunk's width, room for a small scene each. */
+    private static final int GAME_SPACING = 16;
 
     private static final GameLink.GameSink SINK = new GameLink.GameSink() {
         @Override
@@ -34,19 +39,21 @@ public final class GamePlay {
         }
 
         @Override
-        public void gameEnded(String reason) {
-            clear();
+        public void gameEnded(GameLink.Game game, String reason) {
+            ended(game);
         }
     };
 
-    /** The session whose editor runs the live game, or null while no game runs. */
+    /** Per slot, the live game there, or null. */
+    private static final GameBlocks[] GAMES = new GameBlocks[GameLink.MAX_GAMES];
+    /** The session whose editor runs the live games, or null while no game runs. */
     private static @Nullable EditorSession playingOn;
     /** The Owner's dimension at Play. */
     private static @Nullable ResourceKey<Level> dimension;
-    /** Whether the game was last told to pause. A game starts running. */
+    /** Whether the games were last told to pause. A Play starts running. */
     private static boolean paused;
     private static boolean hidesMonitor;
-    /** Where the game's space sits in the world, fixed at Play, or null while no game runs. */
+    /** Where game 0's space sits in the world, fixed at Play, or null while no game runs. */
     private static @Nullable Placement placement;
     /** Games started since Minecraft started, so the test run can tell a restart from the game before. */
     private static int starts;
@@ -71,19 +78,26 @@ public final class GamePlay {
         return starts;
     }
 
-    static @Nullable Placement placement() {
-        return placement;
+    /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
+    static @Nullable Placement placement(int slot) {
+        return GAMES[slot] == null ? null : GAMES[slot].placement();
     }
 
     /**
-     * The movement {@code entity} makes this tick, changed by the game's bodies when it is the Owner and a game plays. Called for
+     * The movement {@code entity} makes this tick, changed by the games' bodies when it is the Owner and a game plays. Called for
      * every entity that moves, on the server's thread too, so it returns at once for any other.
      */
     public static Vec3 ownerMovement(Entity entity, Vec3 movement) {
         if (playingOn == null || entity != Minecraft.getInstance().player) {
             return movement;
         }
-        return GameBlocks.collide((LocalPlayer) entity, movement);
+        // Each game changes what the one before left. They sit 16 blocks apart, so the Owner seldom meets two games' bodies at once.
+        for (GameBlocks game : GAMES) {
+            if (game != null) {
+                movement = game.collide((LocalPlayer) entity, movement);
+            }
+        }
+        return movement;
     }
 
     /**
@@ -95,13 +109,23 @@ public final class GamePlay {
         if (playingOn == null || player != Minecraft.getInstance().player) {
             return false;
         }
-        return GameBlocks.standsOn((LocalPlayer) player, dx, dz, height);
+        for (GameBlocks game : GAMES) {
+            if (game != null && game.standsOn((LocalPlayer) player, dx, dz, height)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    /** Notes a block that changed in the client's world, for the game's blocks. Called for every one, so it returns at once if no game. */
+    /** Notes a block that changed in the client's world, for the games' blocks. Called for every one, so it returns at once if no game. */
     public static void blockChanged(BlockPos pos) {
-        if (playingOn != null) {
-            GameBlocks.blockChanged(pos);
+        if (playingOn == null) {
+            return;
+        }
+        for (GameBlocks game : GAMES) {
+            if (game != null) {
+                game.blockChanged(pos);
+            }
         }
     }
 
@@ -117,8 +141,13 @@ public final class GamePlay {
 
     private static void chunkChanged(ChunkEvent event) {
         // The integrated server's levels post these too, on its own thread.
-        if (event.getLevel().isClientSide() && playingOn != null) {
-            GameBlocks.chunkChanged();
+        if (!event.getLevel().isClientSide() || playingOn == null) {
+            return;
+        }
+        for (GameBlocks game : GAMES) {
+            if (game != null) {
+                game.chunkChanged();
+            }
         }
     }
 
@@ -129,7 +158,7 @@ public final class GamePlay {
         }
         EditorSession session = EditorSessions.current();
         if (session != null && session.state() != EditorSession.State.ENDED) {
-            // After follow, so a game that starts now is followed from the next tick, once Minecraft has seen its screen close.
+            // After follow, so a Play that starts now is followed from the next tick, once Minecraft has seen its screen close.
             session.drainGame(SINK);
         }
     }
@@ -137,7 +166,7 @@ public final class GamePlay {
     private static void follow(Minecraft minecraft, EditorSession session) {
         LocalPlayer player = minecraft.player;
         if (session.state() == EditorSession.State.ENDED) {
-            // The editor quit or crashed, and its game went with it.
+            // The editor quit or crashed, and its games went with it.
             clear();
         } else if (player == null || player.level().dimension() != dimension) {
             // The Owner left the world or the dimension at Play, also by respawning in another.
@@ -148,11 +177,15 @@ public final class GamePlay {
                 paused = !paused;
                 session.gameSuspend(paused);
             }
-            GameBlocks.tick(minecraft.level, player);
+            for (GameBlocks game : GAMES) {
+                if (game != null) {
+                    game.tick(minecraft.level, player);
+                }
+            }
         }
     }
 
-    /** Stops the game in the editor, as its Stop button would. The game counts as ended at once, not when the editor's stop lands. */
+    /** Stops the games in the editor, as its Stop button would. They count as ended at once, not when the editor's stop lands. */
     static void end() {
         if (playingOn != null) {
             playingOn.stopGame();
@@ -167,22 +200,56 @@ public final class GamePlay {
             session.stopGame();
             return;
         }
-        playingOn = session;
-        LocalPlayer player = minecraft.player;
-        dimension = player.level().dimension();
-        // Fixed at Play, so the game's objects stay put while the Owner walks among them. Under where the monitor floats, or would
-        // float if it were out, so the scene starts where its editor was.
-        double yaw = EditorMonitor.isOut() ? EditorMonitor.anchorYaw() : player.getYRot();
-        placement = Placement.ahead(player.getX(), player.getY(), player.getZ(), yaw, ClientConfig.MONITOR_DISTANCE.get());
-        GameObjectRenderer.start(game.inbox(), placement);
-        GameBlocks.start(game, placement);
-        paused = false;
-        hidesMonitor = EditorMonitor.isOut();
-        starts++;
-        // Also Focus, whose screen is an EditorScreen.
-        if (minecraft.screen instanceof EditorScreen) {
-            minecraft.setScreen(null);
+        // The game link lets no more games live than there are slots, and frees a game's slot only after its end is queued.
+        int slot = 0;
+        while (slot < GAMES.length && GAMES[slot] != null) {
+            slot++;
         }
+        if (slot == GAMES.length) {
+            return;
+        }
+        if (playingOn == null) {
+            playingOn = session;
+            LocalPlayer player = minecraft.player;
+            dimension = player.level().dimension();
+            // Fixed at Play, so the game's objects stay put while the Owner walks among them. Under where the monitor floats, or would
+            // float if it were out, so the scene starts where its editor was.
+            double yaw = EditorMonitor.isOut() ? EditorMonitor.anchorYaw() : player.getYRot();
+            placement = Placement.ahead(player.getX(), player.getY(), player.getZ(), yaw, ClientConfig.MONITOR_DISTANCE.get());
+            paused = false;
+            hidesMonitor = EditorMonitor.isOut();
+            // Also Focus, whose screen is an EditorScreen.
+            if (minecraft.screen instanceof EditorScreen) {
+                minecraft.setScreen(null);
+            }
+        } else if (paused) {
+            // A later instance joins a paused Play running; the editor pauses every game it runs.
+            session.gameSuspend(true);
+        }
+        Placement at = placement.movedRight(GAME_SPACING * slot);
+        GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
+        GAMES[slot] = new GameBlocks(game, at, objects);
+        starts++;
+    }
+
+    /** Frees what {@code game} left, if the Play still holds it, and ends the Play with its last game. */
+    private static void ended(GameLink.Game game) {
+        for (int slot = 0; slot < GAMES.length; slot++) {
+            if (GAMES[slot] != null && GAMES[slot].game() == game) {
+                free(slot);
+            }
+        }
+        for (GameBlocks other : GAMES) {
+            if (other != null) {
+                return;
+            }
+        }
+        clear();
+    }
+
+    private static void free(int slot) {
+        GAMES[slot] = null;
+        GameObjectRenderer.end(slot);
     }
 
     private static void clear() {
@@ -190,7 +257,8 @@ public final class GamePlay {
         dimension = null;
         hidesMonitor = false;
         placement = null;
-        GameObjectRenderer.clear();
-        GameBlocks.clear();
+        for (int slot = 0; slot < GAMES.length; slot++) {
+            free(slot);
+        }
     }
 }

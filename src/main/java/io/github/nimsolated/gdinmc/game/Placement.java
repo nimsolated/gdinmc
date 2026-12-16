@@ -35,6 +35,14 @@ public final class Placement {
         sin = rotation == 1 ? 1 : rotation == 3 ? -1 : 0;
     }
 
+    /**
+     * This placement moved {@code blocks} along the game's +X, the Owner's right as they faced at the start, with the same facing. A
+     * whole number of blocks keeps the origin on a block corner, so blocks still map onto whole cells.
+     */
+    public Placement movedRight(int blocks) {
+        return new Placement(originX + cos * blocks, originY, originZ - sin * blocks, turns * 90f);
+    }
+
     /** The Owner's facing in quarter turns: 0 south, 1 west, 2 north, 3 east. */
     public int turns() {
         return turns;
