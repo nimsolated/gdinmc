@@ -263,9 +263,14 @@ public final class ScreenshotDirector {
             case WATER_IN_FRONT -> {
                 if (pixelRead()) {
                     throughTheWall = centrePixel;
-                    // No look at the water alone: a block of water shows its near and far side, which hide nine tenths of the box,
-                    // so the box changes the pixel no more than the water's animation does.
                     checkTinted("Water");
+                    // Not told from the water alone by its pixel: a block of water shows its near and far side, which hide nine tenths
+                    // of the box, so the box changes the pixel no more than the water's animation does. Its flag tells instead whether
+                    // it draws before the water, or after it, where the water's depth would hide it.
+                    GameObjects objects = GameObjectRenderer.objects();
+                    if (!objects.behindTranslucent(objectAt(objects, BLENDED_BOX))) {
+                        throw failed("The BlendedBox with water in front of it draws after the water, which hides it");
+                    }
                     clearAroundTheBlendedBox(minecraft);
                     fill(minecraft, 10, 0, 0, 12, 2, 4, "barrier");
                     fill(minecraft, 11, 1, 1, 11, 2, 3, "water");
@@ -403,7 +408,8 @@ public final class ScreenshotDirector {
         if (hue < 0 || hue > 15 && hue < 345) {
             throw failed("The BlendedBox should be red, but its centre is %08x, hue %.0f".formatted(centrePixel, hue));
         }
-        LOGGER.info("[screenshots] The BlendedBox on its own is red: {}, hue {}", "%08x".formatted(centrePixel), Math.round(hue));
+        LOGGER.info("[screenshots] The BlendedBox on its own is red: {}, hue {}, in {} graphics", "%08x".formatted(centrePixel),
+                Math.round(hue), Minecraft.getInstance().options.graphicsMode().get());
     }
 
     /**

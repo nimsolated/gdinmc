@@ -82,12 +82,15 @@ class GameObjectsTest {
         inbox.add(TRIANGLE);
         inbox.add(new GameObject(0, 0, true, new int[0]));
         inbox.addTransforms(transforms(0, 1, 2, 3));
+        replay();
+        objects.setBehindTranslucent(0, true);
         inbox.add(new Free(GameMessages.FREE_OBJECT, 0));
         inbox.add(new GameObject(0, 0, true, new int[0]));
         replay();
         assertTrue(objects.live(0));
         assertEquals(1, objects.count());
         assertFalse(objects.draws(0), "The new object 0 has no transform of its own yet");
+        assertFalse(objects.behindTranslucent(0), "The new object 0 is not known to be behind water or glass");
     }
 
     @Test
