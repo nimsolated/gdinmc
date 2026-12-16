@@ -149,6 +149,88 @@ class GameObjectsTest {
     }
 
     @Test
+    void halfwayThroughItsSpanAnObjectIsHalfwayThereAndHalfTurnedWithItsScaleKept() {
+        drawnObject();
+        objects.applyTransform(0, turned(0, 0), 0, 0);
+        objects.applyTransform(0, turned(90, 4), 0, ms(16));
+        objects.blend(ms(24));
+        assertDrawnAt(turned(45, 2));
+    }
+
+    @Test
+    void aGapOverATenthOfASecondOrAHiddenObjectJumps() {
+        drawnObject();
+        objects.applyTransform(0, turned(0, 0), 0, 0);
+        objects.applyTransform(0, turned(0, 4), 0, ms(101));
+        assertDrawnAt(turned(0, 4));
+        assertEquals(0, objects.blending());
+
+        objects.apply(new GameObject(0, 0, false, new int[0]));
+        objects.applyTransform(0, turned(0, 8), 0, ms(117));
+        assertDrawnAt(turned(0, 8));
+        assertEquals(0, objects.blending());
+    }
+
+    @Test
+    void aTransformThatComesMidBlendBlendsOnFromWhereTheObjectIsDrawn() {
+        drawnObject();
+        objects.applyTransform(0, turned(0, 0), 0, 0);
+        objects.applyTransform(0, turned(0, 16), 0, ms(16));
+        objects.blend(ms(24));
+        assertDrawnAt(turned(0, 8));
+        // 8 ms after the last, so the span averages from 16 ms to 14.
+        objects.applyTransform(0, turned(0, 40), 0, ms(24));
+        objects.blend(ms(24));
+        assertDrawnAt(turned(0, 8));
+        objects.blend(ms(31));
+        assertDrawnAt(turned(0, 24));
+    }
+
+    @Test
+    void anObjectPastItsSpanLeavesTheBlend() {
+        drawnObject();
+        objects.applyTransform(0, turned(0, 0), 0, 0);
+        objects.applyTransform(0, turned(0, 1), 0, ms(16));
+        assertEquals(1, objects.blending());
+        objects.blend(ms(40));
+        assertDrawnAt(turned(0, 1));
+        assertEquals(0, objects.blending());
+        assertEquals(1f, objects.transform(0, 9), "The target is the game's newest transform");
+    }
+
+    @Test
+    void aMirroredBasisBlendsByColumns() {
+        drawnObject();
+        objects.applyTransform(0, new float[] {-1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, 0, 0);
+        // The same mirror a quarter turn about +Y on.
+        objects.applyTransform(0, new float[] {0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0}, 0, ms(16));
+        objects.blend(ms(24));
+        assertDrawnAt(new float[] {-0.5f, 0, 0.5f, 0, 1, 0, 0.5f, 0, 0.5f, 0, 0, 0});
+    }
+
+    private void drawnObject() {
+        objects.apply(TRIANGLE);
+        objects.apply(new GameObject(0, 0, true, new int[0]));
+    }
+
+    private void assertDrawnAt(float[] expected) {
+        float[] drawn = new float[12];
+        objects.placement(0, AHEAD, drawn);
+        assertArrayEquals(expected, drawn, 1e-5f);
+    }
+
+    private static long ms(long millis) {
+        return millis * 1_000_000L;
+    }
+
+    /** Turned {@code degrees} about +Y, scaled 2, 1 and 3 along its own axes, at (x, 0, 0). */
+    private static float[] turned(double degrees, float x) {
+        float cos = (float) Math.cos(Math.toRadians(degrees));
+        float sin = (float) Math.sin(Math.toRadians(degrees));
+        return new float[] {2 * cos, 0, -2 * sin, 0, 1, 0, 3 * sin, 0, 3 * cos, x, 0, 0};
+    }
+
+    @Test
     void theBoundsFollowTheTransform() throws ProtocolException {
         inbox.add(TRIANGLE);
         inbox.add(new GameObject(0, 0, true, new int[0]));
@@ -185,6 +267,7 @@ class GameObjectsTest {
         // The node moves and turns a quarter about +Y: basis.x (0, 0, -1), basis.z (1, 0, 0), at (10, 0, 0).
         inbox.addTransforms(transform(0, new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0, 10, 0, 0}));
         replay();
+        settle();
         objects.bounds(0, box);
         assertArrayEquals(new double[] {10, 0, -6, 10, 1, 5}, box, "The instances' box follows the node");
 
@@ -193,6 +276,7 @@ class GameObjectsTest {
             new int[] {0, 1, 2})}));
         inbox.addTransforms(transforms(0, 0, 10, 0));
         replay();
+        settle();
         objects.bounds(0, box);
         assertArrayEquals(new double[] {-5, 10, 0, 7, 12, 0}, box, "The instances' box follows the mesh");
 
@@ -404,6 +488,11 @@ class GameObjectsTest {
         inbox.addTransforms(transform(0, transform));
         inbox.add(new Sprite(0, 0, 2, new float[] {-0.5f, -0.25f, 1, 0.5f}, new float[] {1, 1, 0, 0}, mode));
         replay();
+    }
+
+    /** Ends every blend, so each object is drawn at its newest transform: transforms the inbox takes in a row blend. */
+    private void settle() {
+        objects.blend(System.nanoTime() + 1_000_000_000L);
     }
 
     private void replay() {

@@ -23,6 +23,10 @@ import org.jetbrains.annotations.Nullable;
  * renderer's; this keeps only what drawing and culling need, and each collision object's latest BODY. A soft body's POINTS place
  * each vertex of its mesh's first surface in the game's space, so its transform is the identity while they come. Touched by the
  * render thread only, which is also the client tick's; the reader thread fills an {@link Inbox}.
+ *
+ * <p>The game sends an object's transform after each frame that moved it, most often a physics frame, so a faster display would show
+ * it in steps. Each object is drawn blending from where it was drawn to its newest transform, over about the time between its
+ * transforms, so it is drawn up to one of those frames late. Collision keeps to the newest transform.
  */
 public final class GameObjects {
 
@@ -34,6 +38,8 @@ public final class GameObjects {
     public static final int INSTANCES_PER_ROW = INSTANCE_TEXTURE_WIDTH / 4;
 
     private static final int FIRST_CAPACITY = 16;
+    /** Past this gap between two transforms the object stood still or the game stalled, so the newer one is a jump, not a move. */
+    private static final long LONGEST_BLEND_NANOS = 100_000_000L;
     /** The box of the unit quad every sprite draws, in the quad's own space. */
     private static final float[] UNIT_QUAD = {0, 0, 0, 1, 1, 0};
     private static final int[] NO_MATERIALS = {};
@@ -46,7 +52,20 @@ public final class GameObjects {
     private int[][] materials = new int[FIRST_CAPACITY][];
     /** Per object, its latest BODY, or null for an object that draws. */
     private @Nullable Body[] bodies = new Body[FIRST_CAPACITY];
+    /** Per object, the transform it is drawn with: its newest, or a blend on the way there. */
     private float[] transforms = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
+    /** Per object, the newest transform the game sent. */
+    private float[] targets = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
+    /** Per object, the transform its blend starts from: where it was drawn when its target came. */
+    private float[] blendFrom = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
+    /** Per object, when its target came, in {@link System#nanoTime()}'s time. */
+    private long[] arrivals = new long[FIRST_CAPACITY];
+    /** Per object, how long its blend takes: the gaps between its transforms, averaged. 0 after a jump. */
+    private long[] spans = new long[FIRST_CAPACITY];
+    /** The objects inside their span, so a frame's blend touches no other, and per object whether it is among them. */
+    private int[] blending = new int[FIRST_CAPACITY];
+    private boolean[] inBlending = new boolean[FIRST_CAPACITY];
+    private int blendingCount;
     private int[] light = new int[FIRST_CAPACITY];
     private boolean[] behindTranslucent = new boolean[FIRST_CAPACITY];
     /** Per object, its sprite frame, or null for an object that draws a mesh. */
@@ -74,6 +93,10 @@ public final class GameObjects {
     private float[] pointBounds = new float[FIRST_CAPACITY * 6];
     private int count;
     private long transformChanges;
+    /** A blend's two bases split into a turn, quaternion x, y, z, w, and column lengths; and one basis with its columns made unit. */
+    private final float[] turnFrom = new float[7];
+    private final float[] turnTo = new float[7];
+    private final float[] unit = new float[9];
     /** Render thread only, as the whole store is. */
     private final float[] scratch = new float[GameMessages.TRANSFORM_FLOATS];
     private final double[] instanceBox = new double[6];
@@ -97,9 +120,12 @@ public final class GameObjects {
         return live(id) && visible[id];
     }
 
-    /** Float {@code i} of the object's transform: basis.x, basis.y, basis.z then the origin at 9 to 11, in the game's space. */
+    /**
+     * Float {@code i} of the object's newest transform: basis.x, basis.y, basis.z then the origin at 9 to 11, in the game's space. Not
+     * where it is drawn, which {@link #placement} gives.
+     */
     public float transform(int id, int i) {
-        return transforms[id * GameMessages.TRANSFORM_FLOATS + i];
+        return targets[id * GameMessages.TRANSFORM_FLOATS + i];
     }
 
     /** How many transforms the store has taken, so a check can tell a moving game from a still one. */
@@ -304,14 +330,53 @@ public final class GameObjects {
         }
     }
 
-    /** Takes the 12 floats from {@code values[from]} as the object's transform. The game may name an object it just freed. */
-    public void applyTransform(int id, float[] values, int from) {
+    /**
+     * Takes the 12 floats from {@code values[from]} as the object's transform, which came at {@code arrival} in
+     * {@link System#nanoTime()}'s time. The object blends to it, or jumps to it when it is new, hidden or came after a long gap. The game
+     * may name an object it just freed.
+     */
+    public void applyTransform(int id, float[] values, int from, long arrival) {
         if (!live(id)) {
             return;
         }
-        System.arraycopy(values, from, transforms, id * GameMessages.TRANSFORM_FLOATS, GameMessages.TRANSFORM_FLOATS);
+        int t = id * GameMessages.TRANSFORM_FLOATS;
+        long gap = arrival - arrivals[id];
+        if (placed[id] && visible[id] && gap > 0 && gap <= LONGEST_BLEND_NANOS) {
+            // From where the blend so far had it at the arrival, not from the last target, so an early or late one makes no jump.
+            pose(id, arrival);
+            System.arraycopy(transforms, t, blendFrom, t, GameMessages.TRANSFORM_FLOATS);
+            // Averaged: a headless game sends after its process frames, about 145 a second, so physics frames come 14 or 21 ms apart.
+            spans[id] = spans[id] == 0 ? gap : spans[id] + (gap - spans[id]) / 4;
+            if (!inBlending[id]) {
+                inBlending[id] = true;
+                blending[blendingCount++] = id;
+            }
+        } else {
+            spans[id] = 0;
+            System.arraycopy(values, from, transforms, t, GameMessages.TRANSFORM_FLOATS);
+        }
+        arrivals[id] = arrival;
+        System.arraycopy(values, from, targets, t, GameMessages.TRANSFORM_FLOATS);
         placed[id] = true;
         transformChanges++;
+    }
+
+    /** Moves each blending object's drawn transform to where its blend is at {@code now}, once per drawn frame. */
+    public void blend(long now) {
+        for (int i = 0; i < blendingCount;) {
+            int id = blending[i];
+            if (live[id] && pose(id, now)) {
+                i++;
+            } else {
+                inBlending[id] = false;
+                blending[i] = blending[--blendingCount];
+            }
+        }
+    }
+
+    /** How many objects are inside their blend. */
+    int blending() {
+        return blendingCount;
     }
 
     /**
@@ -354,6 +419,8 @@ public final class GameObjects {
         Arrays.fill(sprites, null);
         Arrays.fill(instances, null);
         Arrays.fill(bodies, null);
+        Arrays.fill(inBlending, false);
+        blendingCount = 0;
         Arrays.fill(firstSurfaces, null);
         Arrays.fill(points, null);
         Arrays.fill(pointCounts, 0);
@@ -538,6 +605,128 @@ public final class GameObjects {
         }
     }
 
+    /** Puts where the object's blend is at {@code now} in its drawn transform, and tells whether the blend goes on after. */
+    private boolean pose(int id, long now) {
+        int t = id * GameMessages.TRANSFORM_FLOATS;
+        long elapsed = now - arrivals[id];
+        if (spans[id] == 0 || elapsed >= spans[id]) {
+            System.arraycopy(targets, t, transforms, t, GameMessages.TRANSFORM_FLOATS);
+            return false;
+        }
+        interpolate(t, Math.max(0, elapsed) / (float) spans[id]);
+        return true;
+    }
+
+    /**
+     * Puts the transform {@code f} of the way from the object's {@link #blendFrom} to its target in its drawn transform, as Godot's
+     * TransformInterpolator blends: the origin lerps, a basis that is a turn and a scale slerps the turn and lerps the scale, and a
+     * mirrored, sheared or flattened basis lerps its columns.
+     */
+    private void interpolate(int t, float f) {
+        boolean turns = split(blendFrom, t, turnFrom) && split(targets, t, turnTo);
+        for (int i = turns ? 9 : 0; i < GameMessages.TRANSFORM_FLOATS; i++) {
+            transforms[t + i] = blendFrom[t + i] + (targets[t + i] - blendFrom[t + i]) * f;
+        }
+        if (!turns) {
+            return;
+        }
+        float cos = 0;
+        for (int i = 0; i < 4; i++) {
+            cos += turnFrom[i] * turnTo[i];
+        }
+        // The shorter way round: q and -q are the same turn.
+        float sign = cos < 0 ? -1 : 1;
+        cos *= sign;
+        float from = 1 - f;
+        float to = f;
+        if (1 - cos > 1e-5f) {
+            float angle = (float) Math.acos(cos);
+            float sin = (float) Math.sin(angle);
+            from = (float) Math.sin(from * angle) / sin;
+            to = (float) Math.sin(to * angle) / sin;
+        }
+        to *= sign;
+        float x = from * turnFrom[0] + to * turnTo[0];
+        float y = from * turnFrom[1] + to * turnTo[1];
+        float z = from * turnFrom[2] + to * turnTo[2];
+        float w = from * turnFrom[3] + to * turnTo[3];
+        // Godot's Basis(Quaternion), whose 2 / length squared also makes a quaternion off unit length a pure turn.
+        float s = 2 / (x * x + y * y + z * z + w * w);
+        float xx = x * x * s;
+        float yy = y * y * s;
+        float zz = z * z * s;
+        float xy = x * y * s;
+        float xz = x * z * s;
+        float yz = y * z * s;
+        float wx = w * x * s;
+        float wy = w * y * s;
+        float wz = w * z * s;
+        column(t, 0, f, 1 - (yy + zz), xy + wz, xz - wy);
+        column(t, 1, f, xy - wz, 1 - (xx + zz), yz + wx);
+        column(t, 2, f, xz + wy, yz - wx, 1 - (xx + yy));
+    }
+
+    /** Puts a column of the slerped turn, scaled by the column's lerped length, in the drawn transform. */
+    private void column(int t, int c, float f, float x, float y, float z) {
+        float length = turnFrom[4 + c] + (turnTo[4 + c] - turnFrom[4 + c]) * f;
+        transforms[t + c * 3] = x * length;
+        transforms[t + c * 3 + 1] = y * length;
+        transforms[t + c * 3 + 2] = z * length;
+    }
+
+    /**
+     * Splits the basis at {@code m[t]} into its turn as a quaternion x, y, z, w and its three column lengths, or tells that it is not a
+     * turn and a scale, with the looser tests Godot's TransformInterpolator puts a basis to before a slerp.
+     */
+    private boolean split(float[] m, int t, float[] out) {
+        for (int c = 0; c < 3; c++) {
+            float x = m[t + c * 3];
+            float y = m[t + c * 3 + 1];
+            float z = m[t + c * 3 + 2];
+            float squared = x * x + y * y + z * z;
+            // Too short to tell a turn by under float error.
+            if (squared < 1e-5f) {
+                return false;
+            }
+            float length = (float) Math.sqrt(squared);
+            out[4 + c] = length;
+            unit[c * 3] = x / length;
+            unit[c * 3 + 1] = y / length;
+            unit[c * 3 + 2] = z / length;
+        }
+        // A turn's columns are square to each other, and its determinant is 1 where a mirror's is -1.
+        float det = unit[0] * (unit[4] * unit[8] - unit[5] * unit[7]) - unit[3] * (unit[1] * unit[8] - unit[2] * unit[7])
+                + unit[6] * (unit[1] * unit[5] - unit[2] * unit[4]);
+        if (Math.abs(det - 1) > 0.01f || Math.abs(dot(0, 1)) > 0.01f || Math.abs(dot(0, 2)) > 0.01f || Math.abs(dot(1, 2)) > 0.01f) {
+            return false;
+        }
+        // Godot's Basis to Quaternion; unit[c * 3 + r] is row r of column c.
+        float trace = unit[0] + unit[4] + unit[8];
+        if (trace > 0) {
+            float s = (float) Math.sqrt(trace + 1);
+            out[3] = s / 2;
+            s = 0.5f / s;
+            out[0] = (unit[5] - unit[7]) * s;
+            out[1] = (unit[6] - unit[2]) * s;
+            out[2] = (unit[1] - unit[3]) * s;
+        } else {
+            int i = unit[0] < unit[4] ? (unit[4] < unit[8] ? 2 : 1) : (unit[0] < unit[8] ? 2 : 0);
+            int j = (i + 1) % 3;
+            int k = (i + 2) % 3;
+            float s = (float) Math.sqrt(unit[i * 4] - unit[j * 4] - unit[k * 4] + 1);
+            out[i] = s / 2;
+            s = 0.5f / s;
+            out[3] = (unit[j * 3 + k] - unit[k * 3 + j]) * s;
+            out[j] = (unit[i * 3 + j] + unit[j * 3 + i]) * s;
+            out[k] = (unit[i * 3 + k] + unit[k * 3 + i]) * s;
+        }
+        return true;
+    }
+
+    private float dot(int a, int b) {
+        return unit[a * 3] * unit[b * 3] + unit[a * 3 + 1] * unit[b * 3 + 1] + unit[a * 3 + 2] * unit[b * 3 + 2];
+    }
+
     private void measure(Mesh m) {
         float[] box = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY,
             Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
@@ -613,6 +802,12 @@ public final class GameObjects {
         materials = Arrays.copyOf(materials, capacity);
         bodies = Arrays.copyOf(bodies, capacity);
         transforms = Arrays.copyOf(transforms, capacity * GameMessages.TRANSFORM_FLOATS);
+        targets = Arrays.copyOf(targets, capacity * GameMessages.TRANSFORM_FLOATS);
+        blendFrom = Arrays.copyOf(blendFrom, capacity * GameMessages.TRANSFORM_FLOATS);
+        arrivals = Arrays.copyOf(arrivals, capacity);
+        spans = Arrays.copyOf(spans, capacity);
+        blending = Arrays.copyOf(blending, capacity);
+        inBlending = Arrays.copyOf(inBlending, capacity);
         light = Arrays.copyOf(light, capacity);
         behindTranslucent = Arrays.copyOf(behindTranslucent, capacity);
         sprites = Arrays.copyOf(sprites, capacity);
@@ -650,11 +845,15 @@ public final class GameObjects {
             filling.add(message);
         }
 
-        /** Called by the reader thread with a TRANSFORMS payload, which it decodes straight into the batch. */
+        /**
+         * Called by the reader thread with a TRANSFORMS payload, which it decodes straight into the batch, stamped with when it came:
+         * the render thread takes batches at its own frames, which would blur the game's timing.
+         */
         public void addTransforms(ByteBuffer payload) throws ProtocolException {
+            long arrival = System.nanoTime();
             int entries = GameMessages.transformCount(payload);
             synchronized (this) {
-                filling.addTransforms(payload, entries);
+                filling.addTransforms(payload, entries, arrival);
             }
         }
 
@@ -692,6 +891,8 @@ public final class GameObjects {
 
         private int[] ids = new int[64];
         private float[] values = new float[64 * GameMessages.TRANSFORM_FLOATS];
+        /** Per entry, when its TRANSFORMS came. */
+        private long[] arrivals = new long[64];
         private int entries;
         private final List<Message> messages = new ArrayList<>();
         /** Per message, how many entries the batch held when it came, so the replay keeps the stream's order. */
@@ -747,14 +948,16 @@ public final class GameObjects {
             }
         }
 
-        void addTransforms(ByteBuffer payload, int count) {
+        void addTransforms(ByteBuffer payload, int count, long arrival) {
             int needed = entries + count;
             if (needed > ids.length) {
                 int capacity = Math.max(needed, ids.length * 2);
                 ids = Arrays.copyOf(ids, capacity);
                 values = Arrays.copyOf(values, capacity * GameMessages.TRANSFORM_FLOATS);
+                arrivals = Arrays.copyOf(arrivals, capacity);
             }
             GameMessages.decodeTransforms(payload, count, ids, values, entries);
+            Arrays.fill(arrivals, entries, needed, arrival);
             entries = needed;
         }
 
@@ -765,7 +968,7 @@ public final class GameObjects {
                     objects.apply(messages.get(next));
                     gpu.accept(messages.get(next));
                 }
-                objects.applyTransform(ids[entry], values, entry * GameMessages.TRANSFORM_FLOATS);
+                objects.applyTransform(ids[entry], values, entry * GameMessages.TRANSFORM_FLOATS, arrivals[entry]);
             }
             for (; next < messages.size(); next++) {
                 objects.apply(messages.get(next));

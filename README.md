@@ -90,6 +90,13 @@ out.
 Minecraft draws each Game Object and GridMap cell on its own, so a game with thousands of them lowers your frame rate. It draws
 all the instances of a MultiMesh with one draw call for each of the mesh's surfaces.
 
+The game sends an object's transform after each frame that moved it, and most games move their objects in physics frames, 60 a
+second by default. Minecraft draws each Game Object blending from where it drew it last to the newest transform, over about the
+time between the object's transforms, so it moves without steps on a display faster than the game's physics. An object is drawn up
+to one physics frame late. It jumps instead when it is hidden, or when its transform comes more than a tenth of a second after the
+one before, as when the game teleports a still object. An object that the game teleports while it moves slides there over one
+physics frame. You collide with the newest transform, not the drawn one.
+
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
 sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
@@ -253,10 +260,12 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 45 Game Objects. It takes pictures of the box that the sample's SubViewport holds from four views
-and finds the box's rose at the window's centre. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 45 Game Objects. It watches the Spinner turn for five seconds. Each turn Minecraft draws must be
+close to the Spinner's newest transform. The run counts the gaps between two of the Spinner's transforms with two or more frames
+drawn in them and logs the count. Once there are three, the frames of at least one gap must show different turns. A slow machine
+draws too few frames for this to prove anything. The run then takes pictures of the turning sample from four views. `F8` in Focus
+stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it
+asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
