@@ -164,6 +164,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
+change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
+its current picture again for it, so the Viewers of an idle editor still get it. A
 small byte limit with a large size lowers the picture's quality, and near 16 KB a tile of a 640x360 picture may not fit at all, so
 Viewers then see no new picture.
 
