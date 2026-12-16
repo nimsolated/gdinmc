@@ -58,11 +58,12 @@ import org.slf4j.Logger;
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
  * the sample's 38 Game Objects. Set before a step 0.8 high, the Owner walks at it and stops; set before one 0.3 high, the Owner
- * walks up onto it as onto a slab, and the run takes the step pictures there. F8 in Focus stops the game and leaves no object, buffer
- * or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks
- * that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged between them, and the
- * questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and come
- * back when that work changes.
+ * walks up onto it as onto a slab, and the run takes the step pictures there. Set on the high step's top, the Owner sneaks to its edge
+ * and stops there, where the run takes the edge pictures; set there again, it walks off without sneaking. F8 in Focus stops the game
+ * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the
+ * editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
+ * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
+ * of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -92,9 +93,16 @@ public final class ScreenshotDirector {
     private static final double[] BEFORE_THE_LOW_STEP = {2.5, 0, 2};
     private static final double[] BEFORE_THE_HIGH_STEP = {6.5, 0, 2};
     private static final double[] AT_THE_HIGH_STEP = {6.5, 0, 1.3};
+    /** Where the run sets the Owner's feet on the high step's top, to sneak to its far edge at z 0, past which only blocks are below. */
+    private static final double[] ON_THE_HIGH_STEP = {6.5, 0.8, 0.5};
     private static final double LOW_STEP_TOP = 0.3;
+    private static final double HIGH_STEP_TOP = 0.8;
     private static final double STEPS_NEAR_FACE = 1;
+    private static final double HIGH_STEPS_FAR_FACE = 0;
+    private static final double OWNER_HALF_WIDTH = 0.3;
     private static final int TICKS_TO_HOLD_STILL = 20;
+    /** Sneaking from the high step's middle reaches its edge in about 15 ticks. */
+    private static final int TICKS_TO_SNEAK = 40;
     /** The mod places the Owner by its own sums on the game's float transforms, so close, but not to the last bit. */
     private static final double OWNER_PLACED = 0.01;
     /** The most the Owner may move in a tick and still count as stopped. */
@@ -103,6 +111,7 @@ public final class ScreenshotDirector {
     }
 
     private static final List<View> STEP_VIEWS = views("step");
+    private static final List<View> EDGE_VIEWS = views("edge");
 
     /** The four views every new kind of picture is taken from, named after its {@code topic}. */
     private static List<View> views(String topic) {
@@ -116,7 +125,8 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, GOING_TO_THE_HIGH_STEP, WALKING_AT_THE_HIGH_STEP,
-        GOING_TO_THE_LOW_STEP, WALKING_ONTO_THE_LOW_STEP, TAKING_THE_STEP_PICTURES, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD,
+        GOING_TO_THE_LOW_STEP, WALKING_ONTO_THE_LOW_STEP, TAKING_THE_STEP_PICTURES, GOING_ONTO_THE_HIGH_STEP, SNEAKING_TO_THE_EDGE,
+        TAKING_THE_EDGE_PICTURES, GOING_BACK_ONTO_THE_HIGH_STEP, WALKING_OFF_THE_EDGE, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD,
         QUITTING, DONE
     }
 
@@ -285,9 +295,61 @@ public final class ScreenshotDirector {
                     if (view < STEP_VIEWS.size()) {
                         enter(Phase.TAKING_THE_STEP_PICTURES);
                     } else {
-                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                        enter(Phase.FOCUS_TO_STOP);
+                        teleport(minecraft, ON_THE_HIGH_STEP);
+                        enter(Phase.GOING_ONTO_THE_HIGH_STEP);
                     }
+                }
+            }
+            case GOING_ONTO_THE_HIGH_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), ON_THE_HIGH_STEP), "the Owner to stand on the high step")) {
+                    KeyMapping.set(minecraft.options.keyShift.getKey(), true);
+                    holdForward(minecraft, true);
+                    enter(Phase.SNEAKING_TO_THE_EDGE);
+                }
+            }
+            case SNEAKING_TO_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                // On top while the box still overlaps the top; out at the edge once the feet are past the far face.
+                boolean onTop = Math.abs(feet[1] - HIGH_STEP_TOP) < OWNER_PLACED && feet[2] > HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH;
+                if (!onTop || ticksInPhase >= TICKS_TO_SNEAK && feet[2] >= HIGH_STEPS_FAR_FACE) {
+                    throw failed(("Sneaking to the edge of the step 0.8 high, the Owner went to y %.3f, z %.3f in the game, "
+                            + "not to its top at z -0.3 to 0").formatted(feet[1], feet[2]));
+                }
+                if (ticksInPhase >= TICKS_TO_SNEAK) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] Sneaking, the Owner stopped at the edge of the step 0.8 high, its feet at z {}", feet[2]);
+                    view = 0;
+                    enter(Phase.TAKING_THE_EDGE_PICTURES);
+                }
+            }
+            case TAKING_THE_EDGE_PICTURES -> {
+                camera = EDGE_VIEWS.get(view).camera();
+                pitch = EDGE_VIEWS.get(view).pitch();
+                if (shotSaved(EDGE_VIEWS.get(view).shot())) {
+                    view++;
+                    if (view < EDGE_VIEWS.size()) {
+                        enter(Phase.TAKING_THE_EDGE_PICTURES);
+                    } else {
+                        KeyMapping.set(minecraft.options.keyShift.getKey(), false);
+                        teleport(minecraft, ON_THE_HIGH_STEP);
+                        enter(Phase.GOING_BACK_ONTO_THE_HIGH_STEP);
+                    }
+                }
+            }
+            case GOING_BACK_ONTO_THE_HIGH_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), ON_THE_HIGH_STEP), "the Owner to stand on the high step again")) {
+                    holdForward(minecraft, true);
+                    enter(Phase.WALKING_OFF_THE_EDGE);
+                }
+            }
+            case WALKING_OFF_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                if (waitUntil(Math.abs(feet[1]) < OWNER_PLACED && feet[2] < HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH,
+                        "the Owner to walk off the step 0.8 high without sneaking")) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] Without sneaking, the Owner walked off the step 0.8 high");
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
                 }
             }
             case FOCUS_TO_STOP -> {
