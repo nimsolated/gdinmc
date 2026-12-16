@@ -22,6 +22,9 @@ class WatchRulesTest {
 
     private static final UUID OWNER = new UUID(0, 1);
     private static final UUID VIEWER = new UUID(0, 2);
+    /** Scoreboard teams, which the rules compare by identity as Minecraft's {@code Team.isAlliedTo} does. */
+    private static final Object RED_TEAM = new Object();
+    private static final Object BLUE_TEAM = new Object();
     private static final MonitorState STATE = new MonitorState(30, 2.5, 2);
     private static final PictureSize SIZE = new PictureSize(640, 360);
     private static final int TILE_BYTES = WatchLimits.DEFAULT.maxBytes() / PictureTiles.COUNT;
@@ -62,8 +65,8 @@ class WatchRulesTest {
 
     @BeforeEach
     void ownerAndViewerStandSixteenBlocksApart() {
-        players.put(OWNER, new Spot("overworld", 0, 64, 0, true, "Owner"));
-        players.put(VIEWER, new Spot("overworld", 16, 64, 0, true, "Viewer"));
+        players.put(OWNER, new Spot("overworld", 0, 64, 0, true, "Owner", null));
+        players.put(VIEWER, new Spot("overworld", 16, 64, 0, true, "Viewer", null));
     }
 
     @Test
@@ -76,7 +79,7 @@ class WatchRulesTest {
 
     @Test
     void aViewerJustPastSixteenBlocksSeesNothing() {
-        players.put(VIEWER, new Spot("overworld", 16.01, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 16.01, 64, 0, true, "Viewer", null));
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of(), panels());
@@ -84,7 +87,7 @@ class WatchRulesTest {
 
     @Test
     void aViewerInAnotherLevelSeesNothing() {
-        players.put(VIEWER, new Spot("nether", 1, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("nether", 1, 64, 0, true, "Viewer", null));
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of(), panels());
@@ -94,7 +97,7 @@ class WatchRulesTest {
     void leavingRangeHidesThePanelOnce() {
         rules.state(OWNER, STATE);
         tick();
-        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer", null));
         tick();
         tick();
         assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
@@ -104,7 +107,7 @@ class WatchRulesTest {
     void changingLevelHidesThePanel() {
         rules.state(OWNER, STATE);
         tick();
-        players.put(VIEWER, new Spot("nether", 0, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("nether", 0, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
     }
@@ -165,7 +168,7 @@ class WatchRulesTest {
 
     @Test
     void anEmptyAllowListLetsEveryoneSee() {
-        rules.allowedViewers(OWNER, List.of());
+        rules.allowedViewers(OWNER, List.of(), false);
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of("show viewer owner 30.0"), panels());
@@ -173,8 +176,8 @@ class WatchRulesTest {
 
     @Test
     void onlyAViewerOnTheAllowListSeesWhateverTheCaseOfTheName() {
-        players.put(new UUID(0, 3), new Spot("overworld", 1, 64, 0, true, "Other"));
-        rules.allowedViewers(OWNER, List.of("vIEWER"));
+        players.put(new UUID(0, 3), new Spot("overworld", 1, 64, 0, true, "Other", null));
+        rules.allowedViewers(OWNER, List.of("vIEWER"), false);
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of("show viewer owner 30.0"), panels());
@@ -184,21 +187,72 @@ class WatchRulesTest {
     void changingTheAllowListHidesAViewerAlreadyShown() {
         rules.state(OWNER, STATE);
         tick();
-        rules.allowedViewers(OWNER, List.of("Someone"));
+        rules.allowedViewers(OWNER, List.of("Someone"), false);
         tick();
-        rules.allowedViewers(OWNER, List.of());
+        rules.allowedViewers(OWNER, List.of(), false);
         tick();
         assertEquals(List.of("show viewer owner 30.0", "hide viewer owner", "show viewer owner 30.0"), panels());
     }
 
     @Test
     void anAllowListOfOnlyInvalidNamesLetsNobodySee() {
-        rules.allowedViewers(OWNER, List.of("Viewer!", "", "AVeryLongNameIndeed"));
+        rules.allowedViewers(OWNER, List.of("Viewer!", "", "AVeryLongNameIndeed"), false);
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of(), sent);
         assertTrue(WatchRules.isPlayerName("Viewer_2"));
         assertFalse(WatchRules.isPlayerName("Viewer!"));
+    }
+
+    @Test
+    void withTheTeamOffAndNoNamesEveryoneNearSees() {
+        ownerAndViewerOnOneTeamAndOtherOnAnother();
+        rules.allowedViewers(OWNER, List.of(), false);
+        tick();
+        assertEquals(List.of("show other owner 30.0", "show viewer owner 30.0"), sortedPanels());
+    }
+
+    @Test
+    void withTheTeamOffOnlyTheNamesSeeAndNotTheTeam() {
+        ownerAndViewerOnOneTeamAndOtherOnAnother();
+        // As an older client's list, which the relay passes with the team off.
+        rules.allowedViewers(OWNER, List.of("Other"), false);
+        tick();
+        assertEquals(List.of("show other owner 30.0"), sortedPanels());
+    }
+
+    @Test
+    void withTheTeamOnAndNoNamesOnlyTheTeamSees() {
+        ownerAndViewerOnOneTeamAndOtherOnAnother();
+        rules.allowedViewers(OWNER, List.of(), true);
+        tick();
+        assertEquals(List.of("show viewer owner 30.0"), sortedPanels());
+    }
+
+    @Test
+    void withTheTeamOnTheTeamAndTheNamesSee() {
+        ownerAndViewerOnOneTeamAndOtherOnAnother();
+        rules.allowedViewers(OWNER, List.of("Other"), true);
+        tick();
+        assertEquals(List.of("show other owner 30.0", "show viewer owner 30.0"), sortedPanels());
+    }
+
+    @Test
+    void aViewerWhoLeavesTheTeamLosesThePanelOnTheNextTick() {
+        ownerAndViewerOnOneTeamAndOtherOnAnother();
+        rules.allowedViewers(OWNER, List.of(), true);
+        tick();
+        players.put(VIEWER, new Spot("overworld", 16, 64, 0, true, "Viewer", null));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
+    }
+
+    @Test
+    void theTeamAloneLetsNobodySeeWhileTheOwnerIsOnNone() {
+        rules.allowedViewers(OWNER, List.of(), true);
+        rules.state(OWNER, STATE);
+        tick();
+        assertEquals(List.of(), sent);
     }
 
     @Test
@@ -224,7 +278,7 @@ class WatchRulesTest {
     void aSpectatorOwnerIsHidden() {
         rules.state(OWNER, STATE);
         tick();
-        players.put(OWNER, new Spot("overworld", 0, 64, 0, false, "Owner"));
+        players.put(OWNER, new Spot("overworld", 0, 64, 0, false, "Owner", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0", "hide viewer owner"), panels());
     }
@@ -370,7 +424,7 @@ class WatchRulesTest {
         rules.state(OWNER, STATE);
         tick();
         assertEquals(List.of(), panels());
-        players.put(VIEWER, new Spot("overworld", 8, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 8, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0"), panels());
     }
@@ -460,16 +514,16 @@ class WatchRulesTest {
 
     @Test
     void aViewerWhoComesIntoRangeGetsEveryTileAtOnce() {
-        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer", null));
         UUID other = new UUID(0, 3);
-        players.put(other, new Spot("overworld", 1, 64, 0, true, "Other"));
+        players.put(other, new Spot("overworld", 1, 64, 0, true, "Other", null));
         rules.state(OWNER, STATE);
         tick();
         rules.tiles(OWNER, SIZE, all(1));
         freshCredit();
         rules.tiles(OWNER, SIZE, List.of(tile(4, 2)));
         sent.clear();
-        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer", null));
         tick();
         List<Tile> newest = new ArrayList<>(all(1));
         newest.set(4, tile(4, 2));
@@ -478,9 +532,9 @@ class WatchRulesTest {
 
     @Test
     void aViewerWhoseTilesAreOverLoweredLimitsWaitsForTheOwnersNextWholePicture() {
-        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 20, 64, 0, true, "Viewer", null));
         UUID other = new UUID(0, 3);
-        players.put(other, new Spot("overworld", 1, 64, 0, true, "Other"));
+        players.put(other, new Spot("overworld", 1, 64, 0, true, "Other", null));
         rules.state(OWNER, STATE);
         tick();
         assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
@@ -489,7 +543,7 @@ class WatchRulesTest {
         freshCredit();
         assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(4, 2))));
         sent.clear();
-        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0"), sent.stream().filter(line -> line.contains(" viewer ")).toList());
         freshCredit();
@@ -520,7 +574,7 @@ class WatchRulesTest {
         rules.received(VIEWER, OWNER);
         // The Owner holds this credit: an idle editor draws no new frame to answer it with.
         freshCredit();
-        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer", null));
         tick();
         rules.limits(new WatchLimits(16.0, SIZE, 16 * 1024, 4));
         tick();
@@ -528,7 +582,7 @@ class WatchRulesTest {
         List<Tile> picture = sized(creditLimits.maxBytes() / PictureTiles.COUNT);
         assertTrue(rules.tiles(OWNER, SIZE, picture));
         sent.clear();
-        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0", "tiles viewer owner 640x360 " + describe(picture)),
                 sent.stream().filter(line -> line.contains(" viewer ")).toList());
@@ -562,12 +616,12 @@ class WatchRulesTest {
         rules.state(OWNER, STATE);
         tick();
         assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
-        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer", null));
         WatchLimits lowered = new WatchLimits(16.0, SIZE, 16 * 1024, 4);
         rules.limits(lowered);
         freshCredit();
         sent.clear();
-        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0", "credit owner"), sent);
         assertEquals(lowered, creditLimits);
@@ -630,11 +684,11 @@ class WatchRulesTest {
         rules.state(OWNER, STATE);
         tick();
         tick();
-        players.put(other, new Spot("overworld", 0, 64, 8, true, "Other"));
+        players.put(other, new Spot("overworld", 0, 64, 8, true, "Other", null));
         tick();
         tick();
-        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
-        players.put(other, new Spot("overworld", 0, 64, 40, true, "Other"));
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer", null));
+        players.put(other, new Spot("overworld", 0, 64, 40, true, "Other", null));
         tick();
         tick();
         assertEquals(List.of("owner 1", "owner 2", "owner 0"), counts);
@@ -688,6 +742,18 @@ class WatchRulesTest {
     /** What was sent about the panels themselves, without credits and pictures. */
     private List<String> panels() {
         return sent.stream().filter(line -> line.startsWith("show") || line.startsWith("hide")).toList();
+    }
+
+    private List<String> sortedPanels() {
+        return panels().stream().sorted().toList();
+    }
+
+    /** Other stands near both, so only the rules keep the panel from them. */
+    private void ownerAndViewerOnOneTeamAndOtherOnAnother() {
+        players.put(OWNER, new Spot("overworld", 0, 64, 0, true, "Owner", RED_TEAM));
+        players.put(VIEWER, new Spot("overworld", 16, 64, 0, true, "Viewer", RED_TEAM));
+        players.put(new UUID(0, 3), new Spot("overworld", 1, 64, 0, true, "Other", BLUE_TEAM));
+        rules.state(OWNER, STATE);
     }
 
     private List<String> tileUpdates() {

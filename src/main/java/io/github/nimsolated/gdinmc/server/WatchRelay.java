@@ -8,6 +8,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureReceivedPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.ViewerPreferencePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowRulesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatcherCountPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedMonitorPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchedTilesPayload;
@@ -61,7 +62,11 @@ public final class WatchRelay {
     }
 
     public static void onAllowList(WatchAllowListPayload payload, IPayloadContext context) {
-        RULES.allowedViewers(context.player().getUUID(), payload.names());
+        RULES.allowedViewers(context.player().getUUID(), payload.names(), false);
+    }
+
+    public static void onAllowRules(WatchAllowRulesPayload payload, IPayloadContext context) {
+        RULES.allowedViewers(context.player().getUUID(), payload.names(), payload.team());
     }
 
     public static void onReceived(PictureReceivedPayload payload, IPayloadContext context) {
@@ -81,7 +86,7 @@ public final class WatchRelay {
             if (player.connection.hasChannel(WatchedMonitorPayload.TYPE)) {
                 // A panel would give away where a spectator or an invisible player is.
                 PLAYERS.put(player.getUUID(), new Spot(player.level(), player.getX(), player.getY(), player.getZ(),
-                        !player.isSpectator() && !player.isInvisible(), player.getGameProfile().getName()));
+                        !player.isSpectator() && !player.isInvisible(), player.getGameProfile().getName(), player.getTeam()));
             }
         }
         RULES.tick(PLAYERS, new WatchRules.Out() {
