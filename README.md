@@ -66,8 +66,16 @@ Focus and hides the Editor Monitor, so you see the world. `G` goes back into the
 monitor the game hid comes back when the game ends.
 
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
-when you leave the world or change dimension. A Play during a game restarts it. Minecraft does not draw the game's objects yet:
-issue #63 tracks the rest of milestone 4.
+when you leave the world or change dimension. A Play during a game restarts it.
+
+The game's scene starts at the block you stand on when you press Play, turned so that Godot's -Z points the way you face, to the
+nearest quarter turn. One unit in Godot is one block. Minecraft draws the game's MeshInstance3D nodes with their meshes and their
+StandardMaterial3D colours and textures. Each object takes the block light and sky light at its centre. A ShaderMaterial draws
+white, and a skinned mesh draws in its rest pose. Alpha scissor and alpha hash cut out, but other transparent materials draw
+opaque for now. Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's
+UI. CSG, MultiMesh, GridMap and sprites come next: issue #63 tracks the rest of milestone 4.
+
+Minecraft draws each Game Object on its own, so a game with thousands of objects lowers your frame rate.
 
 A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
 Minecraft: with Godot's Run Instances above 1, the other instances quit.
@@ -148,7 +156,7 @@ godot --headless --path bridge -s -d --remote-debug tcp://127.0.0.1:0 res://addo
 ```
 
 The first command runs the mod's unit tests. The other two run the Bridge's gdUnit4 tests with a Godot 4.8 editor binary. Both
-sides read the example messages in `bridge/test/protocol_examples.txt`.
+sides read the example messages in `bridge/test/protocol_examples.txt` and `bridge/test/game_protocol_examples.txt`.
 
 ### Client test run (development)
 
@@ -160,9 +168,11 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor, `F5` in Focus restarts it, `F8` stops it, leaving the world stops it,
-and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+starts a game that closes the screen and hides the monitor. It waits for the sample scene's four Game Objects and takes their
+pictures from four views. It checks that the spinning sphere's blue shows at the window's centre and that the hidden box is not
+drawn. Minecraft's pause menu holds the sphere still, and it turns again after. `F5` in Focus restarts the game, `F8` stops it and
+leaves no object, buffer or texture behind, leaving the world stops it, and `project.godot` holds no game autoload afterwards.
+Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

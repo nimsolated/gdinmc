@@ -1,16 +1,56 @@
 [gd_scene format=3]
 
+[ext_resource type="Script" path="res://sample/spin.gd" id="1_spin"]
+[ext_resource type="Script" path="res://sample/slide_once.gd" id="2_slide"]
+
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_box"]
+[sub_resource type="Gradient" id="Gradient_textured"]
+colors = PackedColorArray(1, 0.85, 0.1, 1, 0.1, 0.45, 0.95, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_textured"]
+gradient = SubResource("Gradient_textured")
+width = 64
+height = 64
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_textured"]
+albedo_texture = SubResource("GradientTexture2D_textured")
+
+[sub_resource type="SphereMesh" id="SphereMesh_spinner"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_spinner"]
+albedo_color = Color(0.15, 0.35, 0.95, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_slider"]
 albedo_color = Color(0.85, 0.35, 0.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hidden"]
+albedo_color = Color(1, 0, 1, 1)
 
 [node name="Main" type="Node3D"]
 
-[node name="Box" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, 0.866025, 0, 0.5, 0)
+[node name="TexturedBox" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0.5, -5)
 mesh = SubResource("BoxMesh_box")
-surface_material_override/0 = SubResource("StandardMaterial3D_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_textured")
+
+[node name="Spinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, -5)
+mesh = SubResource("SphereMesh_spinner")
+surface_material_override/0 = SubResource("StandardMaterial3D_spinner")
+script = ExtResource("1_spin")
+
+[node name="Slider" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 0.5, -4)
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_slider")
+script = ExtResource("2_slide")
+
+[node name="HiddenBox" type="MeshInstance3D" parent="."]
+visible = false
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -4)
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_hidden")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 4, 0)

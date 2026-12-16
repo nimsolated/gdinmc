@@ -6,8 +6,12 @@ extends Node
 ## Not @tool: the editor must never run it.
 
 const GameConnection := preload("game_connection.gd")
+const GameProtocol := preload("game_protocol.gd")
+const SceneTracker := preload("scene_tracker.gd")
 
 var _connection: GameConnection
+## Signals hold no reference to it, so this does.
+var _tracker: SceneTracker
 
 
 func _ready() -> void:
@@ -21,6 +25,7 @@ func _ready() -> void:
 		_quit("could not connect to Minecraft on port %d (error %d)" % [port, error])
 		return
 	_connection.connection_lost.connect(_quit.bind("the link to Minecraft ended"))
+	_connection.message_received.connect(_on_message)
 	# process_frame comes while Minecraft's pause suspends the tree, so a lost link still ends the game.
 	get_tree().process_frame.connect(_connection.poll)
 
@@ -29,6 +34,13 @@ func _exit_tree() -> void:
 	if _connection:
 		_connection.close()
 		_connection = null
+	_tracker = null
+
+
+## The mod reads game messages only once it has accepted the HELLO, which WELCOME says.
+func _on_message(message: Dictionary) -> void:
+	if message[&"type"] == GameProtocol.MessageType.WELCOME and _tracker == null:
+		_tracker = SceneTracker.new(get_tree(), _connection)
 
 
 ## Nobody can see or stop a headless game but through Minecraft, so without the link it must not run on.

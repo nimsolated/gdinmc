@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameObjects;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -98,7 +99,7 @@ class GameLinkTest {
         }
 
         @Override
-        public void gameStarted() {
+        public void gameStarted(GameObjects.Inbox inbox) {
             log.add("started");
         }
 
