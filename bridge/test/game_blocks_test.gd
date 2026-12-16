@@ -124,7 +124,7 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	var wall: StaticBody3D = _add(StaticBody3D.new())
 	wall.add_child(_sphere())
 	_start()
-	await _frames(3)
+	await _polls()
 	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
 	assert_int(regions.size()).is_greater(0)
 	var expected := PackedByteArray()
@@ -148,12 +148,12 @@ func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -
 	cast.target_position = Vector3(0, -12, 0)
 	cast.shape = BoxShape3D.new()
 	_start()
-	await _frames(3)
+	await _polls()
 	# The cast's radius reaches the corners of its unit box.
 	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0],
 			[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
 	ray.enabled = false
-	await _frames(6)
+	await _polls()
 	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
 
 
@@ -226,7 +226,7 @@ func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> v
 	_blocks.need_path(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5))
 	_blocks.need_path(Vector3(21, 10, 0.5), Vector3(21, -2, 0.5))
 	_blocks.need_path(Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5))
-	await _frames(3)
+	await _polls()
 	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5), 0.0],
 			[Vector3(21, 10, 0.5), Vector3(21, -2, 0.5), 0.0]]))
 
@@ -329,7 +329,8 @@ func _path_regions(paths: Array) -> PackedByteArray:
 	return bytes
 
 
-## Waits for a state poll after this frame. Physics frames do not: a slow frame runs several physics steps before one process.
+## Waits long enough for two polls. Counting physics frames is not enough: one slow frame runs several physics steps before
+## the poll's _process.
 func _polls() -> void:
 	await _seconds(2.0 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND)
 
