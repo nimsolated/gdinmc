@@ -235,6 +235,8 @@ public final class GameLink implements AutoCloseable {
                 byte type = header.get(Messages.LENGTH_BYTES);
                 if (type == GameMessages.TRANSFORMS) {
                     started.inbox.addTransforms(payload);
+                } else if (type == GameMessages.POINTS) {
+                    started.inbox.addPoints(payload);
                 } else if (type == GameMessages.BLOCK_REGIONS) {
                     started.regions.add(payload);
                 } else {

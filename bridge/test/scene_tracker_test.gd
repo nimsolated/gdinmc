@@ -12,6 +12,7 @@ const INSTANCES := GameProtocol.MessageType.INSTANCES
 const FREE := GameProtocol.MessageType.FREE
 const TRANSFORMS := GameProtocol.MessageType.TRANSFORMS
 const BODY := GameProtocol.MessageType.BODY
+const POINTS := GameProtocol.MessageType.POINTS
 ## A BODY's flags byte, after the header, its id and its mask.
 const BODY_FLAGS := 13
 
@@ -236,6 +237,72 @@ func test_an_area_and_gdinmc_s_own_bodies_are_not_sent() -> void:
 	assert_array(_connection.sent).is_empty()
 
 
+## A sphere's vertices do not come in the order of its points in the physics server, on either engine.
+func test_a_soft_body_sends_each_vertex_where_its_point_is_in_the_game_s_space() -> void:
+	var start := Transform3D(Basis(Vector3(1, 1, 0).normalized(), 0.7), Vector3(1, 2, 3))
+	var plane := PlaneMesh.new()
+	plane.subdivide_width = 3
+	plane.subdivide_depth = 3
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	var bodies: Array[SoftBody3D] = []
+	for mesh: Mesh in [plane, BoxMesh.new(), sphere]:
+		var body: SoftBody3D = auto_free(SoftBody3D.new())
+		body.mesh = mesh
+		body.transform = start
+		get_tree().root.add_child(body)
+		bodies.append(body)
+	_start()
+	for id in bodies.size():
+		var points := await _until_points(id)
+		var rest: PackedVector3Array = bodies[id].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		assert_int(points.decode_u32(GameProtocol.HEADER_BYTES + 4)).is_equal(rest.size())
+		# Gravity has moved every point by the same amount by then, more after a slow frame's catch-up steps; a vertex given
+		# another's point would be off by a good part of the mesh.
+		var fall := _point(points, 0) - start * rest[0]
+		var worst := 0.0
+		for v in rest.size():
+			worst = maxf(worst, _point(points, v).distance_to(start * rest[v] + fall))
+		assert_float(worst).is_less(0.01)
+
+
+func test_a_still_soft_body_sends_its_points_once_and_again_after_its_object() -> void:
+	var body: SoftBody3D = auto_free(SoftBody3D.new())
+	body.mesh = PlaneMesh.new()
+	# Each of its four points pinned, so it holds still.
+	body.pinned_points = PackedInt32Array([0, 1, 2, 3])
+	get_tree().root.add_child(body)
+	_start()
+	assert_bool((await _until_points(0)).is_empty()).is_false()
+	_connection.sent.clear()
+	for i in 3:
+		await get_tree().physics_frame
+	await _frames(1)
+	assert_array(_types()).not_contains([POINTS])
+	body.visible = false
+	await _frames(1)
+	# A soft body sets its own transform again as it simulates, so a TRANSFORMS may go too.
+	assert_array(_types().filter(func(type: int) -> bool: return type != TRANSFORMS)).is_equal([OBJECT, POINTS])
+
+
+func test_a_backlog_holds_points_back_until_minecraft_reads_again() -> void:
+	var body: SoftBody3D = auto_free(SoftBody3D.new())
+	body.mesh = PlaneMesh.new()
+	get_tree().root.add_child(body)
+	_start()
+	assert_bool((await _until_points(0)).is_empty()).is_false()
+	_connection.stuck = true
+	_connection.sent.clear()
+	# Falling, its points move at every step.
+	for i in 3:
+		await get_tree().physics_frame
+	await _frames(1)
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	assert_bool((await _until_points(0)).is_empty()).is_false()
+
+
 ## Frames are driven by hand for 150 ms, so the 20-a-second state poll runs at least twice inside the measured block. The
 ## peak catches an allocation freed again before the next frame; arming puts usage at the peak so any allocation raises it.
 func test_frames_that_only_move_objects_allocate_nothing() -> void:
@@ -248,6 +315,10 @@ func test_frames_that_only_move_objects_allocate_nothing() -> void:
 	sprite.texture = material.albedo_texture
 	get_tree().root.add_child(sprite)
 	get_tree().root.add_child(auto_free(CSGBox3D.new()))
+	# At the identity from the start, so it is read every hand-driven frame below, which has no physics step, as if each had one.
+	var soft_body: SoftBody3D = auto_free(SoftBody3D.new())
+	soft_body.mesh = PlaneMesh.new()
+	get_tree().root.add_child(soft_body)
 	_start()
 	_connection.keep = false
 	_tracker.flush()
@@ -325,6 +396,22 @@ func _until_sent(type: int) -> bool:
 	return false
 
 
+## Waits until a POINTS for object [param id] went and returns the first, or an empty array after half a second.
+func _until_points(id: int) -> PackedByteArray:
+	var end := Time.get_ticks_msec() + 500
+	while Time.get_ticks_msec() < end:
+		for message in _connection.sent:
+			if message[4] == POINTS and message.decode_u32(GameProtocol.HEADER_BYTES) == id:
+				return message
+		await get_tree().process_frame
+	return PackedByteArray()
+
+
+func _point(points: PackedByteArray, vertex: int) -> Vector3:
+	var at := GameProtocol.POINTS_FIRST_BYTE + vertex * 12
+	return Vector3(points.decode_float(at), points.decode_float(at + 4), points.decode_float(at + 8))
+
+
 func _frames(count: int) -> void:
 	for i in count:
 		await get_tree().process_frame
@@ -338,6 +425,7 @@ func _move_for(ids: PackedInt32Array, usec: int) -> int:
 	while Time.get_ticks_usec() < end:
 		for id in ids:
 			_tracker.mark_moved(id)
+		_tracker._points_frame = -1
 		_tracker.flush()
 		if OS.get_static_memory_usage() != usage:
 			changed += 1

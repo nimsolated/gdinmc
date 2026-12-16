@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
-const GAME_PROTOCOL_VERSION := 2
+const GAME_PROTOCOL_VERSION := 3
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
@@ -12,6 +12,8 @@ const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
 ## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
 const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 42
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
+## A POINTS message's first point starts here, after its object id and its count. Each point is x, y, z as f32.
+const POINTS_FIRST_BYTE := HEADER_BYTES + 8
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
 const REGION_BYTES := 6 * 4
 ## A box of a block shape is min x, y, z then max x, y, z, as f32.
@@ -35,6 +37,7 @@ enum MessageType {
 	TRANSFORMS = 9,
 	BLOCK_REGIONS = 10,
 	BODY = 11,
+	POINTS = 12,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
@@ -243,6 +246,16 @@ static func write_transform(bytes: PackedByteArray, index: int, id: int, transfo
 	bytes.encode_float(at + 40, transform.origin.x)
 	bytes.encode_float(at + 44, transform.origin.y)
 	bytes.encode_float(at + 48, transform.origin.z)
+
+
+## Makes [param bytes] a whole POINTS message for object [param id] with room for [param count] points, x, y, z each from
+## [constant POINTS_FIRST_BYTE] on, in the game's space. Allocates nothing once [param bytes] has had this size.
+static func begin_points(bytes: PackedByteArray, id: int, count: int) -> void:
+	bytes.resize(POINTS_FIRST_BYTE + count * 12)
+	bytes.encode_u32(0, bytes.size() - 4)
+	bytes[4] = MessageType.POINTS
+	bytes.encode_u32(HEADER_BYTES, id)
+	bytes.encode_u32(HEADER_BYTES + 4, count)
 
 
 ## Region [param index] of a BLOCK_REGIONS message in [param bytes], which grows to hold it. [param region] holds whole cells.

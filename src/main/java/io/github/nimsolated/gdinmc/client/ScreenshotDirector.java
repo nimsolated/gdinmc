@@ -57,9 +57,11 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 43 Game Objects. It takes pictures of the billboard sprites from four views, then moves the player beside and above
+ * the sample's 44 Game Objects. It takes pictures of the billboard sprites from four views, then moves the player beside and above
  * them: the Enabled one shows its colour from the side and from above, the Y-billboard from the side but not from straight above,
- * and the plain sprite not from the side. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's
+ * and the plain sprite not from the side. Then it takes pictures of the pinned cloth, a SoftBody3D, once it has hung for seconds,
+ * and looks at it: a point below its pin line shows its colour, and the middle of where it would lie flat does not. F8 in Focus
+ * stops the game and leaves no object, buffer or texture behind, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
  * normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the
  * input calls and the picture taking they use, are in the git history of this file and come back when that work changes.
@@ -84,7 +86,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 43;
+    private static final int SAMPLE_OBJECTS = 44;
     /** Where main.tscn puts its sprites' centres, in the game's units: the plain yellow one and the two billboards. */
     private static final double[] SPRITE = {-2, 3, -9};
     private static final double[] BILLBOARD = {-5, 1.5, -6.5};
@@ -92,6 +94,10 @@ public final class ScreenshotDirector {
     private static final float YELLOW = 60;
     private static final float MAGENTA = 300;
     private static final float ORANGE = 30;
+    /** Where main.tscn's cloth hangs, half way down from its pinned edge, and the middle of where it would lie flat, unpinned. */
+    private static final double[] CLOTH_HANGING = {2, 2.4, -7.6};
+    private static final double[] CLOTH_FLAT = {2, 3, -7};
+    private static final float PINK = 330;
     /** How far from a sprite's hue its centre pixel may be and still be its colour. */
     private static final float HUE_SPREAD = 25;
     /**
@@ -104,6 +110,10 @@ public final class ScreenshotDirector {
             new Look("the Y-billboard from the side", new double[] {9, 0, -6.5}, Y_BILLBOARD, ORANGE, true),
             new Look("the Y-billboard from straight above", new double[] {5, 4, -6.5}, Y_BILLBOARD, ORANGE, false),
             new Look("the plain sprite from the side", new double[] {-4.3, 0, -9}, SPRITE, YELLOW, false));
+    /** The cloth from in front and below, and where it would lie flat from the side, past its pinned edge and over the ground. */
+    private static final List<Look> SOFT_BODY_LOOKS = List.of(
+            new Look("the cloth below its pin line", new double[] {3, 0, -4}, CLOTH_HANGING, PINK, true),
+            new Look("the middle of where the cloth would lie flat", new double[] {5, 4, -7}, CLOTH_FLAT, PINK, false));
 
     private record View(String shot, CameraType camera, float pitch) {
     }
@@ -122,8 +132,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_BILLBOARD_PICTURES, MOVING_TO_A_SPRITE,
-        LOOKING_AT_A_SPRITE, RETURNING, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_BILLBOARD_PICTURES, MOVING_TO_A_SPOT,
+        LOOKING_FROM_A_SPOT, RETURNING, TAKING_THE_SOFT_BODY_PICTURES, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -136,8 +146,10 @@ public final class ScreenshotDirector {
     private static float yaw = START_YAW;
     private static float pitch;
     private static int view;
+    /** The looks the player is taking, and which of them. */
+    private static List<Look> looks = BILLBOARD_LOOKS;
     private static int look;
-    /** Where the player stood before the billboard checks moved it. */
+    /** Where the player stood before the looks moved it. */
     private static Vec3 start = Vec3.ZERO;
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
@@ -245,50 +257,33 @@ public final class ScreenshotDirector {
                     enter(Phase.TAKING_THE_BILLBOARD_PICTURES);
                 }
             }
-            case TAKING_THE_BILLBOARD_PICTURES -> {
-                // [P] The pictures' topic is a placeholder the owner has not given.
-                List<View> views = views("billboard");
-                camera = views.get(view).camera();
-                pitch = views.get(view).pitch();
-                if (!shotSaved(views.get(view).shot())) {
-                    return;
-                }
-                if (++view < views.size()) {
-                    enter(Phase.TAKING_THE_BILLBOARD_PICTURES);
-                    return;
-                }
-                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
-                minecraft.options.hideGui = true;
-                camera = CameraType.FIRST_PERSON;
-                start = minecraft.player.position();
-                look = 0;
-                moveTo(minecraft, worldPoint(BILLBOARD_LOOKS.get(look).feet()));
-                enter(Phase.MOVING_TO_A_SPRITE);
-            }
-            case MOVING_TO_A_SPRITE -> {
-                // Flying holds the player still at the spots above the sprites; Minecraft lands it again at the spots on the ground.
+            // [P] The pictures' topics are placeholders the owner has not given.
+            case TAKING_THE_BILLBOARD_PICTURES -> takePictures(minecraft, "billboard", BILLBOARD_LOOKS);
+            case TAKING_THE_SOFT_BODY_PICTURES -> takePictures(minecraft, "soft_body", SOFT_BODY_LOOKS);
+            case MOVING_TO_A_SPOT -> {
+                // Flying holds the player still at the spots in the air; Minecraft lands it again at the spots on the ground.
                 minecraft.player.getAbilities().flying = true;
-                Look next = BILLBOARD_LOOKS.get(look);
+                Look next = looks.get(look);
                 if (waitUntil(arrived(minecraft, worldPoint(next.feet())), "the player to reach the spot to see " + next.what())) {
                     lookAt(minecraft, worldPoint(next.target()));
-                    enter(Phase.LOOKING_AT_A_SPRITE);
+                    enter(Phase.LOOKING_FROM_A_SPOT);
                 }
             }
-            case LOOKING_AT_A_SPRITE -> {
+            case LOOKING_FROM_A_SPOT -> {
                 minecraft.player.getAbilities().flying = true;
                 if (!pixelRead()) {
                     return;
                 }
-                Look seen = BILLBOARD_LOOKS.get(look);
+                Look seen = looks.get(look);
                 float hue = hue(centrePixel);
                 if ((Math.abs(hue - seen.hue()) <= HUE_SPREAD) != seen.shows()) {
                     throw failed("The centre of %s should %sbe its hue %.0f, but it is %08x, hue %.0f".formatted(seen.what(),
                             seen.shows() ? "" : "not ", seen.hue(), centrePixel, hue));
                 }
                 LOGGER.info("[screenshots] The centre of {} is {}, hue {}", seen.what(), "%08x".formatted(centrePixel), hue);
-                if (++look < BILLBOARD_LOOKS.size()) {
-                    moveTo(minecraft, worldPoint(BILLBOARD_LOOKS.get(look).feet()));
-                    enter(Phase.MOVING_TO_A_SPRITE);
+                if (++look < looks.size()) {
+                    moveTo(minecraft, worldPoint(looks.get(look).feet()));
+                    enter(Phase.MOVING_TO_A_SPOT);
                 } else {
                     moveTo(minecraft, start);
                     enter(Phase.RETURNING);
@@ -300,8 +295,14 @@ public final class ScreenshotDirector {
                     minecraft.options.hideGui = false;
                     yaw = START_YAW;
                     pitch = 0f;
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                    if (looks == BILLBOARD_LOOKS) {
+                        // The cloth has hung for seconds by now.
+                        view = 0;
+                        enter(Phase.TAKING_THE_SOFT_BODY_PICTURES);
+                    } else {
+                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                        enter(Phase.FOCUS_TO_STOP);
+                    }
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -378,6 +379,31 @@ public final class ScreenshotDirector {
             }
             pendingPixel = false;
         }
+    }
+
+    /**
+     * Takes the pictures of {@code topic}, one a phase from each of its views, then sends the player to the first of {@code then}
+     * from where it stands.
+     */
+    private static void takePictures(Minecraft minecraft, String topic, List<Look> then) {
+        List<View> views = views(topic);
+        camera = views.get(view).camera();
+        pitch = views.get(view).pitch();
+        if (!shotSaved(views.get(view).shot())) {
+            return;
+        }
+        if (++view < views.size()) {
+            enter(phase);
+            return;
+        }
+        // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+        minecraft.options.hideGui = true;
+        camera = CameraType.FIRST_PERSON;
+        start = minecraft.player.position();
+        looks = then;
+        look = 0;
+        moveTo(minecraft, worldPoint(looks.get(look).feet()));
+        enter(Phase.MOVING_TO_A_SPOT);
     }
 
     /** Asks for a picture once the phase has settled, and tells when it is saved. */

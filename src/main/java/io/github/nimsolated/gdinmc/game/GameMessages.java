@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 2;
+    public static final int GAME_PROTOCOL_VERSION = 3;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -30,6 +30,7 @@ public final class GameMessages {
     public static final byte TRANSFORMS = 9;
     public static final byte BLOCK_REGIONS = 10;
     public static final byte BODY = 11;
+    public static final byte POINTS = 12;
 
     // Mod to game.
     public static final byte WELCOME = 101;
@@ -108,7 +109,7 @@ public final class GameMessages {
     public record Hello(int protocolVersion, String token) {
     }
 
-    /** A message the reader queues for the render thread. TRANSFORMS is not one: it goes straight into a batch. */
+    /** A message the reader queues for the render thread. TRANSFORMS and POINTS are not: they go straight into a batch. */
     public sealed interface Message permits Mesh, Texture, Material, GameObject, Sprite, Instances, Free, Body {
     }
 
@@ -242,6 +243,32 @@ public final class GameMessages {
             for (int i = 0; i < TRANSFORM_FLOATS; i++) {
                 values[value + i] = payload.getFloat();
             }
+        }
+    }
+
+    /**
+     * Reads a POINTS payload's object id, leaving the payload at its count for {@link #pointCount}. A POINTS holds where each vertex
+     * of the object's mesh's first surface is, in the game's space, in the surface's vertex order.
+     */
+    public static int pointsObject(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        need(payload, 8, "POINTS");
+        return id(payload, "object");
+    }
+
+    /** Checks the rest of a POINTS payload and returns its point count, leaving the payload at the first point. */
+    public static int pointCount(ByteBuffer payload) throws ProtocolException {
+        long count = Integer.toUnsignedLong(payload.getInt());
+        if (count * 3 * Float.BYTES != payload.remaining()) {
+            throw new ProtocolException("The game's POINTS count does not match its bytes");
+        }
+        return (int) count;
+    }
+
+    /** Reads the points after {@link #pointCount} into {@code xyz}, x, y, z each, allocating nothing. */
+    public static void decodePoints(ByteBuffer payload, int count, float[] xyz) {
+        for (int i = 0; i < count * 3; i++) {
+            xyz[i] = payload.getFloat();
         }
     }
 

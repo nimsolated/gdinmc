@@ -192,6 +192,16 @@ size = Vector3(1, 2, 1)
 transparency = 1
 albedo_color = Color(0.3, 0.85, 1, 0.4)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cloth"]
+cull_mode = 2
+albedo_color = Color(1, 0.2, 0.6, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_cloth"]
+material = SubResource("StandardMaterial3D_cloth")
+size = Vector2(1.2, 1.2)
+subdivide_width = 7
+subdivide_depth = 7
+
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_blended"]
 transparency = 1
 albedo_color = Color(1, 0, 0, 0.98)
@@ -305,6 +315,12 @@ surface_material_override/0 = SubResource("StandardMaterial3D_behind")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 2.5, -9)
 mesh = SubResource("BoxMesh_box")
 material_override = SubResource("ShaderMaterial_green")
+
+[node name="Cloth" type="SoftBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, -7)
+mesh = SubResource("PlaneMesh_cloth")
+damping_coefficient = 0.1
+pinned_points = PackedInt32Array(72, 73, 74, 75, 76, 77, 78, 79, 80)
 
 [node name="BlendedBox" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.5, 1.5, 2.5)
