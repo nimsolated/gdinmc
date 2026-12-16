@@ -165,6 +165,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
+change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
+its current picture again for it, so the Viewers of an idle editor still get it. A
 small byte limit with a large size lowers the picture's quality, and near 16 KB a tile of a 640x360 picture may not fit at all, so
 Viewers then see no new picture.
 
@@ -203,16 +205,12 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then it checks the game link: with the Editor Monitor out, `F5` in the editor
-starts a game that closes the screen and hides the monitor. It waits for the sample scene's 34 Game Objects, bodies among them,
-with a mesh, a CSG shape, a MultiMesh, a GridMap and two sprites, and takes their pictures from four views. It checks the window's
-centre: the spinning sphere's blue, no hidden box, a green box through a half-transparent red one, a sprite's yellow centre and
-the sky through its transparent corner, and a box with a ShaderMaterial in white. Minecraft's pause menu holds the sphere still,
-and it turns again after. `F5` in Focus restarts the game, `F8` stops it and leaves no object, buffer or texture behind, leaving
-the world stops it, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the
-screen reports a normal close, and closes the game.
+until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
+run waits for the sample scene's 34 Game Objects. `F8` in Focus stops it and leaves no object, buffer or texture behind, and
+`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1, 2 and 3 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
@@ -224,13 +222,14 @@ Watching's state on the integrated server through `J`, `H`, the swing and Focus,
 as a JPEG within 32 KB, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching
 payload through its codec. After them: the half-size picture at rest, the Focus frame on a second player's panel, hiding other
 players' monitors, the allow list, the Watching sign in the HUD and in Focus, the server's lowered picture limits, and the picture's
-tiles on a second player's panel. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+tiles on a second player's panel. Milestone 4's: pictures of every kind of Game Object from four views, the window's centre on
+a sphere, a hidden box, a half-transparent box, a sprite and a box with a ShaderMaterial, Minecraft's pause holding the game
+still, `F5` in Focus restarting the game, and leaving the world stopping it. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
 
-The Bridge's test probe, loaded only in this run, reports what reached the editor. On Windows the probe only tells the Bridge
-that Godot captures the mouse, because a real capture would take your pointer. CI captures for real.
+The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 
 The pictures go to `runs/shots/screenshots/` and Godot's output to `runs/shots/gdinmc/godot.log`. The run opens a game window
 and a Godot window for well under a minute, and it is silent. Nothing in it happens unless the game is started with
