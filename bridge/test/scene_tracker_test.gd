@@ -131,12 +131,13 @@ func test_a_csg_tree_is_one_object_that_takes_its_mesh_once_built() -> void:
 	assert_bool(await _until_sent(BODY)).is_true()
 
 
-func test_a_frame_shown_before_sends_only_its_sprite() -> void:
+func test_a_frame_shown_before_sends_only_its_sprite_and_a_new_billboard_mode_sends_it_again() -> void:
 	var frames := SpriteFrames.new()
 	frames.add_frame(&"default", _gradient(8, 8))
 	frames.add_frame(&"default", _gradient(16, 8))
 	var sprite: AnimatedSprite3D = auto_free(AnimatedSprite3D.new())
 	sprite.sprite_frames = frames
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	get_tree().root.add_child(sprite)
 	_start()
 	await _frames(3)
@@ -147,7 +148,12 @@ func test_a_frame_shown_before_sends_only_its_sprite() -> void:
 	_connection.sent.clear()
 	sprite.frame = 1
 	assert_array(_types()).is_equal([SPRITE])
-	assert_int(_connection.sent[0].size()).is_equal(46)
+	assert_int(_connection.sent[0].size()).is_equal(47)
+	_connection.sent.clear()
+	# A sprite's billboard mode changes with no signal, so the state poll finds it.
+	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	assert_bool(await _until_sent(SPRITE)).is_true()
+	assert_int(_last(SPRITE)[46]).is_equal(BaseMaterial3D.BILLBOARD_FIXED_Y)
 
 
 func test_a_multimesh_sends_its_instances_and_again_when_its_buffer_changes() -> void:

@@ -53,6 +53,8 @@ public final class GameObjects {
     /** Render thread only, as the whole store is. */
     private final float[] scratch = new float[GameMessages.TRANSFORM_FLOATS];
     private final double[] instanceBox = new double[6];
+    /** A billboard sprite's transform this frame, turned to the camera. */
+    private final float[] facing = new float[GameMessages.TRANSFORM_FLOATS];
 
     /** One past the highest id an object could have. */
     public int capacity() {
@@ -134,10 +136,23 @@ public final class GameObjects {
     }
 
     /**
-     * Fills {@code out} with the transform, in the game's space, that places what the object draws: a sprite's quad, instance
-     * {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh.
+     * Fills {@code out} with the transform, in the game's space, that places what the object draws: a sprite's quad, turned to the
+     * camera when it is a billboard, instance {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh.
+     * {@code camera} is the camera's right, up and back in the game's space, 9 floats.
      */
-    public void placement(int id, int instance, float[] out) {
+    public void placement(int id, int instance, float[] camera, float[] out) {
+        Sprite sprite = sprites[id];
+        if (sprite != null && sprite.billboard() != GameMessages.BILLBOARD_DISABLED) {
+            int t = id * GameMessages.TRANSFORM_FLOATS;
+            billboard(sprite.billboard(), camera, transforms, t, facing);
+            compose(facing, 0, quads, t, out);
+        } else {
+            placement(id, instance, out);
+        }
+    }
+
+    /** {@link #placement(int, int, float[], float[])} without the camera: a billboard sprite's quad as its node holds it. */
+    private void placement(int id, int instance, float[] out) {
         int t = id * GameMessages.TRANSFORM_FLOATS;
         Instances own = instances[id];
         if (sprites[id] != null) {
@@ -154,8 +169,13 @@ public final class GameObjects {
      * must draw.
      */
     public void bounds(int id, int instance, double[] box) {
+        Sprite sprite = sprites[id];
+        if (sprite != null && sprite.billboard() != GameMessages.BILLBOARD_DISABLED) {
+            billboardBox(id * GameMessages.TRANSFORM_FLOATS, box);
+            return;
+        }
         placement(id, instance, scratch);
-        if (sprites[id] != null) {
+        if (sprite != null) {
             transformBox(scratch, UNIT_QUAD, 0, box);
         } else {
             transformBox(scratch, meshBounds, mesh[id] * 6, box);
@@ -271,6 +291,71 @@ public final class GameObjects {
         out[at] = axis == 0 ? 0 : u;
         out[at + 1] = axis == 1 ? 0 : v;
         out[at + 2] = axis == 2 ? 0 : axis == 1 ? -v : -u;
+    }
+
+    /**
+     * Fills {@code out} with the transform Godot draws a billboard sprite with, its node's transform at {@code transform[at]}: the
+     * node's origin, and for {@link GameMessages#BILLBOARD_ENABLED} the camera's right, up and back, for
+     * {@link GameMessages#BILLBOARD_FIXED_Y} the level right, the world's up and the level back. Each column keeps the length of the
+     * node's, as Godot keeps a sprite's scale. {@code camera} is the camera's right, up and back, 9 floats.
+     */
+    static void billboard(int mode, float[] camera, float[] transform, int at, float[] out) {
+        if (mode == GameMessages.BILLBOARD_ENABLED) {
+            System.arraycopy(camera, 0, out, 0, 9);
+        } else {
+            // Godot's normalize(cross(up, back)), which has no length looking straight up or down; the level right is its limit there.
+            float x = camera[8];
+            float z = -camera[6];
+            if (x * x + z * z < 1e-12f) {
+                x = camera[0];
+                z = camera[2];
+            }
+            float length = (float) Math.sqrt(x * x + z * z);
+            out[0] = x / length;
+            out[1] = 0;
+            out[2] = z / length;
+            out[3] = 0;
+            out[4] = 1;
+            out[5] = 0;
+            // cross(right, up): Godot's back for a camera that does not roll, as vanilla Minecraft's never does.
+            out[6] = -out[2];
+            out[7] = 0;
+            out[8] = out[0];
+        }
+        for (int column = 0; column < 3; column++) {
+            float scale = columnLength(transform, at, column);
+            for (int row = 0; row < 3; row++) {
+                out[column * 3 + row] *= scale;
+            }
+        }
+        System.arraycopy(transform, at + 9, out, 9, 3);
+    }
+
+    /**
+     * Fills {@code box} with the cube round a billboard's origin that holds its quad however the camera turns it: as far out as the
+     * quad's farthest corner, its node's scale applied.
+     */
+    private void billboardBox(int t, double[] box) {
+        double reach = 0;
+        for (int corner = 0; corner < 4; corner++) {
+            double squared = 0;
+            for (int k = 0; k < 3; k++) {
+                double c = quads[t + 9 + k] + (corner & 1) * quads[t + k] + (corner >> 1) * quads[t + 3 + k];
+                c *= columnLength(transforms, t, k);
+                squared += c * c;
+            }
+            reach = Math.max(reach, squared);
+        }
+        reach = Math.sqrt(reach);
+        for (int i = 0; i < 3; i++) {
+            box[i] = transforms[t + 9 + i] - reach;
+            box[3 + i] = transforms[t + 9 + i] + reach;
+        }
+    }
+
+    private static float columnLength(float[] transform, int at, int column) {
+        int c = at + column * 3;
+        return (float) Math.sqrt(transform[c] * transform[c] + transform[c + 1] * transform[c + 1] + transform[c + 2] * transform[c + 2]);
     }
 
     /** {@code out} is {@code outer} after {@code inner}: inner's basis and origin carried by outer. */

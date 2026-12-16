@@ -52,8 +52,8 @@ class GameMessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(1, "abc123"))));
-        assertEquals(new Hello(1, "abc123"), GameMessages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(2, "abc123"))));
+        assertEquals(new Hello(2, "abc123"), GameMessages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -123,6 +123,7 @@ class GameMessagesTest {
         assertEquals(2, sprite.axis());
         assertArrayEquals(new float[] {-0.5f, -0.25f, 1, 0.5f}, sprite.rect());
         assertArrayEquals(new float[] {-0.5f, 1, 1, 0}, sprite.uv());
+        assertEquals(GameMessages.BILLBOARD_ENABLED, sprite.billboard());
     }
 
     @Test
@@ -150,10 +151,13 @@ class GameMessagesTest {
     }
 
     @Test
-    void aSpriteOffItsThreeAxesAndInstancesShortOfTheirCountAreRefused() {
+    void aSpriteOffItsThreeAxesOrBillboardModesAndInstancesShortOfTheirCountAreRefused() {
         ByteBuffer sprite = copy("sprite");
         sprite.put(8, (byte) 3);
         assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.SPRITE, sprite));
+        ByteBuffer billboard = copy("sprite");
+        billboard.put(billboard.limit() - 1, (byte) 3);
+        assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.SPRITE, billboard));
         ByteBuffer instances = copy("instances");
         assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.INSTANCES, instances.limit(instances.limit() - 4)));
     }

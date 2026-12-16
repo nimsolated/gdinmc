@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 1;
+    public static final int GAME_PROTOCOL_VERSION = 2;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -75,6 +75,11 @@ public final class GameMessages {
     public static final int VERTEX_COLOUR = 4;
     public static final int UNSHADED = 8;
 
+    // SPRITE billboard modes, Godot's BillboardMode numbers.
+    public static final int BILLBOARD_DISABLED = 0;
+    public static final int BILLBOARD_ENABLED = 1;
+    public static final int BILLBOARD_FIXED_Y = 2;
+
     // INSTANCES flags: what follows each transform in Godot's MultiMesh buffer.
     public static final int INSTANCE_COLOURS = 1;
     public static final int INSTANCE_CUSTOM_DATA = 2;
@@ -97,7 +102,7 @@ public final class GameMessages {
     private static final int SHAPE_HEADER_BYTES = 1 + TRANSFORM_FLOATS * Float.BYTES + 4;
     private static final int TRANSFORM_ENTRY_BYTES = 4 + TRANSFORM_FLOATS * Float.BYTES;
     private static final int MATERIAL_BYTES = 4 + 16 + 4 + 1 + 4 + 1 + 1 + 16;
-    private static final int SPRITE_BYTES = 4 + 4 + 1 + 16 + 16;
+    private static final int SPRITE_BYTES = 4 + 4 + 1 + 16 + 16 + 1;
 
     /** The game proves with the session token that GDinMC's editor started it. */
     public record Hello(int protocolVersion, String token) {
@@ -138,8 +143,9 @@ public final class GameMessages {
      * A sprite object's frame. Texture is -1 for none, which draws nothing. Axis is Godot's Vector3.Axis the quad faces along. Rect
      * is the quad's x, y, width and height on that axis's plane in the sprite's own space, as Godot's SpriteBase3D lays it out; uv
      * puts the frame on the quad as {@link Material#uv()} does, the quad's UVs running from (0, 1) at its first corner to (1, 0).
+     * Billboard is {@link #BILLBOARD_DISABLED}, {@link #BILLBOARD_ENABLED} or {@link #BILLBOARD_FIXED_Y}.
      */
-    public record Sprite(int id, int texture, int axis, float[] rect, float[] uv) implements Message {
+    public record Sprite(int id, int texture, int axis, float[] rect, float[] uv, int billboard) implements Message {
     }
 
     /** A MultiMesh object's instances: {@link #TRANSFORM_FLOATS} each in the same order, and r, g, b, a each or none. */
@@ -403,7 +409,13 @@ public final class GameMessages {
         if (axis > 2) {
             throw new ProtocolException("The game's sprite %d faces along axis %d".formatted(id, axis));
         }
-        return new Sprite(id, texture, axis, floats(payload, 4), floats(payload, 4));
+        float[] rect = floats(payload, 4);
+        float[] uv = floats(payload, 4);
+        int billboard = Byte.toUnsignedInt(payload.get());
+        if (billboard > BILLBOARD_FIXED_Y) {
+            throw new ProtocolException("The game's sprite %d has billboard mode %d".formatted(id, billboard));
+        }
+        return new Sprite(id, texture, axis, rect, uv, billboard);
     }
 
     private static Instances decodeInstances(ByteBuffer payload) throws ProtocolException {

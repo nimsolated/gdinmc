@@ -28,6 +28,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.Consumer;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -48,6 +49,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -116,6 +118,9 @@ public final class GameObjectRenderer {
     private static final FrustumIntersection FRUSTUM = new FrustumIntersection();
     private static final double[] BOX = new double[6];
     private static final float[] FLOATS = new float[16];
+    /** This frame's camera right, up and back in the game's space, as Godot's camera basis holds them, for billboard sprites. */
+    private static final float[] CAMERA = new float[9];
+    private static final double[] DIRECTION = new double[3];
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     /**
      * This frame's blended surfaces, each as its distance's bits above its index in the arrays after, so one sort of plain longs
@@ -256,6 +261,7 @@ public final class GameObjectRenderer {
         }
         Vec3 camera = event.getCamera().getPosition();
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
+        cameraInGame(event.getCamera());
         began = false;
         blends = 0;
         for (int id = 0; id < OBJECTS.capacity(); id++) {
@@ -275,6 +281,23 @@ public final class GameObjectRenderer {
         }
         if (began) {
             end(shader);
+        }
+    }
+
+    /** Turns Minecraft's camera directions into the game's {@link #CAMERA}: its left and look are Godot's right and back reversed. */
+    private static void cameraInGame(Camera view) {
+        cameraColumn(view.getLeftVector(), -1, 0);
+        cameraColumn(view.getUpVector(), 1, 3);
+        cameraColumn(view.getLookVector(), -1, 6);
+    }
+
+    private static void cameraColumn(Vector3f direction, float sign, int at) {
+        DIRECTION[0] = sign * direction.x();
+        DIRECTION[1] = sign * direction.y();
+        DIRECTION[2] = sign * direction.z();
+        placement.turnToGame(DIRECTION);
+        for (int i = 0; i < 3; i++) {
+            CAMERA[at + i] = (float) DIRECTION[i];
         }
     }
 
@@ -368,7 +391,7 @@ public final class GameObjectRenderer {
 
     /** Sets the uniforms that place an object, or one of its instances, and light it. */
     private static void place(int id, int instance, Vec3 camera) {
-        OBJECTS.placement(id, instance, FLOATS);
+        OBJECTS.placement(id, instance, CAMERA, FLOATS);
         MODEL.set(PLACE).setTranslation((float) (originX - camera.x), (float) (originY - camera.y), (float) (originZ - camera.z));
         MODEL.mul(OBJECT.set(FLOATS[0], FLOATS[1], FLOATS[2], 0f, FLOATS[3], FLOATS[4], FLOATS[5], 0f, FLOATS[6], FLOATS[7], FLOATS[8], 0f,
                 FLOATS[9], FLOATS[10], FLOATS[11], 1f));
