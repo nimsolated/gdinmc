@@ -11,14 +11,14 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The world's blocks as the running game knows them (ADR 0006): the cells inside the regions the game asks for, each with the
- * collision shape it was last sent. {@link #scan} reads every cell of the regions once a tick and keeps what changed since the last
- * scan for the caller to send, so placed and broken blocks, chunk loads and chunk unloads all take the one path. A cell whose shape is
- * the same object as last time is unchanged and costs nothing. Shapes go to the game once each, interned by their box list. Main
- * thread only, but for {@link Regions}.
+ * collision shape it was last sent. {@link #scan} reads only what can have changed since the last scan: the cells marked dirty by
+ * block changes, the cells a region newly covers, and the few whose block changes shape by itself, and keeps what changed for the
+ * caller to send. A chunk load or unload marks every cell. A cell whose shape is the same object as last time is unchanged and costs
+ * nothing. Shapes go to the game once each, interned by their box list. Main thread only, but for {@link Regions}.
  */
 public final class BlockCells {
 
-    /** shortcut: every tick reads every cell of the regions, up to this many; move to block change hooks if a profile shows the scan. */
+    /** The most cells the regions cover: whole regions while they fit, the first that does not cut to whole x slices, none after. */
     public static final int MAX_BLOCK_CELLS = 32768;
 
     /** Reads the world, in the world's block coordinates. */
@@ -29,6 +29,9 @@ public final class BlockCells {
         /** The collision shape at x, y, z of the column, compared by identity; null for none. */
         @Nullable Object shape(int x, int y, int z);
 
+        /** Whether the block {@link #shape} last read can change its shape with no block change, as a moving piston does. */
+        boolean volatileShape();
+
         /** The boxes of a shape, min x, y, z then max x, y, z each, in its block's space, where the block is 0 to 1. */
         double[] boxes(Object shape);
     }
@@ -36,15 +39,30 @@ public final class BlockCells {
     private final Placement placement;
     /** The cells holding a block, by position. {@link #probe} looks a position up without allocating. */
     private final Map<Cell, Cell> kept = new HashMap<>();
-    /** The same cells in a list, so the scan's sweep walks them without an iterator. */
+    /** The same cells in a list, so a sweep walks them without an iterator. */
     private final List<Cell> keptList = new ArrayList<>();
     private final Cell probe = new Cell();
     private final Map<BoxList, Integer> shapeIds = new HashMap<>();
     /** Per shape id, its boxes in its cell's space on the game's axes. */
     private final List<double[]> shapes = new ArrayList<>();
     private final double[] region = new double[6];
+    /** The game's regions as last taken, in the game's cells, and whether the next scan has yet to see them. */
     private int[] regions = new int[0];
     private int regionCount;
+    private boolean regionsMoved;
+    /** The regions as the world's block boxes, min x, y, z then max x, y, z each, cut to the cap; then the same before they moved. */
+    private int[] boxes = new int[0];
+    private int boxCount;
+    private int[] oldBoxes = new int[0];
+    private int oldBoxCount;
+    private boolean cut;
+    /** The world's blocks changed since the last scan, x, y, z each; past {@link #MAX_BLOCK_CELLS} of them, every cell is. */
+    private int[] dirty = new int[3 * 64];
+    private int dirtyCount;
+    private boolean allDirty;
+    /** Cells read while their block could change shape by itself, x, y, z each, read again every scan until it cannot. */
+    private int[] volatiles = new int[3 * 8];
+    private int volatileCount;
     /** Per change since the scan began: the game's cell x, y, z and its shape id or {@link GameMessages#NO_BLOCK}. */
     private int[] changes = new int[64];
     private int changeCount;
@@ -66,48 +84,85 @@ public final class BlockCells {
             System.arraycopy(latest.boxes, 0, regions, 0, latest.count * GameMessages.REGION_INTS);
             regionCount = latest.count;
             latest.fresh = false;
+            regionsMoved = true;
         }
     }
 
+    /** Notes that the world's block at x, y, z changed, for the next scan to read if a region covers it. */
+    public void markDirty(int x, int y, int z) {
+        if (allDirty) {
+            return;
+        }
+        if (dirtyCount == MAX_BLOCK_CELLS) {
+            markAllDirty();
+            return;
+        }
+        if (dirty.length < (dirtyCount + 1) * 3) {
+            dirty = Arrays.copyOf(dirty, dirty.length * 2);
+        }
+        dirty[dirtyCount * 3] = x;
+        dirty[dirtyCount * 3 + 1] = y;
+        dirty[dirtyCount * 3 + 2] = z;
+        dirtyCount++;
+    }
+
+    /** Has the next scan read every cell of the regions, as after a chunk load or unload. */
+    public void markAllDirty() {
+        allDirty = true;
+        dirtyCount = 0;
+    }
+
     /**
-     * Reads every cell of the regions and notes what changed since the last scan; a cell that left every region is removed. Returns
-     * false when it stopped at {@link #MAX_BLOCK_CELLS}, which leaves the cells past it out.
+     * Reads the cells that can have changed since the last scan and notes what did; a cell that left every region is removed. Returns
+     * false while the regions cover more than {@link #MAX_BLOCK_CELLS}, which leaves the cells past the cut out.
      */
     public boolean scan(Reader reader) {
         scans++;
         changeCount = 0;
-        int read = 0;
-        for (int r = 0; r < regionCount; r++) {
-            int at = r * GameMessages.REGION_INTS;
-            for (int i = 0; i < 6; i++) {
-                region[i] = regions[at + i];
+        boolean moved = regionsMoved;
+        if (moved) {
+            regionsMoved = false;
+            cutRegions();
+        }
+        // First, so a cell the reads below add is not read twice.
+        readVolatiles(reader);
+        if (allDirty) {
+            allDirty = false;
+            for (int r = 0; r < boxCount; r++) {
+                int at = r * 6;
+                readBox(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5], r, false, reader);
             }
-            placement.boxToWorld(region);
-            int x0 = (int) region[0];
-            int y0 = (int) region[1];
-            int z0 = (int) region[2];
-            int x1 = (int) region[3];
-            int y1 = (int) region[4];
-            int z1 = (int) region[5];
-            // An empty axis would loop the other two without reading a cell, so past the cap.
-            if (x0 >= x1 || y0 >= y1 || z0 >= z1) {
-                continue;
-            }
-            for (int x = x0; x < x1; x++) {
-                for (int z = z0; z < z1; z++) {
-                    boolean loaded = reader.column(x, z);
-                    for (int y = y0; y < y1; y++) {
-                        if (read++ == MAX_BLOCK_CELLS) {
-                            sweep();
-                            return false;
-                        }
-                        visit(x, y, z, loaded ? reader.shape(x, y, z) : null, reader);
-                    }
+            for (int i = keptList.size() - 1; i >= 0; i--) {
+                Cell cell = keptList.get(i);
+                if (cell.scan != scans) {
+                    remove(cell);
                 }
             }
+            return !cut;
         }
-        sweep();
-        return true;
+        if (moved) {
+            for (int i = keptList.size() - 1; i >= 0; i--) {
+                Cell cell = keptList.get(i);
+                cell.region = regionOf(cell.x, cell.y, cell.z, cell.region);
+                if (cell.region < 0) {
+                    remove(cell);
+                }
+            }
+            for (int r = 0; r < boxCount; r++) {
+                readNewCells(r, reader);
+            }
+        }
+        for (int i = 0; i < dirtyCount; i++) {
+            int x = dirty[i * 3];
+            int y = dirty[i * 3 + 1];
+            int z = dirty[i * 3 + 2];
+            int r = regionOf(x, y, z, -1);
+            if (r >= 0 && read(x, y, z, reader.column(x, z), r, reader)) {
+                noteVolatile(x, y, z);
+            }
+        }
+        dirtyCount = 0;
+        return !cut;
     }
 
     /** The changes the last scan found: the game's cell x, y, z then a shape id or {@link GameMessages#NO_BLOCK}, 4 ints each. */
@@ -129,10 +184,170 @@ public final class BlockCells {
         return keptList.size();
     }
 
-    private void visit(int x, int y, int z, @Nullable Object shape, Reader reader) {
+    /** How many cells the regions over the game's column x, z cover, a cell in two regions twice, as the cap counts. For the client run. */
+    public long cellsOver(int x, int z) {
+        long cells = 0;
+        for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
+            if (regions[at] <= x && x < regions[at + 3] && regions[at + 2] <= z && z < regions[at + 5]) {
+                cells += (long) (regions[at + 3] - regions[at]) * (regions[at + 4] - regions[at + 1]) * (regions[at + 5] - regions[at + 2]);
+            }
+        }
+        return cells;
+    }
+
+    /** Turns the taken regions into the world's boxes, keeping those of the last scan to tell which cells are new. */
+    private void cutRegions() {
+        int[] spare = oldBoxes;
+        oldBoxes = boxes;
+        oldBoxCount = boxCount;
+        boxes = spare.length < regionCount * 6 ? new int[regions.length] : spare;
+        boxCount = regionCount;
+        cut = false;
+        long room = MAX_BLOCK_CELLS;
+        for (int r = 0; r < regionCount; r++) {
+            int at = r * GameMessages.REGION_INTS;
+            for (int i = 0; i < 6; i++) {
+                region[i] = regions[at + i];
+            }
+            placement.boxToWorld(region);
+            int box = r * 6;
+            for (int i = 0; i < 6; i++) {
+                boxes[box + i] = (int) region[i];
+            }
+            long slice = extent(boxes[box + 1], boxes[box + 4]) * extent(boxes[box + 2], boxes[box + 5]);
+            long width = extent(boxes[box], boxes[box + 3]);
+            if (slice * width > room) {
+                cut = true;
+                // Whole x slices, so the cells past the cut leave a flat face and not a ragged column.
+                boxes[box + 3] = boxes[box] + (int) (room / slice);
+                room = 0;
+            } else {
+                room -= slice * width;
+            }
+        }
+    }
+
+    /** A box's size on one axis, held under one past the cap, so a body flung far asks for no more than the cap. */
+    private static long extent(int low, int high) {
+        return Math.min(Math.max(0L, (long) high - low), MAX_BLOCK_CELLS + 1L);
+    }
+
+    /** Reads the cells of region {@code r} that its box before did not cover: up to six slabs, or the whole box when it is new. */
+    private void readNewCells(int r, Reader reader) {
+        int at = r * 6;
+        int x0 = boxes[at];
+        int y0 = boxes[at + 1];
+        int z0 = boxes[at + 2];
+        int x1 = boxes[at + 3];
+        int y1 = boxes[at + 4];
+        int z1 = boxes[at + 5];
+        if (r >= oldBoxCount) {
+            readBox(x0, y0, z0, x1, y1, z1, r, true, reader);
+            return;
+        }
+        // The part the old box shares with the new one; the slabs around it are new.
+        int ix0 = Math.max(x0, oldBoxes[at]);
+        int iy0 = Math.max(y0, oldBoxes[at + 1]);
+        int iz0 = Math.max(z0, oldBoxes[at + 2]);
+        int ix1 = Math.min(x1, oldBoxes[at + 3]);
+        int iy1 = Math.min(y1, oldBoxes[at + 4]);
+        int iz1 = Math.min(z1, oldBoxes[at + 5]);
+        if (ix0 >= ix1 || iy0 >= iy1 || iz0 >= iz1) {
+            readBox(x0, y0, z0, x1, y1, z1, r, true, reader);
+            return;
+        }
+        readBox(x0, y0, z0, ix0, y1, z1, r, true, reader);
+        readBox(ix1, y0, z0, x1, y1, z1, r, true, reader);
+        readBox(ix0, y0, z0, ix1, iy0, z1, r, true, reader);
+        readBox(ix0, iy1, z0, ix1, y1, z1, r, true, reader);
+        readBox(ix0, iy0, z0, ix1, iy1, iz0, r, true, reader);
+        readBox(ix0, iy0, iz1, ix1, iy1, z1, r, true, reader);
+    }
+
+    /** Reads every cell of a box in region {@code r}, but those holding a block when {@code skipKept}: their changes are marked dirty. */
+    private void readBox(int x0, int y0, int z0, int x1, int y1, int z1, int r, boolean skipKept, Reader reader) {
+        if (x0 >= x1 || y0 >= y1 || z0 >= z1) {
+            return;
+        }
+        for (int x = x0; x < x1; x++) {
+            for (int z = z0; z < z1; z++) {
+                boolean loaded = reader.column(x, z);
+                for (int y = y0; y < y1; y++) {
+                    if (skipKept && kept.containsKey(probe.at(x, y, z))) {
+                        continue;
+                    }
+                    if (read(x, y, z, loaded, r, reader)) {
+                        noteVolatile(x, y, z);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Reads the cells whose block can change shape by itself, and forgets those whose block no longer can or that left the regions. */
+    private void readVolatiles(Reader reader) {
+        int left = 0;
+        for (int i = 0; i < volatileCount; i++) {
+            int x = volatiles[i * 3];
+            int y = volatiles[i * 3 + 1];
+            int z = volatiles[i * 3 + 2];
+            int r = regionOf(x, y, z, -1);
+            if (r >= 0 && read(x, y, z, reader.column(x, z), r, reader)) {
+                volatiles[left * 3] = x;
+                volatiles[left * 3 + 1] = y;
+                volatiles[left * 3 + 2] = z;
+                left++;
+            }
+        }
+        volatileCount = left;
+    }
+
+    private void noteVolatile(int x, int y, int z) {
+        for (int i = 0; i < volatileCount; i++) {
+            if (volatiles[i * 3] == x && volatiles[i * 3 + 1] == y && volatiles[i * 3 + 2] == z) {
+                return;
+            }
+        }
+        if (volatiles.length < (volatileCount + 1) * 3) {
+            volatiles = Arrays.copyOf(volatiles, volatiles.length * 2);
+        }
+        volatiles[volatileCount * 3] = x;
+        volatiles[volatileCount * 3 + 1] = y;
+        volatiles[volatileCount * 3 + 2] = z;
+        volatileCount++;
+    }
+
+    /** The first region whose box holds the block, trying {@code hint} first, or -1. */
+    private int regionOf(int x, int y, int z, int hint) {
+        if (hint >= 0 && hint < boxCount && holds(hint, x, y, z)) {
+            return hint;
+        }
+        for (int r = 0; r < boxCount; r++) {
+            if (holds(r, x, y, z)) {
+                return r;
+            }
+        }
+        return -1;
+    }
+
+    private boolean holds(int r, int x, int y, int z) {
+        int at = r * 6;
+        return x >= boxes[at] && y >= boxes[at + 1] && z >= boxes[at + 2] && x < boxes[at + 3] && y < boxes[at + 4] && z < boxes[at + 5];
+    }
+
+    /** Reads one cell of region {@code r} and notes a change, and tells whether its block can change shape by itself. */
+    private boolean read(int x, int y, int z, boolean loaded, int r, Reader reader) {
+        Object shape = loaded ? reader.shape(x, y, z) : null;
+        boolean volatileShape = loaded && reader.volatileShape();
+        visit(x, y, z, shape, r, reader);
+        return volatileShape;
+    }
+
+    private void visit(int x, int y, int z, @Nullable Object shape, int r, Reader reader) {
         Cell cell = kept.get(probe.at(x, y, z));
         if (cell != null) {
-            // A cell in two regions is read twice in one scan.
+            cell.region = r;
+            // A cell can be read twice in one scan, as when it is both dirty and newly covered.
             if (cell.scan == scans || cell.shape == shape) {
                 cell.scan = scans;
                 return;
@@ -158,20 +373,11 @@ public final class BlockCells {
         cell.scan = scans;
         cell.shape = shape;
         cell.shapeId = id;
+        cell.region = r;
         cell.index = keptList.size();
         kept.put(cell, cell);
         keptList.add(cell);
         change(cell, id);
-    }
-
-    /** Removes the cells this scan did not read: they left every region, or lay past the cap. */
-    private void sweep() {
-        for (int i = keptList.size() - 1; i >= 0; i--) {
-            Cell cell = keptList.get(i);
-            if (cell.scan != scans) {
-                remove(cell);
-            }
-        }
     }
 
     private void remove(Cell cell) {
@@ -216,6 +422,8 @@ public final class BlockCells {
         private int shapeId;
         /** The scan that last read it. */
         private int scan;
+        /** A region that holds it, tried first when the regions move. */
+        private int region;
         /** Where it sits in the kept list. */
         private int index;
 

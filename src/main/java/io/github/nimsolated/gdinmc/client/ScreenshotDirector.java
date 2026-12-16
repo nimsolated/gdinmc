@@ -57,7 +57,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 35 Game Objects. The run then looks at the BlendedBox, red and almost opaque, with blue stained glass and then water
+ * the sample's 41 Game Objects. The run then looks at the BlendedBox, red and almost opaque, with blue stained glass and then water
  * placed in front of it and behind it: in front they tint it, behind they leave it red, and the run removes them again. F8 in Focus
  * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last,
  * the run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the
@@ -84,7 +84,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 35;
+    private static final int SAMPLE_OBJECTS = 41;
     /** Where main.tscn puts the BlendedBox, alone to the Owner's right, in the game's units. */
     private static final double[] BLENDED_BOX = {10.5, 1.5, 2.5};
     /** Past the BlendedBox's side, seen through the wall in front of it. */

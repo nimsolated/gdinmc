@@ -1,7 +1,9 @@
 extends GdUnitTestSuite
-## Minecraft's blocks and the Owner as bodies in the game's physics, the mask rule, and every RID freed at the end.
+## Minecraft's blocks and the Owner as bodies in the game's physics, the mask rule, the regions sent, and every RID freed
+## at the end.
 ## The Bridge project sets no physics engine, so these run on Godot's default, GodotPhysics3D.
 
+const BlockRegions := preload("res://addons/gdinmc_bridge/game/block_regions.gd")
 const GameBlocks := preload("res://addons/gdinmc_bridge/game/game_blocks.gd")
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const BLOCK_LAYER := 1 << 31
@@ -52,9 +54,23 @@ func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() 
 	assert_int(late.collision_mask).is_equal(1 | BLOCK_LAYER)
 	# A mask set after the node came gets the layer at the next state poll.
 	none.collision_mask = 2
-	await _frames(10)
+	await _polls()
 	assert_int(none.collision_mask).is_equal(2 | BLOCK_LAYER)
 	assert_int(area.collision_mask).is_equal(3)
+
+
+func test_soft_bodies_and_spring_arms_get_layer_32_unless_their_mask_is_0() -> void:
+	var soft: SoftBody3D = _add(SoftBody3D.new())
+	var still: SoftBody3D = _add(SoftBody3D.new())
+	still.collision_mask = 0
+	var arm: SpringArm3D = _add(SpringArm3D.new())
+	var loose: SpringArm3D = _add(SpringArm3D.new())
+	loose.collision_mask = 0
+	_start()
+	assert_int(soft.collision_mask).is_equal(1 | BLOCK_LAYER)
+	assert_int(still.collision_mask).is_zero()
+	assert_int(arm.collision_mask).is_equal(1 | BLOCK_LAYER)
+	assert_int(loose.collision_mask).is_zero()
 
 
 func test_rays_that_hit_a_block_or_the_owner_report_a_node() -> void:
@@ -108,13 +124,128 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	var wall: StaticBody3D = _add(StaticBody3D.new())
 	wall.add_child(_sphere())
 	_start()
-	await _frames(3)
+	await _polls()
 	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
 	assert_int(regions.size()).is_greater(0)
 	var expected := PackedByteArray()
 	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
 	GameProtocol.finish_block_regions(expected, 1)
 	assert_array(regions[-1]).is_equal(expected)
+
+
+func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -> void:
+	var ray: RayCast3D = _add(RayCast3D.new())
+	ray.position = Vector3(20.5, 10, 0.5)
+	ray.target_position = Vector3(0, -12, 0)
+	var off: RayCast3D = _add(RayCast3D.new())
+	off.position = Vector3(-20.5, 10, 0.5)
+	off.enabled = false
+	var unmasked: RayCast3D = _add(RayCast3D.new())
+	unmasked.position = Vector3(0.5, 10, 20.5)
+	unmasked.collision_mask = 0
+	var cast: ShapeCast3D = _add(ShapeCast3D.new())
+	cast.position = Vector3(0.5, 10, -20.5)
+	cast.target_position = Vector3(0, -12, 0)
+	cast.shape = BoxShape3D.new()
+	_start()
+	await _polls()
+	# The cast's radius reaches the corners of its unit box.
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0],
+			[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+	ray.enabled = false
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+
+
+func test_a_soft_body_sends_the_region_round_its_points() -> void:
+	var soft := _cloth(Vector3(20.5, 5, 0.5))
+	var still := _cloth(Vector3(-20.5, 5, 0.5))
+	still.collision_mask = 0
+	var off := _cloth(Vector3(0.5, 5, 20.5))
+	off.process_mode = Node.PROCESS_MODE_DISABLED
+	_add(SoftBody3D.new())
+	# Pinned, so its points stay where the 1 by 1 plane starts.
+	for point in 4:
+		soft.set_point_pinned(point, true)
+	_start()
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, BlockRegions.region(AABB(Vector3(20, 5, 0), Vector3(1, 0, 1)), 0.0))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_last_regions()).is_equal(expected)
+
+
+func test_a_falling_soft_body_s_region_reaches_ahead_by_its_speed() -> void:
+	_cloth(Vector3(0.5, 50, 0.5))
+	_start()
+	await _seconds(1.0)
+	var regions := _last_regions()
+	var at := GameProtocol.HEADER_BYTES + 4
+	# A flat cloth at rest asks for 5 cells or fewer from bottom to top. After a second's fall, at some 9 units a second,
+	# it looks 2 units further ahead on each side.
+	assert_int(regions.decode_s32(at + 16) - regions.decode_s32(at + 4)).is_greater_equal(8)
+
+
+func test_spring_arms_with_the_block_layer_send_their_paths() -> void:
+	var arm: SpringArm3D = _add(SpringArm3D.new())
+	arm.position = Vector3(20.5, 10, 0.5)
+	# A spring arm casts along its own +Z, here straight down.
+	arm.rotation.x = PI / 2
+	arm.spring_length = 12
+	var boxed: SpringArm3D = _add(SpringArm3D.new())
+	boxed.position = Vector3(0.5, 10, -20.5)
+	boxed.rotation.x = PI / 2
+	boxed.spring_length = 12
+	boxed.shape = BoxShape3D.new()
+	var loose: SpringArm3D = _add(SpringArm3D.new())
+	loose.position = Vector3(0.5, 10, 20.5)
+	loose.collision_mask = 0
+	_start()
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0],
+			[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+
+
+func test_a_path_a_script_asks_for_lasts_a_second_and_each_call_renews_it() -> void:
+	_start()
+	var from := Vector3(20.5, 10, 0.5)
+	var to := Vector3(20.5, -2, 0.5)
+	_blocks.need_path(from, to)
+	await _seconds(0.5)
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 0.0]]))
+	_blocks.need_path(from, to)
+	# 1.2 seconds after the first call, so only the second keeps it.
+	await _seconds(0.7)
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 0.0]]))
+	await _seconds(0.6)
+	assert_array(_last_regions()).is_equal(_path_regions([]))
+
+
+func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> void:
+	_start()
+	_blocks.need_path(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5))
+	_blocks.need_path(Vector3(21, 10, 0.5), Vector3(21, -2, 0.5))
+	_blocks.need_path(Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5))
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5), 0.0],
+			[Vector3(21, 10, 0.5), Vector3(21, -2, 0.5), 0.0]]))
+
+
+func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	_start()
+	_connection.stuck = true
+	await _polls()
+	ball.position = Vector3(10.5, 0.5, 0.5)
+	await _polls()
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_connection.sent).is_equal([expected])
 
 
 ## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
@@ -168,6 +299,16 @@ func _ball(at: Vector3) -> RigidBody3D:
 	return ball
 
 
+## A soft 1 by 1 plane centred at [param at], with a point at each corner.
+func _cloth(at: Vector3) -> SoftBody3D:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE
+	var cloth := SoftBody3D.new()
+	cloth.mesh = plane
+	cloth.position = at
+	return _add(cloth)
+
+
 func _sphere() -> CollisionShape3D:
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
@@ -187,6 +328,37 @@ func _hit(from: Vector3, direction: Vector3) -> RID:
 	return _blocks.get_world_3d().direct_space_state.intersect_ray(query).get(&"rid", RID())
 
 
+## The last BLOCK_REGIONS sent.
+func _last_regions() -> PackedByteArray:
+	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
+	return regions[-1] if not regions.is_empty() else PackedByteArray()
+
+
+## The BLOCK_REGIONS of [param paths], each a from, a to and a radius.
+func _path_regions(paths: Array) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	var count := 0
+	for path: Array in paths:
+		for piece in BlockRegions.pieces(path[0], path[1]):
+			GameProtocol.write_block_region(bytes, count, BlockRegions.along(path[0], path[1], path[2], piece))
+			count += 1
+	GameProtocol.finish_block_regions(bytes, count)
+	return bytes
+
+
+## Waits two polls' time, so at least one poll runs after the call.
+func _polls() -> void:
+	await _seconds(2.0 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND)
+
+
+## Waits on the clock the polls and paths run on. Neither a timer nor a count of physics frames does: Godot smooths the process
+## delta, so game time can run twice as fast as real time, and one slow frame runs several physics steps before any process.
+func _seconds(seconds: float) -> void:
+	var until := Time.get_ticks_usec() + int(seconds * 1000000)
+	while Time.get_ticks_usec() < until:
+		await get_tree().process_frame
+
+
 func _frames(count: int) -> void:
 	for i in count:
 		await get_tree().physics_frame
@@ -203,6 +375,11 @@ func _until(condition: Callable) -> bool:
 
 class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd":
 	var sent: Array[PackedByteArray] = []
+	## A Minecraft that reads too slowly.
+	var stuck := false
+
+	func backlogged() -> bool:
+		return stuck
 
 	func send(bytes: PackedByteArray) -> void:
 		sent.append(bytes.duplicate())
