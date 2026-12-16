@@ -52,7 +52,7 @@ func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() 
 	assert_int(late.collision_mask).is_equal(1 | BLOCK_LAYER)
 	# A mask set after the node came gets the layer at the next state poll.
 	none.collision_mask = 2
-	await _frames(10)
+	await _polls()
 	assert_int(none.collision_mask).is_equal(2 | BLOCK_LAYER)
 	assert_int(area.collision_mask).is_equal(3)
 
@@ -108,13 +108,30 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	var wall: StaticBody3D = _add(StaticBody3D.new())
 	wall.add_child(_sphere())
 	_start()
-	await _frames(3)
+	await _polls()
 	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
 	assert_int(regions.size()).is_greater(0)
 	var expected := PackedByteArray()
 	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
 	GameProtocol.finish_block_regions(expected, 1)
 	assert_array(regions[-1]).is_equal(expected)
+
+
+func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	_start()
+	_connection.stuck = true
+	await _polls()
+	ball.position = Vector3(10.5, 0.5, 0.5)
+	await _polls()
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_connection.sent).is_equal([expected])
 
 
 ## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
@@ -187,6 +204,15 @@ func _hit(from: Vector3, direction: Vector3) -> RID:
 	return _blocks.get_world_3d().direct_space_state.intersect_ray(query).get(&"rid", RID())
 
 
+## Waits two polls' time on the clock the polls run on, so at least one poll runs after the call. Neither a timer nor a count of
+## physics frames does: Godot smooths the process delta, so game time can run twice as fast as real time, and one slow frame runs
+## several physics steps before any process.
+func _polls() -> void:
+	var until := Time.get_ticks_usec() + 2 * 1000000 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND
+	while Time.get_ticks_usec() < until:
+		await get_tree().process_frame
+
+
 func _frames(count: int) -> void:
 	for i in count:
 		await get_tree().physics_frame
@@ -203,6 +229,11 @@ func _until(condition: Callable) -> bool:
 
 class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd":
 	var sent: Array[PackedByteArray] = []
+	## A Minecraft that reads too slowly.
+	var stuck := false
+
+	func backlogged() -> bool:
+		return stuck
 
 	func send(bytes: PackedByteArray) -> void:
 		sent.append(bytes.duplicate())

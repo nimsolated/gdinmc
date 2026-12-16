@@ -155,7 +155,8 @@ func _poll() -> void:
 			_region_bodies[count] = node.get_instance_id()
 			count += 1
 	GameProtocol.finish_block_regions(_regions, count)
-	if _regions == _sent_regions:
+	# While Minecraft reads too slowly, the next poll compares with what was last sent and sends the newest regions.
+	if _regions == _sent_regions or _connection.backlogged():
 		return
 	var regions := _sent_regions
 	_sent_regions = _regions
