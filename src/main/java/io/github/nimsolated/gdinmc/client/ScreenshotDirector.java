@@ -56,10 +56,12 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
- * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
- * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
- * picture taking they use, are in the git history of this file and come back when that work changes.
+ * the sample's 34 Game Objects. It takes pictures of the MultiMesh InstanceRow and the GridMap beside it from four views, then looks at
+ * the row's last instance: its centre shows the instance's blue, and the frame drew more instances than it made draw calls. F8 in Focus
+ * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the
+ * run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work
+ * merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git
+ * history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -82,6 +84,9 @@ public final class ScreenshotDirector {
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
     private static final int SAMPLE_OBJECTS = 34;
+    /** Where main.tscn puts the middle of the MultiMesh InstanceRow and the centre of its last instance, blue, in the game's units. */
+    private static final double[] INSTANCE_ROW = {-5.5, 0.25, -9};
+    private static final double[] LAST_INSTANCE = {-4.9, 0.25, -9};
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -96,8 +101,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_INSTANCE_PICTURES, LOOKING_AT_AN_INSTANCE,
+        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -212,9 +217,53 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                    lookAt(minecraft, worldPoint(INSTANCE_ROW));
+                    view = 0;
+                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
                 }
+            }
+            case TAKING_THE_INSTANCE_PICTURES -> {
+                // [P] The pictures' topic is a placeholder the owner has not given.
+                List<View> views = views("instances");
+                camera = views.get(view).camera();
+                pitch = views.get(view).pitch();
+                if (!shotSaved(views.get(view).shot())) {
+                    return;
+                }
+                if (++view < views.size()) {
+                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
+                    return;
+                }
+                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                minecraft.options.hideGui = true;
+                camera = CameraType.FIRST_PERSON;
+                lookAt(minecraft, worldPoint(LAST_INSTANCE));
+                enter(Phase.LOOKING_AT_AN_INSTANCE);
+            }
+            case LOOKING_AT_AN_INSTANCE -> {
+                if (!pixelRead()) {
+                    return;
+                }
+                // The instances are red, green and blue in a row, so only the last one's own place and colour give blue here.
+                float hue = hue(centrePixel);
+                if (hue < 215 || hue > 265) {
+                    throw failed("The centre of InstanceRow's last instance should be its blue, hue 240, but it is %08x, hue %.0f"
+                            .formatted(centrePixel, hue));
+                }
+                // Before, each instance cost a draw call of its own, so the two counts were equal.
+                int calls = GameObjectRenderer.drawCalls();
+                int drawn = GameObjectRenderer.instancesDrawn();
+                LOGGER.info("[screenshots] The last instance shows its blue, and the frame drew {} instances with {} draw calls", drawn,
+                        calls);
+                if (calls >= drawn) {
+                    throw failed("The frame drew %d instances with %d draw calls, so no MultiMesh drew its instances in one call"
+                            .formatted(drawn, calls));
+                }
+                minecraft.options.hideGui = false;
+                yaw = START_YAW;
+                pitch = 0f;
+                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
