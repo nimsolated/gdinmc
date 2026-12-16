@@ -10,7 +10,8 @@ import java.util.Arrays;
  * Makes the game's bodies solid for the Owner, in the game's space. Each tick {@link #update} takes the bodies' shapes and where
  * they are now; {@link #adjust} then changes the Owner's movement before Minecraft clips it against blocks. The movement goes in
  * substeps short enough that the box cannot cross half of itself, and after each the box is pushed out of whatever it overlaps,
- * so a body that moved into the Owner pushes it too. A surface flat enough to walk on pushes straight up, so the Owner does not
+ * so a body that moved into the Owner pushes it too. Coming down, the box lands on a top rather than sinking in, so the push does
+ * not take feet near the top's edge off it. A surface flat enough to walk on pushes straight up, so the Owner does not
  * slide down a ramp; a steeper one pushes level, so the Owner cannot climb it. A low edge that cuts a move on the ground is
  * stepped onto, as Minecraft steps onto a slab. Before all that, the body stood on last tick carries the Owner by the move of the
  * point under its feet, turning included. Only bodies whose mask holds {@link #OWNER_LAYER} count. Allocates only when a body's
@@ -55,6 +56,7 @@ public final class OwnerCollision {
     private final double[] end = new double[3];
     private final double[] endWithoutRigid = new double[3];
     private final double[] stepped = new double[3];
+    private final double[] probe = new double[3];
     private final double[] inverse = new double[12];
     private final double[] point = new double[3];
     private final double[] triangle = new double[9];
@@ -149,6 +151,18 @@ public final class OwnerCollision {
     }
 
     /**
+     * Whether the box min x, y, z then max x, y, z overlaps any body by more than a touch, where {@link #update} last placed them.
+     * Moves nothing, so Minecraft's edge check for a sneaking Owner can ask it whether a body holds the Owner up.
+     */
+    public boolean overlaps(double[] box) {
+        for (int i = 0; i < 3; i++) {
+            probe[i] = (box[i] + box[3 + i]) / 2;
+            half[i] = (box[3 + i] - box[i]) / 2;
+        }
+        return overlapsAt(probe, false);
+    }
+
+    /**
      * Moves {@link #carried}, once a tick, as the point under the Owner's feet moved with the body it stood on. Not in substeps: the
      * body is already where it moved to, so stepping the Owner after it would push it up twice.
      */
@@ -170,16 +184,29 @@ public final class OwnerCollision {
         carried[2] = point[2];
     }
 
-    /** Moves the box at centre c by x, y, z in substeps, pushing it out after each. */
+    /**
+     * Moves the box at centre c by x, y, z in substeps. Each goes level and pushes the box out, then up and pushes it out again, or
+     * down onto what is under it as {@link #lower} lands it, so feet over a sliver of a top stay on it.
+     */
     private void slide(double[] c, double x, double y, double z, boolean withoutRigid) {
         int steps = (int) Math.clamp(Math.ceil(Math.sqrt(x * x + y * y + z * z) / SUBSTEP_BLOCKS), 1, MAX_SUBSTEPS);
         for (int step = 0; step < steps; step++) {
             c[0] += x / steps;
-            c[1] += y / steps;
             c[2] += z / steps;
-            for (int push = 0; push < PUSHES && pushOut(c, withoutRigid); push++) {
-                // Again, for what the push moved the box into.
+            pushOutAll(c, withoutRigid);
+            if (y < 0) {
+                lower(c, -y / steps, withoutRigid);
+            } else if (y > 0) {
+                c[1] += y / steps;
+                pushOutAll(c, withoutRigid);
             }
+        }
+    }
+
+    /** Pushes the box at c out of what it overlaps, and again for what a push moved it into, a few times at most. */
+    private void pushOutAll(double[] c, boolean withoutRigid) {
+        for (int push = 0; push < PUSHES && pushOut(c, withoutRigid); push++) {
+            // Again, for what the push moved the box into.
         }
     }
 
@@ -204,13 +231,13 @@ public final class OwnerCollision {
         stepped[2] = carried[2];
         // shortcut: a block ceiling right above a Game Object step is not known here, so Minecraft clips the rise and can leave the
         // Owner partly in the step, pass this the nearby block shapes if games build such low passages.
-        if (overlaps(stepped)) {
+        if (overlapsAt(stepped, false)) {
             return;
         }
         int stoodOn = standingOn;
         slide(stepped, own[0], 0, own[2], false);
         standingOn = -1;
-        boolean met = lower(stepped, drop);
+        boolean met = lower(stepped, drop, false);
         boolean farther = Math.hypot(stepped[0] - carried[0], stepped[2] - carried[2])
                 > Math.hypot(end[0] - carried[0], end[2] - carried[2]);
         if (!touchedRigid && (!met || standingOn >= 0) && farther) {
@@ -223,26 +250,26 @@ public final class OwnerCollision {
 
     /**
      * Lowers the box at c by up to {@code drop} onto the first body under it, and tells whether it met one. Not pushed out of it
-     * after each substep: a push takes the shortest way out, which for feet barely past a step's edge is back off the step.
-     * Instead the substep that first overlaps is halved down to a touch, and that last sliver is pushed out.
+     * after each substep: a push takes the shortest way out, which for feet barely past a top's edge is off the edge. Instead
+     * the substep that first overlaps is halved down to a touch, and that last sliver is pushed out.
      */
-    private boolean lower(double[] c, double drop) {
+    private boolean lower(double[] c, double drop, boolean withoutRigid) {
         int steps = (int) Math.clamp(Math.ceil(drop / SUBSTEP_BLOCKS), 1, MAX_SUBSTEPS);
         double clear = c[1];
         for (int step = 0; step < steps; step++) {
             double below = clear - drop / steps;
             c[1] = below;
-            if (overlaps(c)) {
+            if (overlapsAt(c, withoutRigid)) {
                 while (clear - below > Penetration.TOUCHING) {
                     c[1] = (clear + below) / 2;
-                    if (overlaps(c)) {
+                    if (overlapsAt(c, withoutRigid)) {
                         below = c[1];
                     } else {
                         clear = c[1];
                     }
                 }
                 c[1] = below;
-                pushOut(c, false);
+                pushOut(c, withoutRigid);
                 return true;
             }
             clear = below;
@@ -251,9 +278,9 @@ public final class OwnerCollision {
     }
 
     /** Whether the box at centre c overlaps any body by more than a touch. */
-    private boolean overlaps(double[] c) {
+    private boolean overlapsAt(double[] c, boolean withoutRigid) {
         probing = true;
-        boolean overlapping = pushOut(c, false);
+        boolean overlapping = pushOut(c, withoutRigid);
         probing = false;
         return overlapping;
     }

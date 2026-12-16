@@ -93,9 +93,9 @@ While you are dead or a spectator, you have no body in the game.
 
 The game's bodies are solid to you too. You stand on them, walk up their slopes of up to 45 degrees, ride them while they move or
 turn, and they push you when they move into you. Steeper faces stop you. You step up onto the edge of a game body as onto a slab,
-up to your step height of 0.6 blocks, and a higher edge stops you like a wall until you jump. A RigidBody3D stops you instead of
-letting you step onto it, and your body in the game keeps going where you would have walked, so you push the RigidBody3D away.
-When a game body pushes you into a block, the block wins.
+up to your step height of 0.6 blocks, and a higher edge stops you like a wall until you jump. While you sneak, you stop at the
+edge of a game body as at a block's. A RigidBody3D stops you instead of letting you step onto it, and your body in the game keeps
+going where you would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
 cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,

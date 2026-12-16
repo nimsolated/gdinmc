@@ -37,6 +37,7 @@ final class GameBlocks {
     private static final OwnerCollision COLLISION = new OwnerCollision();
     private static final double[] MOVING_BOX = new double[6];
     private static final double[] MOVE = new double[3];
+    private static final double[] EDGE_BOX = new double[6];
 
     private static GameLink.@Nullable Game game;
     private static @Nullable Placement placement;
@@ -124,6 +125,25 @@ final class GameBlocks {
             return movement;
         }
         return new Vec3(MOVE[0], MOVE[1], MOVE[2]);
+    }
+
+    /**
+     * Whether a game body is under the Owner's box moved by dx, dz, within {@code height} below its feet: the box Minecraft's edge
+     * check for a sneaking player tests against blocks.
+     */
+    static boolean standsOn(LocalPlayer player, double dx, double dz, float height) {
+        if (placement == null) {
+            return false;
+        }
+        AABB box = player.getBoundingBox();
+        EDGE_BOX[0] = box.minX + dx;
+        EDGE_BOX[1] = box.minY - height - 1.0E-5F;
+        EDGE_BOX[2] = box.minZ + dz;
+        EDGE_BOX[3] = box.maxX + dx;
+        EDGE_BOX[4] = box.minY;
+        EDGE_BOX[5] = box.maxZ + dz;
+        placement.boxToGame(EDGE_BOX);
+        return COLLISION.overlaps(EDGE_BOX);
     }
 
     /**

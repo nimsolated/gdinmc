@@ -2,11 +2,14 @@ package io.github.nimsolated.gdinmc.collision;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.BodyShape;
+import io.github.nimsolated.gdinmc.game.GameMessages.Free;
+import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameObjects;
 import java.lang.management.ManagementFactory;
 import org.junit.jupiter.api.Test;
@@ -181,6 +184,36 @@ class OwnerCollisionTest {
     }
 
     @Test
+    void feetOnASliverOfATopStayOnIt() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
+        // The box is 0.02 over the top's far edge, less than the fall sinks it, so the shortest way out of the top is off the edge.
+        assertArrayEquals(new double[] {0, 0, 0}, tick(owner(0, 0.8, -0.78), true, 0, GRAVITY, 0), CLOSE);
+    }
+
+    @Test
+    void theEdgeCheckFindsTheBodyUnderTheFeet() {
+        body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
+        collision.update(objects);
+        assertTrue(collision.overlaps(underFeet(0, 0.8, 0)), "resting in its top");
+        // The step's far face is at z -0.5, and the box is 0.6 deep.
+        assertTrue(collision.overlaps(underFeet(0, 0.8, -0.75)), "over its edge by 0.05");
+        assertFalse(collision.overlaps(underFeet(0, 0.8, -0.8)), "off its edge, touching it");
+        assertFalse(collision.overlaps(underFeet(0.8, 0, 0)), "beside it, against its side");
+        assertFalse(collision.overlaps(underFeet(0, 1.5, 0)), "more than the step height above it");
+    }
+
+    @Test
+    void theEdgeCheckSkipsAnAreaAndAFreedBody() {
+        // The Bridge sends no body for an Area3D, only an object for what it draws.
+        objects.apply(new GameObject(0, -1, true, new int[0]));
+        place(0, at(0, 0.4f, 0));
+        body(1, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
+        objects.apply(new Free(GameMessages.FREE_OBJECT, 1));
+        collision.update(objects);
+        assertFalse(collision.overlaps(underFeet(0, 0.8, 0)));
+    }
+
+    @Test
     void aWarmTickAllocatesNothing() {
         body(0, OwnerCollision.OWNER_LAYER, 0, NOT_MOVED, new BodyShape(GameMessages.SHAPE_TRIANGLES, NOT_MOVED, floor(4)));
         body(1, OwnerCollision.OWNER_LAYER, GameMessages.MOVING_RIGID_BODY, at(3.5f, 0.5f, 3.5f),
@@ -216,6 +249,8 @@ class OwnerCollisionTest {
             move[2] = Math.sin(step * 0.1) * 0.3;
             double x = move[0];
             double z = move[2];
+            // As Minecraft's edge check asks while the Owner sneaks.
+            collision.overlaps(box);
             collision.adjust(box, move, true, STEP);
             if (i >= 300 && (move[0] != x || move[2] != z)) {
                 pushedAside++;
@@ -259,6 +294,11 @@ class OwnerCollisionTest {
     /** The Owner's box, 0.6 by 1.8 by 0.6, its feet at x, y, z. */
     private static double[] owner(double x, double y, double z) {
         return new double[] {x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3};
+    }
+
+    /** The box Minecraft's edge check tests for the Owner's feet at x, y, z: their square, from the step height below up to them. */
+    private static double[] underFeet(double x, double y, double z) {
+        return new double[] {x - 0.3, y - STEP - 1e-5, z - 0.3, x + 0.3, y, z + 0.3};
     }
 
     private static void moveBy(double[] box, double[] move) {
