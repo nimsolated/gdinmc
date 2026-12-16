@@ -59,6 +59,20 @@ func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() 
 	assert_int(area.collision_mask).is_equal(3)
 
 
+func test_soft_bodies_and_spring_arms_get_layer_32_unless_their_mask_is_0() -> void:
+	var soft: SoftBody3D = _add(SoftBody3D.new())
+	var still: SoftBody3D = _add(SoftBody3D.new())
+	still.collision_mask = 0
+	var arm: SpringArm3D = _add(SpringArm3D.new())
+	var loose: SpringArm3D = _add(SpringArm3D.new())
+	loose.collision_mask = 0
+	_start()
+	assert_int(soft.collision_mask).is_equal(1 | BLOCK_LAYER)
+	assert_int(still.collision_mask).is_zero()
+	assert_int(arm.collision_mask).is_equal(1 | BLOCK_LAYER)
+	assert_int(loose.collision_mask).is_zero()
+
+
 func test_rays_that_hit_a_block_or_the_owner_report_a_node() -> void:
 	_start()
 	_cells([0, -1, 0, 0])
@@ -141,6 +155,55 @@ func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -
 	ray.enabled = false
 	await _polls()
 	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+
+
+func test_a_soft_body_sends_the_region_round_its_points() -> void:
+	var soft := _cloth(Vector3(20.5, 5, 0.5))
+	var still := _cloth(Vector3(-20.5, 5, 0.5))
+	still.collision_mask = 0
+	var off := _cloth(Vector3(0.5, 5, 20.5))
+	off.process_mode = Node.PROCESS_MODE_DISABLED
+	_add(SoftBody3D.new())
+	# Pinned, so its points stay where the 1 by 1 plane starts.
+	for point in 4:
+		soft.set_point_pinned(point, true)
+	_start()
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, BlockRegions.region(AABB(Vector3(20, 5, 0), Vector3(1, 0, 1)), 0.0))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_last_regions()).is_equal(expected)
+
+
+func test_a_falling_soft_body_s_region_reaches_ahead_by_its_speed() -> void:
+	_cloth(Vector3(0.5, 50, 0.5))
+	_start()
+	await _seconds(1.0)
+	var regions := _last_regions()
+	var at := GameProtocol.HEADER_BYTES + 4
+	# A flat cloth at rest asks for 5 cells or fewer from bottom to top. After a second's fall, at some 9 units a second,
+	# it looks 2 units further ahead on each side.
+	assert_int(regions.decode_s32(at + 16) - regions.decode_s32(at + 4)).is_greater_equal(8)
+
+
+func test_spring_arms_with_the_block_layer_send_their_paths() -> void:
+	var arm: SpringArm3D = _add(SpringArm3D.new())
+	arm.position = Vector3(20.5, 10, 0.5)
+	# A spring arm casts along its own +Z, here straight down.
+	arm.rotation.x = PI / 2
+	arm.spring_length = 12
+	var boxed: SpringArm3D = _add(SpringArm3D.new())
+	boxed.position = Vector3(0.5, 10, -20.5)
+	boxed.rotation.x = PI / 2
+	boxed.spring_length = 12
+	boxed.shape = BoxShape3D.new()
+	var loose: SpringArm3D = _add(SpringArm3D.new())
+	loose.position = Vector3(0.5, 10, 20.5)
+	loose.collision_mask = 0
+	_start()
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0],
+			[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
 
 
 func test_a_path_a_script_asks_for_lasts_a_second_and_each_call_renews_it() -> void:
@@ -234,6 +297,16 @@ func _ball(at: Vector3) -> RigidBody3D:
 	ball.position = at
 	get_tree().root.add_child(ball)
 	return ball
+
+
+## A soft 1 by 1 plane centred at [param at], with a point at each corner.
+func _cloth(at: Vector3) -> SoftBody3D:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE
+	var cloth := SoftBody3D.new()
+	cloth.mesh = plane
+	cloth.position = at
+	return _add(cloth)
 
 
 func _sphere() -> CollisionShape3D:

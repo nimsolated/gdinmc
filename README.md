@@ -92,20 +92,29 @@ boxes change shape without a block change, so Minecraft reads those every tick. 
 solid, counted body by body. The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
 it get none. Past the limit, Minecraft writes one warning to its log and the other blocks are air.
 
-Along each RayCast3D and ShapeCast3D that is enabled, collides with bodies and has layer 32 in its collision mask, Minecraft
-sends the blocks within 1 block of the path from the node to its target. For a shape cast, the blocks reach further by the size
-of its shape. The path is cut into pieces of at most 8 blocks, each with its own box, so a long diagonal path does not ask for one
-box around all of it. A ray 40 blocks straight down asks for 450 blocks. A ray 200 blocks long, diagonal on all three axes, asks
-for about 11000. These blocks count toward the 32768 after the bodies' blocks, so past the limit a ray loses its blocks before a
-body does.
+Around each SoftBody3D whose collision mask is not 0, Minecraft sends the blocks within 2 blocks of its points, plus the distance
+the points cover in a quarter of a second. The Bridge checks the points 20 times a second and takes their speed from how far they
+moved since the last check. A soft body asleep on a block wakes when the block changes. In Godot 4.8 a soft body rests on blocks
+only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, a soft body falls through every
+static body in the scene, so it falls through blocks too.
 
-A script's own ray query, such as `intersect_ray`, meets only the blocks that a body, a RayCast3D or a ShapeCast3D asked for. To
-make the blocks solid along a ray of your own, call `need_blocks_along(from, to)` on the `GDinMCGame` autoload, with the ray's
-start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1 second after the last call.
-The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125 milliseconds, 4 to 8 physics frames
-at 60 a second. Call it at least 8 physics frames before the query, and again on every frame that runs the query. A call whose
-two ends are each within 1 block of an earlier call's ends moves that path and does not add a second one, so a moving body's
-ground check keeps one path. The autoload exists only while the game runs in Minecraft, so find it by its path:
+Along each RayCast3D and ShapeCast3D that is enabled, collides with bodies and has layer 32 in its collision mask, Minecraft sends
+the blocks within 1 block of the path from the node to its target. For a shape cast, the blocks reach further by the size of its
+shape. A SpringArm3D with layer 32 in its mask gets the same blocks along its path, from the node along its own +Z axis for its
+Spring Length. With a shape, its blocks reach further by the size of the shape. With no shape, it casts a ray, or its Camera3D
+child's near plane, and the blocks within 1 block cover that plane while the camera's Near is under half a block. The path is cut
+into pieces of at most 8 blocks, each with its own box, so a long diagonal path does not ask for one box around all of it. A ray
+40 blocks straight down asks for 450 blocks. A ray 200 blocks long, diagonal on all three axes, asks for about 11000. These blocks
+count toward the 32768 after the bodies' blocks, so past the limit a ray loses its blocks before a body does.
+
+A script's own ray query, such as `intersect_ray`, meets only the blocks that a body, a soft body, a RayCast3D, a ShapeCast3D or a
+SpringArm3D asked for. To make the blocks solid along a ray of your own, call `need_blocks_along(from, to)` on the `GDinMCGame`
+autoload, with the ray's start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1
+second after the last call. The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125
+milliseconds, 4 to 8 physics frames at 60 a second. Call it at least 8 physics frames before the query, and again on every frame
+that runs the query. A call whose two ends are each within 1 block of an earlier call's ends moves that path and does not add a
+second one, so a moving body's ground check keeps one path. The autoload exists only while the game runs in Minecraft, so find it
+by its path:
 
 ```gdscript
 var gdinmc := get_node_or_null(^"/root/GDinMCGame")
@@ -125,19 +134,18 @@ edge of a game body as at a block's. A RigidBody3D stops you instead of letting 
 going where you would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
-cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,
-and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
+cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, soft bodies,
+disabled shapes, and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
 
 On a dedicated server, standing on a game body looks like flying to the server, and it kicks a player who flies without
 permission. Set `allow-flight=true` in the server's `server.properties`. Singleplayer worlds and worlds open to LAN allow flight
 already.
 
 The blocks and your body are on collision layer 32 (`1 << 31` in code). The Bridge adds layer 32 to the collision mask of every
-physics body, CSG node with collision, GridMap, RayCast3D and ShapeCast3D in the game's world, when the node enters the tree and
-again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not notice blocks or you
-unless you put layer 32 in their mask yourself. A
-ray, cast or slide that hits a block reports the `MinecraftBlocks` node as its collider, and one that hits you reports
-`MinecraftOwner`. These names may still change.
+physics body, SoftBody3D, CSG node with collision, GridMap, RayCast3D, ShapeCast3D and SpringArm3D in the game's world, when the
+node enters the tree and again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not
+notice blocks or you unless you put layer 32 in their mask yourself. A ray, cast or slide that hits a block reports the
+`MinecraftBlocks` node as its collider, and one that hits you reports `MinecraftOwner`. These names may still change.
 
 A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
 Minecraft: with Godot's Run Instances above 1, the other instances quit.
@@ -238,12 +246,14 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 39 Game Objects. The sample's RayCast3D points 40 blocks down at the grass, far from every body,
+run waits for the sample scene's 40 Game Objects. The sample's RayCast3D points 40 blocks down at the grass, far from every body,
 and the marker it moves must rest on the grass, not at the ray's end. The run logs how many block cells the ray asks for, which
 must be under 2000. A stone set in the ray's way on the integrated server lifts the marker onto it, the run takes the `ray`
-pictures from four views, and the marker goes back down when the stone goes. `F8` in Focus stops the game and leaves no object,
-buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that
-the screen reports a normal close, and closes the game.
+pictures from four views, and the marker goes back down when the stone goes. The sample's SpringArm3D points 6 blocks down from 4
+blocks up, also far from every body, and the marker it holds must rest on the grass, short of the arm's full length. The run takes
+the `spring_arm` pictures from four views. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
+`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
