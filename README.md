@@ -85,8 +85,11 @@ frame rate.
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
 sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
-Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Up to 32768 blocks
-around the game's bodies are solid. Past that, Minecraft writes one warning to its log and the other blocks are air.
+Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Minecraft reads a
+block again only when it changes, when a body's region moves over it, or when a chunk loads or unloads. Moving pistons and shulker
+boxes change shape without a block change, so Minecraft reads those every tick. Up to 32768 blocks around the game's bodies are
+solid, counted body by body. The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
+it get none. Past the limit, Minecraft writes one warning to its log and the other blocks are air.
 
 You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak.
 While you are dead or a spectator, you have no body in the game.

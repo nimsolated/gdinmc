@@ -23,8 +23,8 @@ import org.slf4j.Logger;
 
 /**
  * Makes the world's blocks solid in the running game and gives the Owner a body there (ADR 0006), and makes the game's bodies
- * solid for the Owner. Each client tick it reads the blocks in the regions the game asked for, sends the new shapes and the cells
- * that changed, then the Owner's box and lead when they moved. Main thread only.
+ * solid for the Owner. Each client tick it reads the blocks that changed or came into the regions the game asked for, sends the new
+ * shapes and the cells that changed, then the Owner's box and lead when they moved. Main thread only.
  */
 final class GameBlocks {
 
@@ -98,6 +98,20 @@ final class GameBlocks {
         COLLISION.update(GameObjectRenderer.objects());
     }
 
+    /** Has the next tick read the block at {@code pos}, which changed in the client's world. */
+    static void blockChanged(BlockPos pos) {
+        if (cells != null) {
+            cells.markDirty(pos.getX(), pos.getY(), pos.getZ());
+        }
+    }
+
+    /** Has the next tick read every block of the regions, after a chunk came or went with no block change of its own. */
+    static void chunkChanged() {
+        if (cells != null) {
+            cells.markAllDirty();
+        }
+    }
+
     /**
      * The Owner's movement this tick, changed so it ends out of the game's bodies and rides the one it stands on. Minecraft clips
      * what this gives against blocks. A new Vec3 only when the bodies changed the movement.
@@ -160,6 +174,8 @@ final class GameBlocks {
         private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         private @Nullable ClientLevel level;
         private @Nullable LevelChunk chunk;
+        /** The block {@link #shape} last read. */
+        private @Nullable BlockState state;
 
         @Override
         public boolean column(int x, int z) {
@@ -169,12 +185,18 @@ final class GameBlocks {
 
         @Override
         public @Nullable Object shape(int x, int y, int z) {
-            BlockState state = chunk.getBlockState(pos.set(x, y, z));
+            state = chunk.getBlockState(pos.set(x, y, z));
             if (state.isAir()) {
                 return null;
             }
             VoxelShape shape = state.getCollisionShape(level, pos);
             return shape.isEmpty() ? null : shape;
+        }
+
+        @Override
+        public boolean volatileShape() {
+            // A moving piston or a shulker box: its shape follows its block entity, with no block change.
+            return state.getBlock().hasDynamicShape();
         }
 
         @Override

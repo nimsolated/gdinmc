@@ -24,10 +24,12 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -36,6 +38,8 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -56,7 +60,10 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
+ * the sample's 34 Game Objects. Once the front ball rests on the grass, the run changes the blocks under it on the integrated server, so
+ * Minecraft reads only those: the grass goes and a stone comes in the air below it, and the ball comes to rest on the stone. The run
+ * takes the pictures from four views, then takes the stone away and the ball falls on. F8 in Focus stops the game and leaves no object,
+ * buffer or texture behind, and the game's autoload is gone
  * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
  * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
  * picture taking they use, are in the git history of this file and come back when that work changes.
@@ -82,6 +89,19 @@ public final class ScreenshotDirector {
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
     private static final int SAMPLE_OBJECTS = 34;
+    /**
+     * Where the front ball, radius 0.4, rests in the game: on the flat world's grass, the ground being the game's 0; on the stone the
+     * run sets under the grass it takes away; and on the dirt below once the stone goes too.
+     */
+    private static final double[] FRONT_BALL_ON_THE_GRASS = {1.5, 0.4, -2.5};
+    private static final double[] FRONT_BALL_ON_THE_STONE = {1.5, -0.6, -2.5};
+    private static final double[] FRONT_BALL_ON_THE_DIRT = {1.5, -1.6, -2.5};
+    /** The centre of the grass block under the front ball, in the game. */
+    private static final double[] UNDER_THE_FRONT_BALL = {1.5, -0.5, -2.5};
+    /** A ball resting on a block sinks into it by Godot's margin. */
+    private static final double AT_REST = 0.05;
+    /** Long enough that a ball falling past a spot is not taken for one resting there. */
+    private static final int TICKS_TO_HOLD_STILL = 20;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -96,9 +116,12 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_FRONT_BALL,
+        WAITING_FOR_THE_BALL_ON_THE_STONE, TAKING_THE_PICTURES, WAITING_FOR_THE_BALL_ON_THE_DIRT, FOCUS_TO_STOP, STOPPING,
+        REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
+
+    private static final List<View> BLOCKS_CHANGED_VIEWS = views("blocks_changed");
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
@@ -113,6 +136,9 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
+    /** The grass block under the front ball, in the world. */
+    private static BlockPos grass;
+    private static int ticksHeld;
 
     private ScreenshotDirector() {
     }
@@ -212,6 +238,43 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
+                    enter(Phase.WAITING_FOR_THE_FRONT_BALL);
+                }
+            }
+            case WAITING_FOR_THE_FRONT_BALL -> {
+                if (waitUntil(restsAt(FRONT_BALL_ON_THE_GRASS), "the front ball to rest on the grass")) {
+                    // The grass under the ball goes, and a stone comes in the air pocket below it, where the ball will land.
+                    setBlock(minecraft, grass.below(), Blocks.STONE.defaultBlockState());
+                    setBlock(minecraft, grass, Blocks.AIR.defaultBlockState());
+                    enter(Phase.WAITING_FOR_THE_BALL_ON_THE_STONE);
+                }
+            }
+            case WAITING_FOR_THE_BALL_ON_THE_STONE -> {
+                // Missing the stone, the game would let the ball fall a block further, onto the dirt.
+                if (waitUntil(restsAt(FRONT_BALL_ON_THE_STONE), "the front ball to rest on the stone set under it")) {
+                    LOGGER.info("[screenshots] The front ball fell through the grass taken away and rests on the stone set under it");
+                    view = 0;
+                    enter(Phase.TAKING_THE_PICTURES);
+                }
+            }
+            case TAKING_THE_PICTURES -> {
+                camera = BLOCKS_CHANGED_VIEWS.get(view).camera();
+                pitch = BLOCKS_CHANGED_VIEWS.get(view).pitch();
+                if (!shotSaved(BLOCKS_CHANGED_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < BLOCKS_CHANGED_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0;
+                setBlock(minecraft, grass.below(), Blocks.AIR.defaultBlockState());
+                enter(Phase.WAITING_FOR_THE_BALL_ON_THE_DIRT);
+            }
+            case WAITING_FOR_THE_BALL_ON_THE_DIRT -> {
+                if (waitUntil(restsAt(FRONT_BALL_ON_THE_DIRT), "the front ball to fall on when the stone goes")) {
+                    LOGGER.info("[screenshots] The front ball fell on to the dirt when the stone went");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -329,10 +392,16 @@ public final class ScreenshotDirector {
         pitch = minecraft.player.getXRot();
     }
 
-    /** The live object whose origin is at {@code point} in the game, or -1. */
-    private static int objectAt(GameObjects objects, double[] point) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
-                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
+    /** The live object whose origin is within {@code within} of {@code point} on each axis in the game, or -1. */
+    private static int objectAt(GameObjects objects, double[] point, double within) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < within
+                && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
+    }
+
+    /** Whether an object has rested at {@code point} for {@link #TICKS_TO_HOLD_STILL} ticks, not just passed it. */
+    private static boolean restsAt(double[] point) {
+        ticksHeld = objectAt(GameObjectRenderer.objects(), point, AT_REST) >= 0 ? ticksHeld + 1 : 0;
+        return ticksHeld >= TICKS_TO_HOLD_STILL;
     }
 
     /** The first live object that passes {@code test}, or -1. */
@@ -423,6 +492,7 @@ public final class ScreenshotDirector {
     private static void enter(Phase next) {
         phase = next;
         ticksInPhase = 0;
+        ticksHeld = 0;
     }
 
     /** A failed run crashes the game, so that the Gradle task and the CI job that run it fail too. */
@@ -460,5 +530,20 @@ public final class ScreenshotDirector {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });
+        // The world stays from run to run, so the blocks an earlier run took away come back: the front ball lands on grass over an
+        // air pocket, where the stone goes later. The game's placement at Play, from where the Owner stands now.
+        LocalPlayer player = minecraft.player;
+        double[] point = UNDER_THE_FRONT_BALL.clone();
+        Placement.ahead(player.getX(), player.getY(), player.getZ(), START_YAW, ClientConfig.MONITOR_DISTANCE.get()).toWorld(point);
+        grass = BlockPos.containing(point[0], point[1], point[2]);
+        setBlock(minecraft, grass, Blocks.GRASS_BLOCK.defaultBlockState());
+        setBlock(minecraft, grass.below(), Blocks.AIR.defaultBlockState());
+    }
+
+    /** Sets a block on the integrated server, on its own thread, so the client hears of it as of a player's change. */
+    private static void setBlock(Minecraft minecraft, BlockPos pos, BlockState state) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        var dimension = minecraft.level.dimension();
+        server.execute(() -> server.getLevel(dimension).setBlockAndUpdate(pos, state));
     }
 }

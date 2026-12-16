@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** The cells the game gets: what changed since the last scan, by one rescan of the regions. */
+/** The cells the game gets: what changed since the last scan, read from the dirty cells, the newly covered ones and the volatile ones. */
 class BlockCellsTest {
 
     private static final double[] STONE = {0, 0, 0, 1, 1, 1};
@@ -31,46 +31,200 @@ class BlockCellsTest {
     @Test
     void aBlockIsAddedChangedAndRemoved() throws ProtocolException {
         regions(-1, -2, -1, 2, 1, 2);
-        world.put(0, -1, 0, STONE);
+        set(0, -1, 0, STONE);
         assertTrue(cells.scan(world));
         assertArrayEquals(new int[] {0, -1, 0, 0}, changes());
         assertEquals(1, cells.shapes().size());
         assertArrayEquals(STONE, cells.shapes().get(0));
-        cells.scan(world);
-        assertArrayEquals(new int[0], changes(), "an unchanged block sends nothing");
-        world.put(0, -1, 0, SLAB.clone());
+        set(0, -1, 0, SLAB.clone());
         cells.scan(world);
         assertArrayEquals(new int[] {0, -1, 0, 1}, changes());
-        world.put(0, -1, 0, null);
+        set(0, -1, 0, null);
         cells.scan(world);
         assertArrayEquals(new int[] {0, -1, 0, NO_BLOCK}, changes());
         assertEquals(0, cells.size());
     }
 
     @Test
-    void equalBoxListsShareOneShapeId() throws ProtocolException {
-        regions(0, 0, 0, 3, 1, 1);
-        world.put(0, 0, 0, STONE.clone());
-        world.put(2, 0, 0, STONE.clone());
+    void aSecondScanWithNothingDirtyReadsNothing() throws ProtocolException {
+        regions(0, 0, 0, 4, 4, 4);
+        world.fill = STONE;
         cells.scan(world);
-        assertArrayEquals(new int[] {0, 0, 0, 0, 2, 0, 0, 0}, changes());
-        // Another object with the same boxes, as a block whose shape is not cached gives each time.
-        world.put(0, 0, 0, STONE.clone());
+        assertEquals(64, world.reads);
+        world.reads = 0;
         cells.scan(world);
+        assertEquals(0, world.reads);
         assertArrayEquals(new int[0], changes());
-        assertEquals(1, cells.shapes().size());
     }
 
     @Test
-    void aCellThatLeavesEveryRegionIsRemoved() throws ProtocolException {
-        regions(0, 0, 0, 1, 1, 1, 5, 0, 0, 6, 1, 1);
-        world.put(0, 0, 0, STONE);
-        world.put(5, 0, 0, STONE);
+    void aDirtyCellInARegionIsReadOnceAndReported() throws ProtocolException {
+        regions(0, 0, 0, 4, 4, 4);
         cells.scan(world);
+        world.reads = 0;
+        set(1, 2, 3, STONE);
+        cells.scan(world);
+        assertArrayEquals(new int[] {1, 2, 3, 0}, changes());
+        assertEquals(1, world.reads);
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(0, world.reads);
+    }
+
+    @Test
+    void aDirtyCellOutsideTheRegionsIsIgnored() throws ProtocolException {
+        regions(0, 0, 0, 4, 4, 4);
+        cells.scan(world);
+        world.reads = 0;
+        set(10, 0, 0, STONE);
+        cells.scan(world);
+        assertEquals(0, world.reads);
+        assertArrayEquals(new int[0], changes());
+        assertEquals(0, cells.size());
+    }
+
+    @Test
+    void aRegionMovedByOneCellReadsOneSlab() throws ProtocolException {
+        world.fill = STONE;
+        regions(0, 0, 0, 3, 3, 3);
+        cells.scan(world);
+        world.reads = 0;
+        regions(1, 0, 0, 4, 3, 3);
+        cells.scan(world);
+        assertEquals(9, world.reads, "only the x = 3 slab is new");
+        // The x = 0 slab left the region, the x = 3 slab came in.
+        assertEquals(18, changeCount(), "9 cells left and 9 came");
+        assertEquals(27, cells.size());
+    }
+
+    @Test
+    void aCellThatLeavesEveryRegionIsReportedAsNoBlock() throws ProtocolException {
+        regions(0, 0, 0, 1, 1, 1, 5, 0, 0, 6, 1, 1);
+        set(0, 0, 0, STONE);
+        set(5, 0, 0, STONE);
+        cells.scan(world);
+        world.reads = 0;
         regions(5, 0, 0, 6, 1, 1);
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, NO_BLOCK}, changes());
         assertEquals(1, cells.size());
+        assertEquals(0, world.reads, "the cell left is not read, and the one kept is known");
+    }
+
+    @Test
+    void aCellAKeptRegionStillCoversStaysAfterTheRegionsMove() throws ProtocolException {
+        // Two regions over the same cell; the first moves away, the second keeps it.
+        regions(0, 0, 0, 1, 1, 1, 0, 0, 0, 2, 1, 1);
+        set(0, 0, 0, STONE);
+        cells.scan(world);
+        regions(7, 0, 0, 8, 1, 1, 0, 0, 0, 2, 1, 1);
+        cells.scan(world);
+        assertArrayEquals(new int[0], changes());
+        assertEquals(1, cells.size());
+    }
+
+    @Test
+    void aVolatileCellIsReadEveryScan() throws ProtocolException {
+        regions(0, 0, 0, 3, 3, 3);
+        double[] piston = STONE.clone();
+        set(1, 1, 1, piston);
+        world.volatiles.add(List.of(1, 1, 1));
+        cells.scan(world);
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(1, world.reads);
+        // Its shape changes with no block change, as a moving piston's does.
+        world.put(1, 1, 1, SLAB.clone());
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(1, world.reads);
+        assertArrayEquals(new int[] {1, 1, 1, 1}, changes());
+        // Once the block settles, it is read no more.
+        world.volatiles.clear();
+        cells.scan(world);
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(0, world.reads);
+    }
+
+    @Test
+    void anEmptyVolatileCellIsReadEveryScanToo() throws ProtocolException {
+        regions(0, 0, 0, 1, 1, 1);
+        world.volatiles.add(List.of(0, 0, 0));
+        cells.scan(world);
+        assertEquals(0, cells.size());
+        world.put(0, 0, 0, STONE);
+        cells.scan(world);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, changes());
+    }
+
+    @Test
+    void theCapCutsAtWholeSlices() throws ProtocolException {
+        world.fill = STONE;
+        // 10 cubed is 1000 cells and fits; 40 cubed is 64000 and does not; the last is left out with it.
+        regions(100, 0, 0, 110, 10, 10, 0, 0, 0, 40, 40, 40, 200, 0, 0, 201, 1, 1);
+        assertFalse(cells.scan(world));
+        int slices = (BlockCells.MAX_BLOCK_CELLS - 1000) / 1600;
+        assertEquals(1000 + slices * 1600, cells.size());
+        assertEquals(cells.size(), world.reads);
+        world.reads = 0;
+        assertFalse(cells.scan(world), "still cut, for the caller's one warning");
+        assertEquals(0, world.reads);
+        assertEquals(0, changeCount());
+        regions(0, 0, 0, 2, 2, 2);
+        assertTrue(cells.scan(world));
+        assertEquals(8, cells.size());
+    }
+
+    @Test
+    void aBodyFlungFarAsksForNoMoreThanTheCap() throws ProtocolException {
+        world.fill = STONE;
+        regions(0, Integer.MIN_VALUE / 2, 0, 1, Integer.MAX_VALUE / 2, 1);
+        assertFalse(cells.scan(world));
+        assertEquals(0, world.reads);
+    }
+
+    @Test
+    void markAllDirtyReadsEverythingOnce() throws ProtocolException {
+        regions(0, 0, 0, 4, 4, 4);
+        set(1, 1, 1, STONE);
+        cells.scan(world);
+        // A chunk load brings blocks with no block change.
+        world.put(2, 2, 2, STONE);
+        cells.markAllDirty();
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(64, world.reads);
+        assertArrayEquals(new int[] {2, 2, 2, 0}, changes());
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(0, world.reads);
+    }
+
+    @Test
+    void tooManyDirtyCellsReadEverythingOnce() throws ProtocolException {
+        regions(0, 0, 0, 4, 4, 4);
+        cells.scan(world);
+        for (int i = 0; i <= BlockCells.MAX_BLOCK_CELLS; i++) {
+            cells.markDirty(1000 + i, 0, 0);
+        }
+        world.reads = 0;
+        cells.scan(world);
+        assertEquals(64, world.reads);
+    }
+
+    @Test
+    void equalBoxListsShareOneShapeId() throws ProtocolException {
+        regions(0, 0, 0, 3, 1, 1);
+        set(0, 0, 0, STONE.clone());
+        set(2, 0, 0, STONE.clone());
+        cells.scan(world);
+        assertArrayEquals(new int[] {0, 0, 0, 0, 2, 0, 0, 0}, changes());
+        // Another object with the same boxes, as a block whose shape is not cached gives each time.
+        set(0, 0, 0, STONE.clone());
+        cells.scan(world);
+        assertArrayEquals(new int[0], changes());
+        assertEquals(1, cells.shapes().size());
     }
 
     @Test
@@ -83,6 +237,7 @@ class BlockCellsTest {
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, 0, 0, 1, 0, 0}, changes());
         world.unloaded.add(List.of(0, 0));
+        cells.markAllDirty();
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, NO_BLOCK, 0, 1, 0, NO_BLOCK}, changes());
     }
@@ -90,25 +245,12 @@ class BlockCellsTest {
     @Test
     void aCellInTwoRegionsChangesOnce() throws ProtocolException {
         regions(0, 0, 0, 1, 1, 1, -1, -1, -1, 2, 2, 2);
-        world.put(0, 0, 0, STONE);
+        set(0, 0, 0, STONE);
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, 0}, changes());
-        world.put(0, 0, 0, SLAB);
+        set(0, 0, 0, SLAB);
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, 1}, changes());
-    }
-
-    @Test
-    void theScanStopsAtTheCap() throws ProtocolException {
-        world.fill = STONE;
-        // 40 cubed is 64000 cells, past the cap.
-        regions(0, 0, 0, 40, 40, 40);
-        assertFalse(cells.scan(world));
-        assertEquals(BlockCells.MAX_BLOCK_CELLS, cells.size());
-        assertEquals(BlockCells.MAX_BLOCK_CELLS, cells.changeCount());
-        regions(0, 0, 0, 2, 2, 2);
-        assertTrue(cells.scan(world));
-        assertEquals(8, cells.size());
     }
 
     @Test
@@ -127,6 +269,12 @@ class BlockCellsTest {
         cells.take(latest);
     }
 
+    /** Changes a block as a player would: the world changes and the hook marks its cell. */
+    private void set(int x, int y, int z, double[] shape) {
+        world.put(x, y, z, shape);
+        cells.markDirty(x, y, z);
+    }
+
     private static ByteBuffer payload(int... boxes) {
         ByteBuffer payload = ByteBuffer.allocate(4 + boxes.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         payload.putInt(boxes.length / GameMessages.REGION_INTS);
@@ -140,11 +288,18 @@ class BlockCellsTest {
         return Arrays.copyOf(cells.changes(), cells.changeCount() * GameMessages.CELL_INTS);
     }
 
-    /** Blocks by position; shapes are box arrays, compared by identity as Minecraft's are. */
+    private int changeCount() {
+        return cells.changeCount();
+    }
+
+    /** Blocks by position; shapes are box arrays, compared by identity as Minecraft's are. Counts the cells it reads. */
     private static final class World implements BlockCells.Reader {
         private final Map<List<Integer>, double[]> blocks = new HashMap<>();
         private final Set<List<Integer>> unloaded = new HashSet<>();
+        private final Set<List<Integer>> volatiles = new HashSet<>();
         private double[] fill;
+        private int reads;
+        private List<Integer> last;
 
         void put(int x, int y, int z, double[] shape) {
             blocks.put(List.of(x, y, z), shape);
@@ -157,7 +312,14 @@ class BlockCellsTest {
 
         @Override
         public Object shape(int x, int y, int z) {
-            return blocks.getOrDefault(List.of(x, y, z), fill);
+            reads++;
+            last = List.of(x, y, z);
+            return blocks.getOrDefault(last, fill);
+        }
+
+        @Override
+        public boolean volatileShape() {
+            return volatiles.contains(last);
         }
 
         @Override
