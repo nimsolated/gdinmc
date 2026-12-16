@@ -7,14 +7,17 @@ import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -81,6 +84,42 @@ public final class GamePlay {
             return movement;
         }
         return GameBlocks.collide((LocalPlayer) entity, movement);
+    }
+
+    /**
+     * Whether a game body holds {@code player} up where Minecraft's edge check found no block: under its box moved by dx, dz, within
+     * {@code height} below its feet. Asked for every player that sneaks, on the server's thread too, so it answers false at once for
+     * any but the Owner while a game plays.
+     */
+    public static boolean ownerStandsOn(Player player, double dx, double dz, float height) {
+        if (playingOn == null || player != Minecraft.getInstance().player) {
+            return false;
+        }
+        return GameBlocks.standsOn((LocalPlayer) player, dx, dz, height);
+    }
+
+    /** Notes a block that changed in the client's world, for the game's blocks. Called for every one, so it returns at once if no game. */
+    public static void blockChanged(BlockPos pos) {
+        if (playingOn != null) {
+            GameBlocks.blockChanged(pos);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        chunkChanged(event);
+    }
+
+    @SubscribeEvent
+    public static void onChunkUnload(ChunkEvent.Unload event) {
+        chunkChanged(event);
+    }
+
+    private static void chunkChanged(ChunkEvent event) {
+        // The integrated server's levels post these too, on its own thread.
+        if (event.getLevel().isClientSide() && playingOn != null) {
+            GameBlocks.chunkChanged();
+        }
     }
 
     @SubscribeEvent

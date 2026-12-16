@@ -465,6 +465,9 @@ func _send_object(id: int) -> void:
 
 
 func _send_transforms() -> void:
+	# The moved set waits for a Minecraft that reads again, so the next TRANSFORMS carries the newest places.
+	if _connection.backlogged():
+		return
 	var count := 0
 	for i in _moved_count:
 		if _objects.items[_moved_ids[i]] != null:

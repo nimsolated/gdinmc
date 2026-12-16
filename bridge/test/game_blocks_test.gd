@@ -54,7 +54,7 @@ func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() 
 	assert_int(late.collision_mask).is_equal(1 | BLOCK_LAYER)
 	# A mask set after the node came gets the layer at the next state poll.
 	none.collision_mask = 2
-	await _frames(10)
+	await _polls()
 	assert_int(none.collision_mask).is_equal(2 | BLOCK_LAYER)
 	assert_int(area.collision_mask).is_equal(3)
 
@@ -168,6 +168,23 @@ func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> v
 			[Vector3(21, 10, 0.5), Vector3(21, -2, 0.5), 0.0]]))
 
 
+func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	_start()
+	_connection.stuck = true
+	await _polls()
+	ball.position = Vector3(10.5, 0.5, 0.5)
+	await _polls()
+	assert_array(_connection.sent).is_empty()
+	_connection.stuck = false
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_connection.sent).is_equal([expected])
+
+
 ## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
 ## The errors they print are expected.
 func test_leaving_the_tree_frees_every_physics_rid() -> void:
@@ -256,14 +273,17 @@ func _path_regions(paths: Array) -> PackedByteArray:
 	return bytes
 
 
-## Waits long enough for two polls. Counting physics frames is not enough: one slow frame runs several physics steps before
-## the poll's _process.
+## Waits two polls' time, so at least one poll runs after the call.
 func _polls() -> void:
 	await _seconds(2.0 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND)
 
 
+## Waits on the clock the polls and paths run on. Neither a timer nor a count of physics frames does: Godot smooths the process
+## delta, so game time can run twice as fast as real time, and one slow frame runs several physics steps before any process.
 func _seconds(seconds: float) -> void:
-	await get_tree().create_timer(seconds).timeout
+	var until := Time.get_ticks_usec() + int(seconds * 1000000)
+	while Time.get_ticks_usec() < until:
+		await get_tree().process_frame
 
 
 func _frames(count: int) -> void:
@@ -282,6 +302,11 @@ func _until(condition: Callable) -> bool:
 
 class FakeConnection extends "res://addons/gdinmc_bridge/game/game_connection.gd":
 	var sent: Array[PackedByteArray] = []
+	## A Minecraft that reads too slowly.
+	var stuck := false
+
+	func backlogged() -> bool:
+		return stuck
 
 	func send(bytes: PackedByteArray) -> void:
 		sent.append(bytes.duplicate())

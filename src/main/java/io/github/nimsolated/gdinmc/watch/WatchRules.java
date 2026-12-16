@@ -20,9 +20,10 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Every hop holds one update in flight. An Owner with a Viewer in range gets one credit, and the next one no sooner than
  * {@link WatchLimits#ticksBetweenPictures()} after the last, once an update used the one before. An update without a credit is dropped.
- * An update carries only the {@link PictureTiles} that changed, each within its share of the byte limit. The rules keep the newest of
- * each tile and send a Viewer, once it confirmed the last, every tile that changed since: a slow Viewer skips pictures instead of filling
- * the server's send queue, and a Viewer that just came into range gets them all.
+ * When the limits change while a credit is out, the Owner gets another with the new limits, and an update for the one before is
+ * still taken: it may be on its way already. An update carries only the {@link PictureTiles} that changed, each within its share of
+ * the byte limit. The rules keep the newest of each tile and send a Viewer, once it confirmed the last, every tile that changed since:
+ * a slow Viewer skips pictures instead of filling the server's send queue, and a Viewer that just came into range gets them all.
  */
 public final class WatchRules {
 
@@ -30,10 +31,10 @@ public final class WatchRules {
     private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
 
     /**
-     * A player as the rules see them. Levels are only compared; {@code watchable} is false for spectators and invisible players. The
-     * name is the one an Owner's allow list holds.
+     * A player as the rules see them. Levels and teams are only compared; {@code watchable} is false for spectators and invisible
+     * players. The name is the one an Owner's allow list holds, and the team is the player's scoreboard team, null without one.
      */
-    public record Spot(Object level, double x, double y, double z, boolean watchable, String name) {
+    public record Spot(Object level, double x, double y, double z, boolean watchable, String name, @Nullable Object team) {
     }
 
     /** What the relay sends. {@code show} carries the state, so a changed state goes out through it too. */
@@ -56,6 +57,13 @@ public final class WatchRules {
         MonitorState state;
         boolean changed = true;
         boolean creditOut;
+        /** The limits the newest credit carried. */
+        @Nullable WatchLimits creditLimits;
+        /**
+         * Credits a newer one with other limits replaced, whose updates are still taken. The next credit never waits for them: an
+         * Owner's client that held one keeps only the newest and answers once, and the unused one stays until the entry goes.
+         */
+        int replacedCredits;
         long lastCreditTick = Long.MIN_VALUE / 2;
         /** Null until an update with every tile came. */
         @Nullable PictureSize size;
@@ -97,6 +105,8 @@ public final class WatchRules {
     private final Set<UUID> optedOut = new HashSet<>();
     /** Per Owner who chose them, the Viewers who may see the panel. Names compare without case, as Minecraft's do. */
     private final Map<UUID, Set<String>> allowed = new HashMap<>();
+    /** Owners who let the players on their scoreboard team see the panel too. */
+    private final Set<UUID> teamAllowed = new HashSet<>();
     /**
      * The Viewer count each Owner was last sent, kept apart from {@link #watched} because the 0 must still go out after the Owner's
      * entry went. Only Owners with Viewers are in it.
@@ -140,11 +150,17 @@ public final class WatchRules {
     }
 
     /**
-     * The players an Owner lets see their panel. Empty lets everyone. A list whose names are all invalid lets nobody, since the Owner
-     * meant to limit who sees it. The next tick hides the panel from a Viewer no longer on the list.
+     * The players an Owner lets see their panel, and with {@code team} also the players on the Owner's scoreboard team. No names and no
+     * team lets everyone. A list whose names are all invalid lets nobody, since the Owner meant to limit who sees it, and so does the
+     * team alone while the Owner is on none. The next tick hides the panel from a Viewer no longer let in, or no longer on the team.
      */
-    public void allowedViewers(UUID owner, List<String> names) {
-        if (names.isEmpty()) {
+    public void allowedViewers(UUID owner, List<String> names, boolean team) {
+        if (team) {
+            teamAllowed.add(owner);
+        } else {
+            teamAllowed.remove(owner);
+        }
+        if (names.isEmpty() && !team) {
             allowed.remove(owner);
             return;
         }
@@ -169,11 +185,15 @@ public final class WatchRules {
      */
     public boolean tiles(UUID owner, PictureSize size, List<PictureTiles.Tile> update) {
         Watched entry = watched.get(owner);
-        if (entry == null || !entry.creditOut) {
+        if (entry == null || !entry.creditOut && entry.replacedCredits == 0) {
             return false;
         }
         // Used either way: an update made for limits that were lowered since must not stop the Owner's next credit.
-        entry.creditOut = false;
+        if (entry.creditOut) {
+            entry.creditOut = false;
+        } else {
+            entry.replacedCredits--;
+        }
         if (update.isEmpty()) {
             return true;
         }
@@ -252,8 +272,14 @@ public final class WatchRules {
             }
             watchedOwner.changed = false;
             boolean anyViewer = shownTo.containsKey(owner);
-            if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= limits.ticksBetweenPictures()) {
+            if (watchedOwner.creditOut && !limits.equals(watchedOwner.creditLimits)) {
+                // The Owner's client makes its picture for the credit it holds, which an idle editor may leave unanswered for long.
+                watchedOwner.replacedCredits++;
+                watchedOwner.creditLimits = limits;
+                out.credit(owner, limits);
+            } else if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= limits.ticksBetweenPictures()) {
                 watchedOwner.creditOut = true;
+                watchedOwner.creditLimits = limits;
                 watchedOwner.lastCreditTick = tick;
                 out.credit(owner, limits);
             }
@@ -280,6 +306,7 @@ public final class WatchRules {
         watched.remove(player);
         optedOut.remove(player);
         allowed.remove(player);
+        teamAllowed.remove(player);
         viewersSent.remove(player);
         for (Map<UUID, Shown> viewers : shownTo.values()) {
             viewers.remove(player);
@@ -291,6 +318,7 @@ public final class WatchRules {
         shownTo.clear();
         optedOut.clear();
         allowed.clear();
+        teamAllowed.clear();
         viewersSent.clear();
     }
 
@@ -307,7 +335,9 @@ public final class WatchRules {
             return false;
         }
         Set<String> names = allowed.get(owner);
-        if (names != null && !names.contains(at.name())) {
+        // A teammate as Minecraft's Team.isAlliedTo has it: the same team, and never no team.
+        if (names != null && !names.contains(at.name())
+                && !(from.team() != null && from.team() == at.team() && teamAllowed.contains(owner))) {
             return false;
         }
         double dx = from.x() - at.x();
