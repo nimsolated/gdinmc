@@ -5,7 +5,6 @@
 [ext_resource type="MeshLibrary" path="res://sample/blocks.meshlib" id="3_blocks"]
 [ext_resource type="Script" path="res://sample/fall.gd" id="3_fall"]
 [ext_resource type="Script" path="res://sample/move_once.gd" id="4_move"]
-[ext_resource type="Script" path="res://sample/remote_target.gd" id="5_remote"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
@@ -190,7 +189,6 @@ albedo_color = Color(0.3, 0.85, 1, 0.4)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0.5, -5)
 mesh = SubResource("BoxMesh_box")
 surface_material_override/0 = SubResource("StandardMaterial3D_textured")
-script = ExtResource("5_remote")
 
 [node name="Spinner" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, -5)
@@ -257,7 +255,6 @@ mesh = SubResource("BoxMesh_box")
 material_override = SubResource("ShaderMaterial_green")
 [node name="FrontBall" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 3, -2.5)
-script = ExtResource("5_remote")
 
 [node name="Shape" type="CollisionShape3D" parent="FrontBall"]
 shape = SubResource("SphereShape3D_ball")

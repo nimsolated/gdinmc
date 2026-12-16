@@ -70,14 +70,12 @@ func _enter_tree() -> void:
 		_test_probe = TestProbe.new()
 		add_child(_test_probe)
 		add_control_to_container(CONTAINER_TOOLBAR, _test_probe.text_field)
-		add_debugger_plugin(_test_probe.remote_edits)
 		_test_scene_pending = ResourceLoader.exists(TEST_SCENE)
 
 
 func _exit_tree() -> void:
 	if _test_probe:
 		remove_control_from_container(CONTAINER_TOOLBAR, _test_probe.text_field)
-		remove_debugger_plugin(_test_probe.remote_edits)
 		_test_probe.text_field.queue_free()
 		_test_probe.queue_free()
 		_test_probe = null
