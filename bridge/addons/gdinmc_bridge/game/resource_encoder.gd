@@ -1,12 +1,16 @@
 extends RefCounted
 
-## Turns Godot's meshes, textures, materials and collision shapes into the plain data game_protocol.gd encodes.
+## Turns Godot's meshes, textures, materials, sprites, MultiMesh buffers and collision shapes into the plain data
+## game_protocol.gd encodes.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
 const GameProtocol := preload("game_protocol.gd")
 const MAX_TEXTURE_SIDE := 2048
 ## The wire's transparency for each BaseMaterial3D.Transparency: opaque, blend, cutout, cutout, blend.
 const TRANSPARENCY: Array[int] = [0, 2, 1, 1, 2]
+## The wire's transparency for each SpriteBase3D.AlphaCutMode of a transparent sprite, as Godot picks its material: disabled and
+## the opaque pre-pass blend, discard and hash cut out.
+const SPRITE_TRANSPARENCY: Array[int] = [2, 1, 2, 1]
 const NEAREST_FILTERS: Array[int] = [
 	BaseMaterial3D.TEXTURE_FILTER_NEAREST,
 	BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
@@ -174,3 +178,100 @@ static func _surface(mesh: Mesh, s: int) -> Array:
 		indices[i + 2] = second
 	arrays[Mesh.ARRAY_INDEX] = indices
 	return arrays
+
+
+## Writes the MATERIAL that draws [param sprite]: Godot builds a sprite's material from its own flags, not from a Material.
+static func write_sprite_material(bytes: PackedByteArray, id: int, sprite: SpriteBase3D) -> void:
+	var flags := 0
+	if sprite.texture_filter in NEAREST_FILTERS:
+		flags |= 1
+	if not sprite.shaded:
+		flags |= 8
+	GameProtocol.write_material(bytes, id, sprite.modulate, -1, SPRITE_TRANSPARENCY[sprite.alpha_cut] if sprite.transparent else 0,
+			sprite.alpha_scissor_threshold, BaseMaterial3D.CULL_DISABLED if sprite.double_sided else BaseMaterial3D.CULL_BACK, flags,
+			Vector2.ONE, Vector2.ZERO)
+
+
+## The texture whose pixels [param sprite] shows now: its frame's, or the atlas of an AtlasTexture frame. Null for none.
+static func sprite_texture(sprite: SpriteBase3D) -> Texture2D:
+	var texture := _frame_texture(sprite)
+	return (texture as AtlasTexture).atlas if texture is AtlasTexture else texture
+
+
+## Writes [param sprite]'s SPRITE message into [param bytes] in place: its quad and its frame's place in [method sprite_texture],
+## laid out as Godot's Sprite3D and AnimatedSprite3D draw them.
+static func write_sprite(bytes: PackedByteArray, id: int, sprite: SpriteBase3D, texture_id: int) -> void:
+	var texture := _frame_texture(sprite)
+	if texture == null:
+		GameProtocol.write_sprite(bytes, id, -1, sprite.axis, Rect2(), Vector2.ZERO, Vector2.ZERO)
+		return
+	var size := texture.get_size()
+	var source := Rect2(Vector2.ZERO, size)
+	if sprite is Sprite3D:
+		var sheet := sprite as Sprite3D
+		if sheet.region_enabled:
+			source = sheet.region_rect
+		source.size /= Vector2(sheet.hframes, sheet.vframes)
+		source.position += Vector2(sheet.frame % sheet.hframes, sheet.frame / sheet.hframes) * source.size
+	var quad := Rect2(sprite.offset, source.size)
+	if sprite.centered:
+		quad.position -= source.size / 2
+	if texture is AtlasTexture:
+		# AtlasTexture.get_rect_region, which scripts cannot call: the frame moves into the atlas and is cut to the region,
+		# and the quad shrinks with it, flipped upright since the quad's y grows up where the texture's rows grow down.
+		var atlas := texture as AtlasTexture
+		size = atlas.atlas.get_size()
+		var region := Rect2(atlas.region.position, Vector2(atlas.region.size.x if atlas.region.size.x > 0 else size.x,
+				atlas.region.size.y if atlas.region.size.y > 0 else size.y))
+		var scale := quad.size / source.size
+		source.position += atlas.region.position - atlas.margin.position
+		var cut := region.intersection(source)
+		var shrunk := Rect2(quad.position + (cut.position - source.position) * scale, cut.size * scale)
+		shrunk.position.y = quad.end.y - (shrunk.end.y - quad.position.y)
+		quad = shrunk
+		source = cut
+	var uv_scale := source.size / size
+	var uv_offset := source.position / size
+	if sprite.flip_h:
+		uv_offset.x += uv_scale.x
+		uv_scale.x = -uv_scale.x
+	if sprite.flip_v:
+		uv_offset.y += uv_scale.y
+		uv_scale.y = -uv_scale.y
+	GameProtocol.write_sprite(bytes, id, texture_id, sprite.axis,
+			Rect2(quad.position * sprite.pixel_size, quad.size * sprite.pixel_size), uv_scale, uv_offset)
+
+
+## [param multimesh]'s visible instances as INSTANCES sends them: the buffer itself when all show, so an unchanged MultiMesh
+## is compared without a copy. Empty for none and for a 2D MultiMesh, which a MultiMeshInstance3D does not place in 3D.
+static func instance_floats(multimesh: MultiMesh) -> PackedFloat32Array:
+	if multimesh == null or multimesh.transform_format != MultiMesh.TRANSFORM_3D:
+		return PackedFloat32Array()
+	var buffer := multimesh.buffer
+	var shown := multimesh.visible_instance_count
+	if shown < 0 or shown >= multimesh.instance_count:
+		return buffer
+	return buffer.slice(0, buffer.size() / multimesh.instance_count * shown)
+
+
+## What follows each transform in [method instance_floats]: 1 for colours, 2 for custom data.
+static func instance_flags(multimesh: MultiMesh) -> int:
+	if multimesh == null:
+		return 0
+	return (1 if multimesh.use_colors else 0) | (2 if multimesh.use_custom_data else 0)
+
+
+static func _frame_texture(sprite: SpriteBase3D) -> Texture2D:
+	var texture: Texture2D = null
+	if sprite is Sprite3D:
+		texture = (sprite as Sprite3D).texture
+	else:
+		var animated := sprite as AnimatedSprite3D
+		var frames := animated.sprite_frames
+		if frames != null and frames.has_animation(animated.animation) \
+				and animated.frame < frames.get_frame_count(animated.animation):
+			texture = frames.get_frame_texture(animated.animation, animated.frame)
+	# An AtlasTexture with no atlas draws nothing in Godot either.
+	if texture is AtlasTexture and (texture as AtlasTexture).atlas == null:
+		return null
+	return texture

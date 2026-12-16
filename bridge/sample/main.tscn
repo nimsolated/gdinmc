@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://sample/spin.gd" id="1_spin"]
 [ext_resource type="Script" path="res://sample/slide_once.gd" id="2_slide"]
+[ext_resource type="MeshLibrary" path="res://sample/blocks.meshlib" id="3_blocks"]
 [ext_resource type="Script" path="res://sample/fall.gd" id="3_fall"]
 [ext_resource type="Script" path="res://sample/move_once.gd" id="4_move"]
 [ext_resource type="Script" path="res://sample/remote_target.gd" id="5_remote"]
@@ -30,6 +31,78 @@ albedo_color = Color(0.85, 0.35, 0.2, 1)
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hidden"]
 albedo_color = Color(1, 0, 1, 1)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_instances"]
+vertex_color_use_as_albedo = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_instance"]
+material = SubResource("StandardMaterial3D_instances")
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="MultiMesh" id="MultiMesh_row"]
+transform_format = 1
+use_colors = true
+instance_count = 3
+mesh = SubResource("BoxMesh_instance")
+buffer = PackedFloat32Array(1, 0, 0, -0.6, 0, 1, 0, 0.25, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0.25, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0.6, 0, 1, 0, 0.25, 0, 0, 1, 0, 0, 0, 1, 1)
+
+[sub_resource type="Gradient" id="Gradient_sprite"]
+colors = PackedColorArray(1, 1, 0, 1, 1, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_sprite"]
+gradient = SubResource("Gradient_sprite")
+width = 64
+height = 64
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[sub_resource type="Gradient" id="Gradient_frames"]
+colors = PackedColorArray(0.2, 0.9, 0.9, 1, 0.2, 0.9, 0.9, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_small_frame"]
+gradient = SubResource("Gradient_frames")
+width = 32
+height = 32
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_large_frame"]
+gradient = SubResource("Gradient_frames")
+width = 64
+height = 64
+
+[sub_resource type="SpriteFrames" id="SpriteFrames_two"]
+animations = [{
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("GradientTexture2D_small_frame")
+}, {
+"duration": 1.0,
+"texture": SubResource("GradientTexture2D_large_frame")
+}],
+"loop": true,
+"name": &"default",
+"speed": 5.0
+}]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_see_through"]
+transparency = 1
+albedo_color = Color(1, 0, 0, 0.5)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_behind"]
+albedo_color = Color(0, 1, 0, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_large"]
+size = Vector3(1.5, 1.5, 1.5)
+
+[sub_resource type="Shader" id="Shader_green"]
+code = "shader_type spatial;
+
+void fragment() {
+	ALBEDO = vec3(0.2, 0.8, 0.3);
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_green"]
+shader = SubResource("Shader_green")
 [sub_resource type="SphereShape3D" id="SphereShape3D_ball"]
 radius = 0.4
 
@@ -137,6 +210,51 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -4)
 mesh = SubResource("BoxMesh_box")
 surface_material_override/0 = SubResource("StandardMaterial3D_hidden")
 
+[node name="BoxWithHole" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.5, 0.75, -9)
+size = Vector3(1.5, 1.5, 1.5)
+
+[node name="Hole" type="CSGBox3D" parent="BoxWithHole"]
+operation = 2
+size = Vector3(0.7, 0.7, 2)
+
+[node name="InstanceRow" type="MultiMeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 0, -9)
+multimesh = SubResource("MultiMesh_row")
+
+[node name="Blocks" type="GridMap" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -9)
+mesh_library = ExtResource("3_blocks")
+cell_size = Vector3(1, 1, 1)
+data = {
+"cells": PackedInt32Array(0, 0, 0, 65536, 0, 1)
+}
+
+[node name="Sprite" type="Sprite3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 3, -9)
+pixel_size = 0.015625
+texture = SubResource("GradientTexture2D_sprite")
+
+[node name="AnimatedSprite" type="AnimatedSprite3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 2.5, -9)
+pixel_size = 0.015625
+sprite_frames = SubResource("SpriteFrames_two")
+frame = 1
+
+[node name="SeeThroughBox" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.5, 0.5, -8)
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_see_through")
+
+[node name="BoxBehind" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0.75, -10)
+mesh = SubResource("BoxMesh_large")
+surface_material_override/0 = SubResource("StandardMaterial3D_behind")
+
+[node name="ShaderBox" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 2.5, -9)
+mesh = SubResource("BoxMesh_box")
+material_override = SubResource("ShaderMaterial_green")
 [node name="FrontBall" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 3, -2.5)
 script = ExtResource("5_remote")

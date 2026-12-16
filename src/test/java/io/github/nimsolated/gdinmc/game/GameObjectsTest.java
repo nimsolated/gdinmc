@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.game;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -10,8 +11,10 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.BodyShape;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
+import io.github.nimsolated.gdinmc.game.GameMessages.Instances;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
 import io.github.nimsolated.gdinmc.game.GameMessages.Message;
+import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
@@ -153,6 +156,59 @@ class GameObjectsTest {
         assertEquals(10, box[3]);
         assertEquals(1, box[4]);
         assertEquals(0, box[5]);
+    }
+
+    @Test
+    void aMultiMeshTakesANewInstanceCountAndItsBoundsCoverEveryInstance() throws ProtocolException {
+        inbox.add(TRIANGLE);
+        inbox.add(new GameObject(0, 0, true, new int[0]));
+        inbox.add(new Instances(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 0,
+            1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 0}, null));
+        inbox.addTransforms(transforms(0, 0, 10, 0));
+        replay();
+        assertEquals(3, objects.instanceCount(0));
+        double[] box = new double[6];
+        objects.bounds(0, box);
+        assertArrayEquals(new double[] {-5, 10, 0, 6, 11, 0}, box);
+        objects.bounds(0, 1, box);
+        assertArrayEquals(new double[] {5, 10, 0, 6, 11, 0}, box);
+
+        inbox.add(new Instances(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0}, null));
+        replay();
+        assertEquals(1, objects.instanceCount(0));
+        objects.bounds(0, box);
+        assertArrayEquals(new double[] {2, 10, 0, 3, 11, 0}, box);
+
+        inbox.add(new Instances(0, new float[0], null));
+        replay();
+        assertFalse(objects.draws(0), "A MultiMesh with no instances draws nothing");
+    }
+
+    @Test
+    void aSpriteLaysItsQuadOnItsAxisAndForgetsItWhenFreed() throws ProtocolException {
+        inbox.add(new GameObject(2, -1, true, new int[] {0}));
+        inbox.addTransforms(transforms(2, 10, 0, 0));
+        // Facing along Y, a quad 2 wide and 4 high whose corner is at (1, 3) on the plane.
+        inbox.add(new Sprite(2, 0, 1, new float[] {1, 3, 2, 4}, new float[] {1, 1, 0, 0}));
+        replay();
+        assertTrue(objects.draws(2));
+        assertEquals(-1, objects.instanceCount(2));
+        float[] placement = new float[12];
+        objects.placement(2, -1, placement);
+        // Godot lays a Y sprite's width along +X and its height along -Z, facing +Y.
+        assertArrayEquals(new float[] {2, 0, 0, 0, 0, -4, 0, 1, 0, 11, 0, -3}, placement);
+        double[] box = new double[6];
+        objects.bounds(2, box);
+        assertArrayEquals(new double[] {11, 0, -7, 13, 0, -3}, box);
+
+        inbox.add(new Sprite(2, -1, 2, new float[] {0, 0, 1, 1}, new float[] {1, 1, 0, 0}));
+        replay();
+        assertFalse(objects.draws(2), "A sprite with no texture draws nothing");
+
+        inbox.add(new Free(GameMessages.FREE_OBJECT, 2));
+        inbox.add(new GameObject(2, 0, true, new int[0]));
+        replay();
+        assertNull(objects.sprite(2), "The new object 2 is not the old sprite");
     }
 
     private void replay() {

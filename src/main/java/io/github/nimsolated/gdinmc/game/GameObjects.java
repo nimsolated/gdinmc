@@ -3,8 +3,10 @@ package io.github.nimsolated.gdinmc.game;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
+import io.github.nimsolated.gdinmc.game.GameMessages.Instances;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
 import io.github.nimsolated.gdinmc.game.GameMessages.Message;
+import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
@@ -23,6 +25,8 @@ import org.jetbrains.annotations.Nullable;
 public final class GameObjects {
 
     private static final int FIRST_CAPACITY = 16;
+    /** The box of the unit quad every sprite draws, in the quad's own space. */
+    private static final float[] UNIT_QUAD = {0, 0, 0, 1, 1, 0};
     private static final int[] NO_MATERIALS = {};
 
     private boolean[] live = new boolean[FIRST_CAPACITY];
@@ -35,11 +39,20 @@ public final class GameObjects {
     private @Nullable Body[] bodies = new Body[FIRST_CAPACITY];
     private float[] transforms = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
     private int[] light = new int[FIRST_CAPACITY];
+    /** Per object, its sprite frame, or null for an object that draws a mesh. */
+    private @Nullable Sprite[] sprites = new Sprite[FIRST_CAPACITY];
+    /** Per sprite, where its unit quad lies in its own space, in a transform's order. */
+    private float[] quads = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
+    /** Per object, its MultiMesh instances, or null for an object that draws its mesh once. */
+    private @Nullable Instances[] instances = new Instances[FIRST_CAPACITY];
     private boolean[] meshLive = new boolean[FIRST_CAPACITY];
     /** Per mesh, its box in its own space: min x, y, z then max x, y, z. */
     private float[] meshBounds = new float[FIRST_CAPACITY * 6];
     private int count;
     private long transformChanges;
+    /** Render thread only, as the whole store is. */
+    private final float[] scratch = new float[GameMessages.TRANSFORM_FLOATS];
+    private final double[] instanceBox = new double[6];
 
     /** One past the highest id an object could have. */
     public int capacity() {
@@ -80,7 +93,25 @@ public final class GameObjects {
 
     /** Whether the object has something to draw now. */
     public boolean draws(int id) {
-        return live(id) && visible[id] && placed[id] && meshLive(mesh[id]);
+        if (!live(id) || !visible[id] || !placed[id]) {
+            return false;
+        }
+        Sprite sprite = sprites[id];
+        return sprite != null ? sprite.texture() >= 0 : meshLive(mesh[id]) && instanceCount(id) != 0;
+    }
+
+    public @Nullable Sprite sprite(int id) {
+        return sprites[id];
+    }
+
+    public @Nullable Instances instances(int id) {
+        return instances[id];
+    }
+
+    /** How many times the object draws its mesh, one per MultiMesh instance, or -1 for an object that draws it once. */
+    public int instanceCount(int id) {
+        Instances own = instances[id];
+        return own != null ? own.count() : -1;
     }
 
     public int mesh(int id) {
@@ -102,23 +133,45 @@ public final class GameObjects {
         light[id] = packed;
     }
 
-    /** Fills {@code box} with the object's box in the game's space, min x, y, z then max x, y, z. Its mesh must be live. */
-    public void bounds(int id, double[] box) {
+    /**
+     * Fills {@code out} with the transform, in the game's space, that places what the object draws: a sprite's quad, instance
+     * {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh.
+     */
+    public void placement(int id, int instance, float[] out) {
         int t = id * GameMessages.TRANSFORM_FLOATS;
-        int b = mesh[id] * 6;
-        // Arvo's method: each output axis adds, per input axis, the smaller and the larger of the two scaled corners.
-        for (int i = 0; i < 3; i++) {
-            double min = transforms[t + 9 + i];
-            double max = min;
-            for (int j = 0; j < 3; j++) {
-                float m = transforms[t + j * 3 + i];
-                double a = m * meshBounds[b + j];
-                double c = m * meshBounds[b + 3 + j];
-                min += Math.min(a, c);
-                max += Math.max(a, c);
+        Instances own = instances[id];
+        if (sprites[id] != null) {
+            compose(transforms, t, quads, t, out);
+        } else if (instance >= 0 && own != null) {
+            compose(transforms, t, own.transforms(), instance * GameMessages.TRANSFORM_FLOATS, out);
+        } else {
+            System.arraycopy(transforms, t, out, 0, GameMessages.TRANSFORM_FLOATS);
+        }
+    }
+
+    /**
+     * Fills {@code box} with the box in the game's space, min x, y, z then max x, y, z, of what {@link #placement} places. The object
+     * must draw.
+     */
+    public void bounds(int id, int instance, double[] box) {
+        placement(id, instance, scratch);
+        if (sprites[id] != null) {
+            transformBox(scratch, UNIT_QUAD, 0, box);
+        } else {
+            transformBox(scratch, meshBounds, mesh[id] * 6, box);
+        }
+    }
+
+    /** Fills {@code box} with the whole object's box, round every instance of a MultiMesh. The object must draw. */
+    public void bounds(int id, double[] box) {
+        int instanceCount = instanceCount(id);
+        bounds(id, instanceCount > 0 ? 0 : -1, box);
+        for (int instance = 1; instance < instanceCount; instance++) {
+            bounds(id, instance, instanceBox);
+            for (int i = 0; i < 3; i++) {
+                box[i] = Math.min(box[i], instanceBox[i]);
+                box[3 + i] = Math.max(box[3 + i], instanceBox[3 + i]);
             }
-            box[i] = min;
-            box[3 + i] = max;
         }
     }
 
@@ -145,9 +198,16 @@ public final class GameObjects {
                 materials[b.id()] = NO_MATERIALS;
                 bodies[b.id()] = b;
             }
+            case Sprite s when live(s.id()) -> {
+                sprites[s.id()] = s;
+                quad(s, quads, s.id() * GameMessages.TRANSFORM_FLOATS);
+            }
+            case Instances i when live(i.id()) -> instances[i.id()] = i;
             case Free f when f.kind() == GameMessages.FREE_OBJECT && live(f.id()) -> {
                 live[f.id()] = false;
                 materials[f.id()] = null;
+                sprites[f.id()] = null;
+                instances[f.id()] = null;
                 bodies[f.id()] = null;
                 count--;
             }
@@ -172,6 +232,8 @@ public final class GameObjects {
         Arrays.fill(live, false);
         Arrays.fill(meshLive, false);
         Arrays.fill(materials, null);
+        Arrays.fill(sprites, null);
+        Arrays.fill(instances, null);
         Arrays.fill(bodies, null);
         count = 0;
     }
@@ -183,12 +245,62 @@ public final class GameObjects {
             live[id] = true;
             placed[id] = false;
             light[id] = -1;
+            sprites[id] = null;
+            instances[id] = null;
             count++;
         }
     }
 
     private boolean meshLive(int id) {
         return id >= 0 && id < meshLive.length && meshLive[id];
+    }
+
+    /** Lays the unit quad on the sprite's plane as Godot's SpriteBase3D lays a frame out along its axis, its normal along the axis. */
+    private static void quad(Sprite sprite, float[] out, int at) {
+        float[] rect = sprite.rect();
+        int axis = sprite.axis();
+        onPlane(axis, rect[2], 0, out, at);
+        onPlane(axis, 0, rect[3], out, at + 3);
+        Arrays.fill(out, at + 6, at + 9, 0f);
+        out[at + 6 + axis] = 1f;
+        onPlane(axis, rect[0], rect[1], out, at + 9);
+    }
+
+    /** A point at (u, v) on the plane of a sprite facing along {@code axis}: Godot's Z sprite is upright, X and Y turn it after. */
+    private static void onPlane(int axis, float u, float v, float[] out, int at) {
+        out[at] = axis == 0 ? 0 : u;
+        out[at + 1] = axis == 1 ? 0 : v;
+        out[at + 2] = axis == 2 ? 0 : axis == 1 ? -v : -u;
+    }
+
+    /** {@code out} is {@code outer} after {@code inner}: inner's basis and origin carried by outer. */
+    private static void compose(float[] outer, int o, float[] inner, int i, float[] out) {
+        for (int column = 0; column < 4; column++) {
+            for (int row = 0; row < 3; row++) {
+                float value = column == 3 ? outer[o + 9 + row] : 0;
+                for (int k = 0; k < 3; k++) {
+                    value += outer[o + k * 3 + row] * inner[i + column * 3 + k];
+                }
+                out[column * 3 + row] = value;
+            }
+        }
+    }
+
+    /** Arvo's method: each output axis adds, per input axis, the smaller and the larger of the two scaled corners of the local box. */
+    private static void transformBox(float[] transform, float[] local, int at, double[] box) {
+        for (int i = 0; i < 3; i++) {
+            double min = transform[9 + i];
+            double max = min;
+            for (int j = 0; j < 3; j++) {
+                float m = transform[j * 3 + i];
+                double a = m * local[at + j];
+                double c = m * local[at + 3 + j];
+                min += Math.min(a, c);
+                max += Math.max(a, c);
+            }
+            box[i] = min;
+            box[3 + i] = max;
+        }
     }
 
     private void measure(Mesh m) {
@@ -221,6 +333,9 @@ public final class GameObjects {
         bodies = Arrays.copyOf(bodies, capacity);
         transforms = Arrays.copyOf(transforms, capacity * GameMessages.TRANSFORM_FLOATS);
         light = Arrays.copyOf(light, capacity);
+        sprites = Arrays.copyOf(sprites, capacity);
+        quads = Arrays.copyOf(quads, capacity * GameMessages.TRANSFORM_FLOATS);
+        instances = Arrays.copyOf(instances, capacity);
     }
 
     private void growMeshes(int id) {

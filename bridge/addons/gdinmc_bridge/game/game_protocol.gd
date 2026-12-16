@@ -9,6 +9,8 @@ const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
 const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
+## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
+const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 41
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
 const REGION_BYTES := 6 * 4
@@ -27,7 +29,8 @@ enum MessageType {
 	TEXTURE = 3,
 	MATERIAL = 4,
 	OBJECT = 5,
-	# 6 and 7 are kept for SPRITE and INSTANCES.
+	SPRITE = 6,
+	INSTANCES = 7,
 	FREE = 8,
 	TRANSFORMS = 9,
 	BLOCK_REGIONS = 10,
@@ -141,6 +144,37 @@ static func encode_object(id: int, mesh_id: int, visible: bool, material_ids: Pa
 	message.put_u8(1 if visible else 0)
 	message.put_u16(material_ids.size())
 	message.put_data(material_ids.to_byte_array())
+	return _end(message)
+
+
+## Writes a whole SPRITE message into [param bytes] in place, so a frame change allocates nothing. [param rect] is the quad on
+## the plane of [param axis] in the sprite's own space; [param uv_scale] and [param uv_offset] put the frame on the quad.
+static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis: Vector3.Axis, rect: Rect2, uv_scale: Vector2,
+		uv_offset: Vector2) -> void:
+	bytes.resize(SPRITE_MESSAGE_BYTES)
+	bytes.encode_u32(0, SPRITE_MESSAGE_BYTES - 4)
+	bytes[4] = MessageType.SPRITE
+	bytes.encode_u32(5, id)
+	bytes.encode_s32(9, texture_id)
+	bytes[13] = axis
+	bytes.encode_float(14, rect.position.x)
+	bytes.encode_float(18, rect.position.y)
+	bytes.encode_float(22, rect.size.x)
+	bytes.encode_float(26, rect.size.y)
+	bytes.encode_float(30, uv_scale.x)
+	bytes.encode_float(34, uv_scale.y)
+	bytes.encode_float(38, uv_offset.x)
+	bytes.encode_float(42, uv_offset.y)
+
+
+## [param floats] is a MultiMesh buffer's floats for each instance: its transform a row at a time, then its colour and its custom
+## data when [param flags] says (1 colours, 2 custom data).
+static func encode_instances(id: int, floats: PackedFloat32Array, flags: int) -> PackedByteArray:
+	var message := _begin(MessageType.INSTANCES)
+	message.put_u32(id)
+	message.put_u32(floats.size() / (12 + (4 if flags & 1 else 0) + (4 if flags & 2 else 0)))
+	message.put_u8(flags)
+	message.put_data(floats.to_byte_array())
 	return _end(message)
 
 

@@ -14,6 +14,12 @@ func _init() -> void:
 	set_notify_transform(true)
 
 
+## Connected to a sprite's frame_changed, so a new frame goes out at once and not at the next state poll.
+func update_sprite() -> void:
+	if tracker != null:
+		tracker.update_sprite(id)
+
+
 func _notification(what: int) -> void:
 	if tracker == null:
 		return

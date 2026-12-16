@@ -14,9 +14,11 @@ import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
+import io.github.nimsolated.gdinmc.game.GameMessages.Instances;
 import io.github.nimsolated.gdinmc.game.GameMessages.Material;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
 import io.github.nimsolated.gdinmc.game.GameMessages.Message;
+import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.game.GameMessages.Texture;
 import io.github.nimsolated.gdinmc.game.GameObjects;
@@ -52,9 +54,10 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Draws the running game's objects in the world, after the entities, as opaque meshes lit by the world's light where they stand.
- * The one owner of every vertex buffer and texture a game uploads: {@link #clear} frees them all at every ending. Render thread
- * only; the reader thread hands it messages through the game's {@link GameObjects.Inbox}.
+ * Draws the running game's objects in the world, after the entities, lit by the world's light where they stand: opaque and cut out
+ * surfaces first, then blended ones from far to near. The one owner of every vertex buffer and texture a game uploads: {@link #clear}
+ * frees them all at every ending. Render thread only; the reader thread hands it messages through the game's
+ * {@link GameObjects.Inbox}.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameObjectRenderer {
@@ -69,6 +72,9 @@ public final class GameObjectRenderer {
     /** What Godot draws a surface with when it has no material. */
     private static final Material DEFAULT_MATERIAL = new Material(-1, new float[] {1f, 1f, 1f, 1f}, -1, GameMessages.OPAQUE, 0f,
             GameMessages.CULL_BACK, 0, new float[] {1f, 1f, 0f, 0f});
+    /** Every sprite draws this one quad, placed and cropped by uniforms, so a new frame uploads nothing. Faces +Z, top row v 0. */
+    private static final Surface QUAD = new Surface(new float[] {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0},
+            new float[] {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, new float[] {0, 1, 1, 1, 1, 0, 0, 0}, null, new int[] {0, 1, 2, 0, 2, 3});
 
     private static final GameObjects OBJECTS = new GameObjects();
     private static final Consumer<Message> GPU = GameObjectRenderer::upload;
@@ -96,6 +102,8 @@ public final class GameObjectRenderer {
     /** Per texture id, the {@link GameMessages#NEAREST} and {@link GameMessages#REPEAT} flags its GL state holds, or -1. */
     private static int[] sampling = new int[16];
     private static @Nullable Material[] materials = new Material[16];
+    /** {@link #QUAD}, made with a game's first sprite. */
+    private static @Nullable VertexBuffer quad;
     private static int openBuffers;
     private static int openTextures;
 
@@ -109,6 +117,18 @@ public final class GameObjectRenderer {
     private static final double[] BOX = new double[6];
     private static final float[] FLOATS = new float[16];
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    /**
+     * This frame's blended surfaces, each as its distance's bits above its index in the arrays after, so one sort of plain longs
+     * orders them far to near and allocates nothing. They grow and never shrink.
+     */
+    private static long[] blendOrder = new long[64];
+    private static int[] blendObject = new int[64];
+    private static int[] blendInstance = new int[64];
+    private static int[] blendSurface = new int[64];
+    private static int blends;
+    private static boolean began;
+    /** The cull mode set for this frame's draws, or -1 before the first. */
+    private static int cull;
 
     private GameObjectRenderer() {
     }
@@ -180,6 +200,11 @@ public final class GameObjectRenderer {
             freeTexture(id);
         }
         Arrays.fill(materials, null);
+        if (quad != null) {
+            quad.close();
+            quad = null;
+            openBuffers--;
+        }
         OBJECTS.clear();
         inbox = null;
         placement = null;
@@ -231,39 +256,102 @@ public final class GameObjectRenderer {
         }
         Vec3 camera = event.getCamera().getPosition();
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
-        boolean began = false;
-        int cull = -1;
+        began = false;
+        blends = 0;
         for (int id = 0; id < OBJECTS.capacity(); id++) {
             if (!OBJECTS.draws(id)) {
                 continue;
             }
-            OBJECTS.bounds(id, BOX);
-            placement.boxToWorld(BOX);
-            if (!FRUSTUM.testAab((float) (BOX[0] - camera.x), (float) (BOX[1] - camera.y), (float) (BOX[2] - camera.z),
-                    (float) (BOX[3] - camera.x), (float) (BOX[4] - camera.y), (float) (BOX[5] - camera.z))) {
-                continue;
+            int instances = OBJECTS.instanceCount(id);
+            if (instances < 0) {
+                drawInView(event, id, -1, camera, level);
             }
-            if (!began) {
-                begin(shader, event);
-                began = true;
+            for (int instance = 0; instance < instances; instance++) {
+                drawInView(event, id, instance, camera, level);
             }
-            if (OBJECTS.light(id) == -1) {
-                // New since the last tick.
-                OBJECTS.setLight(id, light(level));
-            }
-            cull = draw(id, camera, cull);
+        }
+        if (blends > 0) {
+            drawBlended(camera);
         }
         if (began) {
             end(shader);
         }
     }
 
+    /** Draws the opaque and cut out surfaces of an object, or of one of its instances, if it is in view, and queues its blended ones. */
+    private static void drawInView(RenderLevelStageEvent event, int id, int instance, Vec3 camera, ClientLevel level) {
+        OBJECTS.bounds(id, instance, BOX);
+        placement.boxToWorld(BOX);
+        if (!FRUSTUM.testAab((float) (BOX[0] - camera.x), (float) (BOX[1] - camera.y), (float) (BOX[2] - camera.z),
+                (float) (BOX[3] - camera.x), (float) (BOX[4] - camera.y), (float) (BOX[5] - camera.z))) {
+            return;
+        }
+        if (!began) {
+            begin(shader, event);
+            began = true;
+        }
+        if (OBJECTS.light(id) == -1) {
+            // New since the last tick.
+            OBJECTS.setLight(id, light(level));
+        }
+        boolean placed = false;
+        int surfaces = OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
+        for (int s = 0; s < surfaces; s++) {
+            if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
+                queueBlend(id, instance, s, camera);
+            } else {
+                if (!placed) {
+                    place(id, instance, camera);
+                    placed = true;
+                }
+                drawSurface(id, instance, s);
+            }
+        }
+    }
+
+    /** Takes its distance from {@link #BOX}, the box of what it draws. */
+    private static void queueBlend(int id, int instance, int surface, Vec3 camera) {
+        if (blends == blendOrder.length) {
+            blendOrder = Arrays.copyOf(blendOrder, blends * 2);
+            blendObject = Arrays.copyOf(blendObject, blends * 2);
+            blendInstance = Arrays.copyOf(blendInstance, blends * 2);
+            blendSurface = Arrays.copyOf(blendSurface, blends * 2);
+        }
+        float x = (float) ((BOX[0] + BOX[3]) / 2 - camera.x);
+        float y = (float) ((BOX[1] + BOX[4]) / 2 - camera.y);
+        float z = (float) ((BOX[2] + BOX[5]) / 2 - camera.z);
+        // A distance is never negative, so its bits order as it does; taken from the largest int, the farthest sorts first.
+        blendOrder[blends] = (long) (Integer.MAX_VALUE - Float.floatToIntBits(x * x + y * y + z * z)) << 32 | blends;
+        blendObject[blends] = id;
+        blendInstance[blends] = instance;
+        blendSurface[blends] = surface;
+        blends++;
+    }
+
+    // shortcut: blended surfaces write no depth and draw before Minecraft's water and stained glass, so water or glass behind one
+    // draws over it, upgrade by drawing this pass at AFTER_TRANSLUCENT_BLOCKS if games show it.
+    private static void drawBlended(Vec3 camera) {
+        Arrays.sort(blendOrder, 0, blends);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        // They hide nothing behind them, so they test depth but do not write it.
+        RenderSystem.depthMask(false);
+        for (int i = 0; i < blends; i++) {
+            int entry = (int) blendOrder[i];
+            place(blendObject[entry], blendInstance[entry], camera);
+            drawSurface(blendObject[entry], blendInstance[entry], blendSurface[entry]);
+        }
+        RenderSystem.depthMask(true);
+        RenderSystem.disableBlend();
+    }
+
     private static void begin(ShaderInstance drawWith, RenderLevelStageEvent event) {
         Minecraft.getInstance().gameRenderer.lightTexture().turnOnLightLayer();
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
-        // shortcut: blended materials draw opaque here, upgrade when PR 3 draws them in a translucent pass.
+        // Opaque and cut out surfaces first; drawBlended turns blending on for the rest.
         RenderSystem.disableBlend();
+        cull = -1;
         // Not setDefaultUniforms, which allocates every call.
         drawWith.MODEL_VIEW_MATRIX.set(event.getModelViewMatrix());
         drawWith.PROJECTION_MATRIX.set(event.getProjectionMatrix());
@@ -278,13 +366,12 @@ public final class GameObjectRenderer {
         RenderSystem.activeTexture(GL13.GL_TEXTURE0);
     }
 
-    /** Draws every surface of one object and returns the cull mode it left set. */
-    private static int draw(int id, Vec3 camera, int cull) {
+    /** Sets the uniforms that place an object, or one of its instances, and light it. */
+    private static void place(int id, int instance, Vec3 camera) {
+        OBJECTS.placement(id, instance, FLOATS);
         MODEL.set(PLACE).setTranslation((float) (originX - camera.x), (float) (originY - camera.y), (float) (originZ - camera.z));
-        MODEL.mul(OBJECT.set(OBJECTS.transform(id, 0), OBJECTS.transform(id, 1), OBJECTS.transform(id, 2), 0f,
-                OBJECTS.transform(id, 3), OBJECTS.transform(id, 4), OBJECTS.transform(id, 5), 0f,
-                OBJECTS.transform(id, 6), OBJECTS.transform(id, 7), OBJECTS.transform(id, 8), 0f,
-                OBJECTS.transform(id, 9), OBJECTS.transform(id, 10), OBJECTS.transform(id, 11), 1f));
+        MODEL.mul(OBJECT.set(FLOATS[0], FLOATS[1], FLOATS[2], 0f, FLOATS[3], FLOATS[4], FLOATS[5], 0f, FLOATS[6], FLOATS[7], FLOATS[8], 0f,
+                FLOATS[9], FLOATS[10], FLOATS[11], 1f));
         modelMat.set(MODEL);
         modelMat.upload();
         normalMat.set(MODEL.normal(NORMAL));
@@ -292,35 +379,46 @@ public final class GameObjectRenderer {
         int light = OBJECTS.light(id);
         lightUv.set(light & 0xFFFF, light >>> 16);
         lightUv.upload();
-        VertexBuffer[] surfaces = meshes[OBJECTS.mesh(id)];
-        for (int s = 0; s < surfaces.length; s++) {
-            if (surfaces[s] == null) {
-                continue;
-            }
-            Material material = material(OBJECTS.material(id, s));
-            float[] colour = material.albedo();
-            albedo.set(colour[0], colour[1], colour[2], colour[3]);
-            albedo.upload();
-            alphaCutoff.set(material.transparency() == GameMessages.CUTOUT ? material.alphaThreshold() : 0f);
-            alphaCutoff.upload();
-            float[] uv = material.uv();
-            uvTransform.set(uv[0], uv[1], uv[2], uv[3]);
-            uvTransform.upload();
-            int texture = material.texture();
-            boolean textured = texture >= 0 && texture < textures.length && textures[texture] != 0;
-            if (textured) {
-                bind(texture, material.flags());
-            }
-            flags.set(material.flags() | (textured ? TEXTURED : 0));
-            flags.upload();
-            if (material.cull() != cull) {
-                cull = material.cull();
-                setCull(cull);
-            }
-            surfaces[s].bind();
-            surfaces[s].draw();
+    }
+
+    /** Draws one surface of the object {@link #place} placed last. A sprite's one surface is {@link #QUAD} with its frame's texture. */
+    private static void drawSurface(int id, int instance, int s) {
+        Sprite sprite = OBJECTS.sprite(id);
+        VertexBuffer buffer = sprite != null ? quad : meshes[OBJECTS.mesh(id)][s];
+        Material material = material(OBJECTS.material(id, s));
+        int texture = sprite != null ? sprite.texture() : material.texture();
+        boolean textured = texture >= 0 && texture < textures.length && textures[texture] != 0;
+        // Godot draws no sprite without a texture.
+        if (buffer == null || sprite != null && !textured) {
+            return;
         }
-        return cull;
+        float[] colour = material.albedo();
+        Instances instances = OBJECTS.instances(id);
+        float[] tints = instances != null ? instances.colours() : null;
+        if (tints != null && (material.flags() & GameMessages.VERTEX_COLOUR) != 0) {
+            // Godot gives an instance's colour to the vertex colour, which a material shows only when it takes vertex colours.
+            int t = instance * 4;
+            albedo.set(colour[0] * tints[t], colour[1] * tints[t + 1], colour[2] * tints[t + 2], colour[3] * tints[t + 3]);
+        } else {
+            albedo.set(colour[0], colour[1], colour[2], colour[3]);
+        }
+        albedo.upload();
+        alphaCutoff.set(material.transparency() == GameMessages.CUTOUT ? material.alphaThreshold() : 0f);
+        alphaCutoff.upload();
+        float[] uv = sprite != null ? sprite.uv() : material.uv();
+        uvTransform.set(uv[0], uv[1], uv[2], uv[3]);
+        uvTransform.upload();
+        if (textured) {
+            bind(texture, material.flags());
+        }
+        flags.set(material.flags() | (textured ? TEXTURED : 0));
+        flags.upload();
+        if (material.cull() != cull) {
+            cull = material.cull();
+            setCull(cull);
+        }
+        buffer.bind();
+        buffer.draw();
     }
 
     private static Material material(int id) {
@@ -387,10 +485,20 @@ public final class GameObjectRenderer {
                     }
                 }
             }
+            case Sprite sprite -> {
+                if (quad == null) {
+                    try (ByteBufferBuilder builder = new ByteBufferBuilder(256)) {
+                        quad = uploadSurface(QUAD, builder);
+                    }
+                    openBuffers++;
+                }
+            }
             // Only the store and the Owner's collision need these.
             case GameObject object -> {
             }
             case Body body -> {
+            }
+            case Instances instances -> {
             }
         }
     }

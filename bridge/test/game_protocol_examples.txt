@@ -16,6 +16,12 @@ texture = 11000000030100000002000100ff00008000ff00ff
 material = 3000000004030000000000803f0000003f0000803e0000803f01000000010000003f020500000040000000400000003f00000000
 # OBJECT, id 7: mesh 2, visible, two surfaces drawn with material 3 and the default material
 object = 1400000005070000000200000001020003000000ffffffff
+# SPRITE, object 4: texture 1, facing along Z, its quad from (-0.5, -0.25) 1 wide and 0.5 high, showing the right half of the
+# texture flipped: UV scale (-0.5, 1) and offset (1, 0)
+sprite = 2a00000006040000000100000002000000bf000080be0000803f0000003f000000bf0000803f0000803f00000000
+# INSTANCES, object 5: two instances with colours, each transform a row at a time as Godot's MultiMesh buffer holds it. The first
+# unturned at (1, 2, 3) and red, the second turned a quarter turn about +Y at (0, 0, -1) and half-transparent white
+instances = 8a000000070500000002000000010000803f00000000000000000000803f000000000000803f000000000000004000000000000000000000803f000040400000803f00000000000000000000803f00000000000000000000803f00000000000000000000803f0000000000000000000080bf0000000000000000000080bf0000803f0000803f0000803f0000003f
 # FREE, object 7
 free = 06000000080407000000
 # TRANSFORMS: object 7 unturned at (1, 2, -3), object 9 turned a quarter turn about +Y at (0.5, 0, 0)

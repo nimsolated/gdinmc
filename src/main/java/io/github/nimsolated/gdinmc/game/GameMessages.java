@@ -24,6 +24,8 @@ public final class GameMessages {
     public static final byte TEXTURE = 3;
     public static final byte MATERIAL = 4;
     public static final byte OBJECT = 5;
+    public static final byte SPRITE = 6;
+    public static final byte INSTANCES = 7;
     public static final byte FREE = 8;
     public static final byte TRANSFORMS = 9;
     public static final byte BLOCK_REGIONS = 10;
@@ -73,6 +75,10 @@ public final class GameMessages {
     public static final int VERTEX_COLOUR = 4;
     public static final int UNSHADED = 8;
 
+    // INSTANCES flags: what follows each transform in Godot's MultiMesh buffer.
+    public static final int INSTANCE_COLOURS = 1;
+    public static final int INSTANCE_CUSTOM_DATA = 2;
+
     /** A transform is basis.x, basis.y, basis.z and origin, columns first. */
     public static final int TRANSFORM_FLOATS = 12;
 
@@ -91,13 +97,14 @@ public final class GameMessages {
     private static final int SHAPE_HEADER_BYTES = 1 + TRANSFORM_FLOATS * Float.BYTES + 4;
     private static final int TRANSFORM_ENTRY_BYTES = 4 + TRANSFORM_FLOATS * Float.BYTES;
     private static final int MATERIAL_BYTES = 4 + 16 + 4 + 1 + 4 + 1 + 1 + 16;
+    private static final int SPRITE_BYTES = 4 + 4 + 1 + 16 + 16;
 
     /** The game proves with the session token that GDinMC's editor started it. */
     public record Hello(int protocolVersion, String token) {
     }
 
     /** A message the reader queues for the render thread. TRANSFORMS is not one: it goes straight into a batch. */
-    public sealed interface Message permits Mesh, Texture, Material, GameObject, Free, Body {
+    public sealed interface Message permits Mesh, Texture, Material, GameObject, Sprite, Instances, Free, Body {
     }
 
     /** One triangle surface: x, y, z per vertex for positions and normals, u, v for UVs, r, g, b, a bytes or none for colours. */
@@ -125,6 +132,21 @@ public final class GameMessages {
 
     /** An object's whole draw state. Mesh and each material are -1 for none: no mesh draws nothing, no material the default. */
     public record GameObject(int id, int mesh, boolean visible, int[] materials) implements Message {
+    }
+
+    /**
+     * A sprite object's frame. Texture is -1 for none, which draws nothing. Axis is Godot's Vector3.Axis the quad faces along. Rect
+     * is the quad's x, y, width and height on that axis's plane in the sprite's own space, as Godot's SpriteBase3D lays it out; uv
+     * puts the frame on the quad as {@link Material#uv()} does, the quad's UVs running from (0, 1) at its first corner to (1, 0).
+     */
+    public record Sprite(int id, int texture, int axis, float[] rect, float[] uv) implements Message {
+    }
+
+    /** A MultiMesh object's instances: {@link #TRANSFORM_FLOATS} each in the same order, and r, g, b, a each or none. */
+    public record Instances(int id, float[] transforms, float @Nullable [] colours) implements Message {
+        public int count() {
+            return transforms.length / TRANSFORM_FLOATS;
+        }
     }
 
     public record Free(int kind, int id) implements Message {
@@ -179,6 +201,8 @@ public final class GameMessages {
             case TEXTURE -> decodeTexture(payload);
             case MATERIAL -> decodeMaterial(payload);
             case OBJECT -> decodeObject(payload);
+            case SPRITE -> decodeSprite(payload);
+            case INSTANCES -> decodeInstances(payload);
             case FREE -> decodeFree(payload);
             case BODY -> decodeBody(payload);
             case HELLO -> throw new ProtocolException("The game sent a second HELLO");
@@ -367,6 +391,50 @@ public final class GameMessages {
             materials[s] = reference(payload, "material");
         }
         return new GameObject(id, mesh, visible, materials);
+    }
+
+    private static Sprite decodeSprite(ByteBuffer payload) throws ProtocolException {
+        if (payload.remaining() != SPRITE_BYTES) {
+            throw new ProtocolException("The game's SPRITE is %d bytes, not %d".formatted(payload.remaining(), SPRITE_BYTES));
+        }
+        int id = id(payload, "object");
+        int texture = reference(payload, "texture");
+        int axis = Byte.toUnsignedInt(payload.get());
+        if (axis > 2) {
+            throw new ProtocolException("The game's sprite %d faces along axis %d".formatted(id, axis));
+        }
+        return new Sprite(id, texture, axis, floats(payload, 4), floats(payload, 4));
+    }
+
+    private static Instances decodeInstances(ByteBuffer payload) throws ProtocolException {
+        need(payload, 9, "INSTANCES");
+        int id = id(payload, "object");
+        long count = Integer.toUnsignedLong(payload.getInt());
+        int flags = Byte.toUnsignedInt(payload.get());
+        if (flags > (INSTANCE_COLOURS | INSTANCE_CUSTOM_DATA)) {
+            throw new ProtocolException("The game's instances of object %d have flags %d".formatted(id, flags));
+        }
+        boolean coloured = (flags & INSTANCE_COLOURS) != 0;
+        int skipped = (flags & INSTANCE_CUSTOM_DATA) != 0 ? 4 * Float.BYTES : 0;
+        if (count * (TRANSFORM_FLOATS * Float.BYTES + (coloured ? 4 * Float.BYTES : 0) + skipped) != payload.remaining()) {
+            throw new ProtocolException("The game's INSTANCES count does not match its bytes");
+        }
+        float[] transforms = new float[(int) count * TRANSFORM_FLOATS];
+        float[] colours = coloured ? new float[(int) count * 4] : null;
+        for (int instance = 0; instance < count; instance++) {
+            // Godot's MultiMesh buffer holds a transform a row at a time: basis.x.x, basis.y.x, basis.z.x, origin.x, then y, then z.
+            for (int row = 0; row < 3; row++) {
+                for (int column = 0; column < 4; column++) {
+                    transforms[instance * TRANSFORM_FLOATS + column * 3 + row] = payload.getFloat();
+                }
+            }
+            for (int c = 0; colours != null && c < 4; c++) {
+                colours[instance * 4 + c] = payload.getFloat();
+            }
+            // Custom data is only for shaders, which the mod does not run.
+            payload.position(payload.position() + skipped);
+        }
+        return new Instances(id, transforms, colours);
     }
 
     private static Free decodeFree(ByteBuffer payload) throws ProtocolException {
