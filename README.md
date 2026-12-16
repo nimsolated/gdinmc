@@ -205,7 +205,7 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 35 Game Objects. It then looks at a red box that is nine tenths opaque. Blue stained glass and then
+run waits for the sample scene's 35 Game Objects. It then looks at a red box that is almost opaque. Blue stained glass and then
 water in front of the box must tint it, and behind the box they must leave it as it was. The run removes these blocks again. `F8`
 in Focus stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards.
 Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.

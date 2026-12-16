@@ -57,7 +57,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 35 Game Objects. The run then looks at the BlendedBox, red and nine tenths opaque, with blue stained glass and then water
+ * the sample's 35 Game Objects. The run then looks at the BlendedBox, red and almost opaque, with blue stained glass and then water
  * placed in front of it and behind it: in front they tint it, behind they leave it red, and the run removes them again. F8 in Focus
  * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last,
  * the run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the
@@ -413,8 +413,9 @@ public final class ScreenshotDirector {
     }
 
     /**
-     * Fails unless the window's centre, the BlendedBox with {@code wall} behind it, is about the bare box: nine tenths opaque, the box
-     * hides most of the wall, and the wall must not draw over it.
+     * Fails unless the window's centre, the BlendedBox with {@code wall} behind it, is about the bare box, and so the wall did not
+     * draw over it. The box lets a fiftieth of what is behind it through, so the wall and the background the bare box had, sky on one
+     * PC and grass on another, move its pixel by at most 15 of the 30 allowed.
      */
     private static void checkUntouched(String wall) {
         if (difference(centrePixel, bareBox) >= OTHER_COLOUR) {
