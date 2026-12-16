@@ -66,7 +66,8 @@ Focus and hides the Editor Monitor, so you see the world. `G` goes back into the
 monitor the game hid comes back when the game ends.
 
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
-when you leave the world or change dimension. A Play during a game restarts it.
+when you leave the world or change dimension. A Play during a game restarts it. While the game is stopped at a breakpoint
+in the editor, Minecraft keeps its frame rate. When the game continues, it gets the blocks and your body as they are then.
 
 The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the block under the panel's centre,
 level with the block you stand in, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter
@@ -95,9 +96,10 @@ You have a body in the game too, a box of your size that moves with you, 0.6 blo
 While you are dead or a spectator, you have no body in the game.
 
 The game's bodies are solid to you too. You stand on them, walk up their slopes of up to 45 degrees, ride them while they move or
-turn, and they push you when they move into you. Steeper faces stop you. Minecraft steps you up onto blocks only, so the edge of a
-game body stops you like a wall until you jump. A RigidBody3D stops you as well, and your body in the game keeps going where you
-would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
+turn, and they push you when they move into you. Steeper faces stop you. You step up onto the edge of a game body as onto a slab,
+up to your step height of 0.6 blocks, and a higher edge stops you like a wall until you jump. While you sneak, you stop at the
+edge of a game body as at a block's. A RigidBody3D stops you instead of letting you step onto it, and your body in the game keeps
+going where you would have walked, so you push the RigidBody3D away. When a game body pushes you into a block, the block wins.
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
 cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, disabled shapes,
@@ -144,6 +146,12 @@ and an empty list lets everyone near you watch. Names are compared without case.
 up to 16 letters, digits or underscores. The server checks each name again. A player you take off the list loses your monitor on
 the server's next tick.
 
+To let the players on your scoreboard team watch, turn on Let my team watch in the same Config screen. The server's `/team`
+command sets the teams. The option is off by default. On, your team watches beside the players on the list, and with an empty list
+only your team can. While you are on no team, only the list counts, so with an empty list nobody can watch. A player who leaves
+your team loses your monitor on the server's next tick. A server with an older GDinMC knows no teams, so there only the players on
+the list can watch.
+
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see
 it from behind or beside you. From in front of you they see the panel's dark back. The picture is cut into 12 tiles, 4 across and
@@ -167,6 +175,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
+change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
+its current picture again for it, so the Viewers of an idle editor still get it. A
 small byte limit with a large size lowers the picture's quality, and near 16 KB a tile of a 640x360 picture may not fit at all, so
 Viewers then see no new picture.
 
@@ -206,9 +216,11 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 34 Game Objects. `F8` in Focus stops it and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 38 Game Objects. Once the front ball rests on the grass, the run changes the blocks under it on
+the integrated server, so Minecraft reads only those: the grass goes, a stone comes in the air below it, and the ball comes to
+rest on the stone. The run takes the `blocks_changed` pictures from four views, then takes the stone away and the ball falls on.
+`F8` in Focus stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload
+afterwards. Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

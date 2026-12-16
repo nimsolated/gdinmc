@@ -60,7 +60,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. Once the front ball rests on the grass, the run changes the blocks under it on the integrated server, so
+ * the sample's 38 Game Objects. Once the front ball rests on the grass, the run changes the blocks under it on the integrated server, so
  * Minecraft reads only those: the grass goes and a stone comes in the air below it, and the ball comes to rest on the stone. The run
  * takes the pictures from four views, then takes the stone away and the ball falls on. F8 in Focus stops the game and leaves no object,
  * buffer or texture behind, and the game's autoload is gone
@@ -88,7 +88,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 38;
     /**
      * Where the front ball, radius 0.4, rests in the game: on the flat world's grass, the ground being the game's 0; on the stone the
      * run sets under the grass it takes away; and on the dirt below once the stone goes too.

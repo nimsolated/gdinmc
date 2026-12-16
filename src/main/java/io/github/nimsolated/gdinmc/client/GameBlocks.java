@@ -37,6 +37,7 @@ final class GameBlocks {
     private static final OwnerCollision COLLISION = new OwnerCollision();
     private static final double[] MOVING_BOX = new double[6];
     private static final double[] MOVE = new double[3];
+    private static final double[] EDGE_BOX = new double[6];
 
     private static GameLink.@Nullable Game game;
     private static @Nullable Placement placement;
@@ -74,6 +75,16 @@ final class GameBlocks {
         if (game == null || placement == null || cells == null) {
             return;
         }
+        // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the next scan and OWNER compare with what went.
+        if (!game.backlogged()) {
+            send(level, player);
+        }
+        // After the lead went out, so the next tick's move meets the bodies where they are now.
+        COLLISION.update(GameObjectRenderer.objects());
+    }
+
+    /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */
+    private static void send(ClientLevel level, LocalPlayer player) {
         cells.take(game.regions());
         READER.level = level;
         if (!cells.scan(READER) && !warned) {
@@ -94,8 +105,6 @@ final class GameBlocks {
             game.send(cellsMessage);
         }
         sendOwner(player);
-        // After the lead went out, so the next tick's move meets the bodies where they are now.
-        COLLISION.update(GameObjectRenderer.objects());
     }
 
     /** Has the next tick read the block at {@code pos}, which changed in the client's world. */
@@ -113,8 +122,8 @@ final class GameBlocks {
     }
 
     /**
-     * The Owner's movement this tick, changed so it ends out of the game's bodies and rides the one it stands on. Minecraft clips
-     * what this gives against blocks. A new Vec3 only when the bodies changed the movement.
+     * The Owner's movement this tick, changed so it ends out of the game's bodies, steps onto their low edges and rides the one it
+     * stands on. Minecraft clips what this gives against blocks. A new Vec3 only when the bodies changed the movement.
      */
     static Vec3 collide(LocalPlayer player, Vec3 movement) {
         if (placement == null) {
@@ -132,12 +141,31 @@ final class GameBlocks {
         MOVE[1] = movement.y;
         MOVE[2] = movement.z;
         placement.turnToGame(MOVE);
-        COLLISION.adjust(MOVING_BOX, MOVE);
+        COLLISION.adjust(MOVING_BOX, MOVE, player.onGround(), player.maxUpStep());
         placement.turnToWorld(MOVE);
         if (MOVE[0] == movement.x && MOVE[1] == movement.y && MOVE[2] == movement.z) {
             return movement;
         }
         return new Vec3(MOVE[0], MOVE[1], MOVE[2]);
+    }
+
+    /**
+     * Whether a game body is under the Owner's box moved by dx, dz, within {@code height} below its feet: the box Minecraft's edge
+     * check for a sneaking player tests against blocks.
+     */
+    static boolean standsOn(LocalPlayer player, double dx, double dz, float height) {
+        if (placement == null) {
+            return false;
+        }
+        AABB box = player.getBoundingBox();
+        EDGE_BOX[0] = box.minX + dx;
+        EDGE_BOX[1] = box.minY - height - 1.0E-5F;
+        EDGE_BOX[2] = box.minZ + dz;
+        EDGE_BOX[3] = box.maxX + dx;
+        EDGE_BOX[4] = box.minY;
+        EDGE_BOX[5] = box.maxZ + dz;
+        placement.boxToGame(EDGE_BOX);
+        return COLLISION.overlaps(EDGE_BOX);
     }
 
     /**

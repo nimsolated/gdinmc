@@ -6,7 +6,8 @@
   "client": [
     "ClientLevelMixin",
     "EntityCollideMixin",
-    "KeyboardHandlerMixin"
+    "KeyboardHandlerMixin",
+    "PlayerEdgeMixin"
   ],
   "injectors": {
     "defaultRequire": 1
