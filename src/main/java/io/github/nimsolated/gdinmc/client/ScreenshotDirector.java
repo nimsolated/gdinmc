@@ -13,7 +13,6 @@ import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
@@ -46,7 +45,6 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
-import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
@@ -57,14 +55,14 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 45 Game Objects. It watches the Spinner turn for five seconds. Each drawn turn must be close to its newest transform,
- * and once three gaps between its transforms have had two or more frames drawn in them, the frames of at least one gap must differ.
- * It logs how often it could tell, since a slow machine draws too few frames, and takes pictures of the turning sample from four
- * views. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project
- * afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
- * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
- * picture taking they use, are in the git history of this file and come back when that work changes.
+ * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
+ * as the test project's Run Instances asks, and the run waits for the sample's 45 Game Objects in each. The second game's origin must
+ * be 16 blocks to the Owner's right of the first's. The run turns to each game's Spinner and checks that the window's centre shows its
+ * blue, then takes pictures of both games from four views. F8 in Focus stops both games and leaves no object, buffer or texture
+ * behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the
+ * connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the
+ * Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and come back when that
+ * work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -89,7 +87,10 @@ public final class ScreenshotDirector {
     private static final int SAMPLE_OBJECTS = 45;
     /** Where {@code bridge/sample/main.tscn} puts the Spinner, in the game's units. It turns in place, so its origin finds it. */
     private static final double[] SPINNER = {0, 1.5, -5};
-    private static final int TICKS_TO_WATCH_THE_SPINNER = 100;
+    /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
+    private static final int GAMES = 2;
+    /** Between the two games' scenes and past their Spinners, in game 0's space: looking there, the pictures hold both games. */
+    private static final double[] BETWEEN_THE_GAMES = {8, 1.5, -10};
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -102,11 +103,11 @@ public final class ScreenshotDirector {
                 new View("04_" + topic + "_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
     }
 
-    private static final List<View> SMOOTH_VIEWS = views("smooth");
+    private static final List<View> INSTANCES_VIEWS = views("instances_two_games");
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WATCHING_THE_SPINNER, TAKING_THE_SMOOTH_PICTURES,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, LOOKING_AT_EACH_GAME, TAKING_THE_INSTANCES_PICTURES,
         FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
@@ -123,7 +124,6 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
-    private static @Nullable SpinnerWatch spinnerWatch;
 
     private ScreenshotDirector() {
     }
@@ -213,50 +213,66 @@ public final class ScreenshotDirector {
                     // Out before the Play, so the check sees the game hide it.
                     EditorMonitor.show(minecraft);
                     play(minecraft, GLFW.GLFW_KEY_F5);
-                    enter(Phase.STARTING_THE_GAME);
+                    enter(Phase.STARTING_THE_GAMES);
                 }
             }
-            case STARTING_THE_GAME -> {
-                if (waitUntil(GamePlay.playing(), "the game to start")) {
+            case STARTING_THE_GAMES -> {
+                if (waitUntil(GamePlay.playing(), "the games to start")) {
                     enter(Phase.WAITING_FOR_THE_OBJECTS);
                 }
             }
             case WAITING_FOR_THE_OBJECTS -> {
-                GameObjects objects = GameObjectRenderer.objects();
-                if (waitUntil(objects.count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    int spinner = objectAt(objects, SPINNER);
-                    if (spinner < 0) {
-                        throw failed("No object is where main.tscn puts the Spinner");
+                if (waitUntil(gamesWithTheSample() == GAMES && GameObjectRenderer.objects(GAMES) == null,
+                        "the sample's objects in exactly %d games".formatted(GAMES))) {
+                    Vec3 apart = worldPoint(1, new double[3]).subtract(worldPoint(0, new double[3]));
+                    // Facing north, the Owner's right is east.
+                    if (!apart.equals(new Vec3(16, 0, 0))) {
+                        throw failed("The second game's origin should be 16 blocks east of the first's, but it is %s from it"
+                                .formatted(apart));
                     }
-                    spinnerWatch = new SpinnerWatch(spinner);
-                    enter(Phase.WATCHING_THE_SPINNER);
-                }
-            }
-            case WATCHING_THE_SPINNER -> {
-                if (ticksInPhase >= TICKS_TO_WATCH_THE_SPINNER) {
-                    SpinnerWatch watch = spinnerWatch;
-                    spinnerWatch = null;
-                    LOGGER.info("[screenshots] The Spinner's transform came {} times. {} gaps between two had 2 or more frames drawn soon "
-                            + "after a blended one, and in {} of them the frames drew different turns", watch.arrivals, watch.judged,
-                            watch.differ);
-                    if (watch.judged >= 3 && watch.differ == 0) {
-                        throw failed("The Spinner is drawn in steps: in none of %d gaps with 2 or more frames did its turn change"
-                                .formatted(watch.judged));
-                    }
+                    LOGGER.info("[screenshots] Both games sent the sample's {} objects, the second 16 blocks east of the first",
+                            SAMPLE_OBJECTS);
+                    // The crosshair inverts the centre pixel.
+                    minecraft.options.hideGui = true;
                     view = 0;
-                    enter(Phase.TAKING_THE_SMOOTH_PICTURES);
+                    enter(Phase.LOOKING_AT_EACH_GAME);
                 }
             }
-            case TAKING_THE_SMOOTH_PICTURES -> {
-                camera = SMOOTH_VIEWS.get(view).camera();
-                pitch = SMOOTH_VIEWS.get(view).pitch();
-                if (!shotSaved(SMOOTH_VIEWS.get(view).shot())) {
+            case LOOKING_AT_EACH_GAME -> {
+                // view counts the games here.
+                if (ticksInPhase == 1) {
+                    GameObjects objects = GameObjectRenderer.objects(view);
+                    lookAt(minecraft, worldOrigin(view, objects, objectAt(objects, SPINNER)));
+                }
+                if (!pixelRead()) {
                     return;
                 }
-                if (++view < SMOOTH_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_SMOOTH_PICTURES);
+                float hue = hue(centrePixel);
+                if (hue < 200 || hue > 250) {
+                    throw failed(("Game %d's Spinner should show the sample's blue, hue 225, at the window's centre, but it is %08x, "
+                            + "hue %.0f").formatted(view, centrePixel, hue));
+                }
+                LOGGER.info("[screenshots] Game {}'s Spinner is drawn where its placement puts it, hue {}", view, Math.round(hue));
+                if (++view < GAMES) {
+                    enter(Phase.LOOKING_AT_EACH_GAME);
                     return;
                 }
+                minecraft.options.hideGui = false;
+                lookAt(minecraft, worldPoint(0, BETWEEN_THE_GAMES));
+                view = 0;
+                enter(Phase.TAKING_THE_INSTANCES_PICTURES);
+            }
+            case TAKING_THE_INSTANCES_PICTURES -> {
+                camera = INSTANCES_VIEWS.get(view).camera();
+                pitch = INSTANCES_VIEWS.get(view).pitch();
+                if (!shotSaved(INSTANCES_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < INSTANCES_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_INSTANCES_PICTURES);
+                    return;
+                }
+                yaw = START_YAW;
                 camera = CameraType.FIRST_PERSON;
                 pitch = 0;
                 KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
@@ -269,9 +285,10 @@ public final class ScreenshotDirector {
                 }
             }
             case STOPPING -> {
-                if (waitUntil(!GamePlay.playing() && GameObjectRenderer.objects().count() == 0 && GameObjectRenderer.openBuffers() == 0
-                        && GameObjectRenderer.openTextures() == 0, "F8 to stop the game and clear its objects")) {
-                    LOGGER.info("[screenshots] F8 stopped the game, and its objects, buffers and textures are gone");
+                if (waitUntil(!GamePlay.playing() && GameObjectRenderer.objects(0) == null && GameObjectRenderer.objects(1) == null
+                        && GameObjectRenderer.openBuffers() == 0 && GameObjectRenderer.openTextures() == 0,
+                        "F8 to stop both games and clear their objects")) {
+                    LOGGER.info("[screenshots] F8 stopped both games, and their objects, buffers and textures are gone");
                     enter(Phase.REMOVING_THE_AUTOLOAD);
                 }
             }
@@ -321,9 +338,6 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (ENABLED && spinnerWatch != null) {
-            spinnerWatch.drawn(GameObjectRenderer.objects());
-        }
         if (!ENABLED || (pendingShot == null && !pendingPixel)) {
             return;
         }
@@ -338,74 +352,6 @@ public final class ScreenshotDirector {
                 centrePixel = image.getPixelRGBA(image.getWidth() / 2, image.getHeight() / 2);
             }
             pendingPixel = false;
-        }
-    }
-
-    /** What the run sees of the Spinner's drawn turns, frame by frame, between the arrivals of its transforms. */
-    private static final class SpinnerWatch {
-
-        /**
-         * The longest gap between two arrivals, as the run sees them up to a frame late, after which it judges the next gap. The store
-         * jumps instead of blending after 100 ms, and a gap seen as this long, in a gap whose frames came this close too, was shorter.
-         */
-        private static final long BLENDED_GAP_NANOS = 50_000_000L;
-        /** How far a float of the drawn turn may lag the newest transform; a blend gone wrong is far off, a turned axis by 2. */
-        private static final float MOST_LAG = 0.25f;
-
-        private final int id;
-        private final float[] target = new float[12];
-        private final float[] firstDrawn = new float[12];
-        private final float[] drawn = new float[12];
-        /** The Spinner is no billboard, so its placement never reads the camera. */
-        private final float[] noCamera = new float[9];
-        private long arrivedAt;
-        private long gapBefore = Long.MAX_VALUE;
-        private int frames;
-        private boolean framesDiffer;
-        int arrivals;
-        /** The gaps with two or more frames drawn in them, soon after a blended arrival, and those whose frames drew different turns. */
-        int judged;
-        int differ;
-
-        SpinnerWatch(int id) {
-            this.id = id;
-        }
-
-        /** Takes the frame just drawn. A new transform came before it when the newest one changed: the Spinner turns every time. */
-        void drawn(GameObjects objects) {
-            if (!objects.live(id)) {
-                throw failed("The Spinner is gone");
-            }
-            long now = System.nanoTime();
-            boolean arrived = false;
-            for (int i = 0; i < 12; i++) {
-                arrived |= objects.transform(id, i) != target[i];
-                target[i] = objects.transform(id, i);
-            }
-            if (arrived) {
-                if (frames >= 2 && gapBefore <= BLENDED_GAP_NANOS && now - arrivedAt <= BLENDED_GAP_NANOS) {
-                    judged++;
-                    differ += framesDiffer ? 1 : 0;
-                }
-                gapBefore = now - arrivedAt;
-                arrivedAt = now;
-                arrivals++;
-                frames = 0;
-                framesDiffer = false;
-            }
-            objects.placement(id, noCamera, drawn);
-            for (int i = 0; i < 12; i++) {
-                if (Math.abs(drawn[i] - target[i]) > MOST_LAG) {
-                    throw failed("The Spinner is drawn at %s, far from its newest transform %s".formatted(Arrays.toString(drawn),
-                            Arrays.toString(target)));
-                }
-            }
-            if (frames == 0) {
-                System.arraycopy(drawn, 0, firstDrawn, 0, 12);
-            } else {
-                framesDiffer |= !Arrays.equals(drawn, firstDrawn);
-            }
-            frames++;
         }
     }
 
@@ -462,19 +408,29 @@ public final class ScreenshotDirector {
         return -1;
     }
 
-    /** Where in the world the game puts object {@code id}'s origin. */
-    private static Vec3 worldOrigin(GameObjects objects, int id) {
+    /** How many games have drawn the sample's objects, each in its own slot. */
+    private static int gamesWithTheSample() {
+        int games = 0;
+        for (int slot = 0; slot < GAMES; slot++) {
+            GameObjects objects = GameObjectRenderer.objects(slot);
+            games += objects != null && objects.count() == SAMPLE_OBJECTS ? 1 : 0;
+        }
+        return games;
+    }
+
+    /** Where in the world the game in {@code slot} puts object {@code id}'s origin. */
+    private static Vec3 worldOrigin(int slot, GameObjects objects, int id) {
         if (id < 0) {
             throw failed("The object to look at is gone");
         }
-        return worldPoint(new double[] {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)});
+        return worldPoint(slot, new double[] {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)});
     }
 
-    /** Where in the world the game puts its point {@code gamePoint}. */
-    private static Vec3 worldPoint(double[] gamePoint) {
-        Placement placement = GamePlay.placement();
+    /** Where in the world the game in {@code slot} puts its point {@code gamePoint}. */
+    private static Vec3 worldPoint(int slot, double[] gamePoint) {
+        Placement placement = GamePlay.placement(slot);
         if (placement == null) {
-            throw failed("The game is gone");
+            throw failed("Game %d is gone".formatted(slot));
         }
         double[] point = gamePoint.clone();
         placement.toWorld(point);
