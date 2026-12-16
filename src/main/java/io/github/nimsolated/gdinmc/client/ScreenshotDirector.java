@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
@@ -56,10 +57,13 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
- * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
- * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
- * picture taking they use, are in the git history of this file and come back when that work changes.
+ * the sample's 38 Game Objects. Set before a step 0.8 high, the Owner walks at it and stops; set before one 0.3 high, the Owner
+ * walks up onto it as onto a slab, and the run takes the step pictures there. Set on the high step's top, the Owner sneaks to its edge
+ * and stops there, where the run takes the edge pictures; set there again, it walks off without sneaking. F8 in Focus stops the game
+ * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the
+ * editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
+ * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
+ * of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -81,9 +85,33 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 38;
+    /**
+     * Where the run sets the Owner's feet before each step of main.tscn, in the game's units. Both steps are a block wide and deep,
+     * their near faces at z 1, so the Owner's box, 0.6 wide, stops at z 1.3 or climbs on there.
+     */
+    private static final double[] BEFORE_THE_LOW_STEP = {2.5, 0, 2};
+    private static final double[] BEFORE_THE_HIGH_STEP = {6.5, 0, 2};
+    private static final double[] AT_THE_HIGH_STEP = {6.5, 0, 1.3};
+    /** Where the run sets the Owner's feet on the high step's top, to sneak to its far edge at z 0, past which only blocks are below. */
+    private static final double[] ON_THE_HIGH_STEP = {6.5, 0.8, 0.5};
+    private static final double LOW_STEP_TOP = 0.3;
+    private static final double HIGH_STEP_TOP = 0.8;
+    private static final double STEPS_NEAR_FACE = 1;
+    private static final double HIGH_STEPS_FAR_FACE = 0;
+    private static final double OWNER_HALF_WIDTH = 0.3;
+    private static final int TICKS_TO_HOLD_STILL = 20;
+    /** Sneaking from the high step's middle reaches its edge in about 15 ticks. */
+    private static final int TICKS_TO_SNEAK = 40;
+    /** The mod places the Owner by its own sums on the game's float transforms, so close, but not to the last bit. */
+    private static final double OWNER_PLACED = 0.01;
+    /** The most the Owner may move in a tick and still count as stopped. */
+    private static final double STILL = 1e-4;
     private record View(String shot, CameraType camera, float pitch) {
     }
+
+    private static final List<View> STEP_VIEWS = views("step");
+    private static final List<View> EDGE_VIEWS = views("edge");
 
     /** The four views every new kind of picture is taken from, named after its {@code topic}. */
     private static List<View> views(String topic) {
@@ -96,8 +124,10 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, GOING_TO_THE_HIGH_STEP, WALKING_AT_THE_HIGH_STEP,
+        GOING_TO_THE_LOW_STEP, WALKING_ONTO_THE_LOW_STEP, TAKING_THE_STEP_PICTURES, GOING_ONTO_THE_HIGH_STEP, SNEAKING_TO_THE_EDGE,
+        TAKING_THE_EDGE_PICTURES, GOING_BACK_ONTO_THE_HIGH_STEP, WALKING_OFF_THE_EDGE, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD,
+        QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -113,6 +143,8 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
+    private static int ticksHeld;
+    private static double ownerZ;
 
     private ScreenshotDirector() {
     }
@@ -165,7 +197,7 @@ public final class ScreenshotDirector {
             }
             case SETTLING_IN_THE_WORLD -> {
                 if (ticksInPhase == 1) {
-                    setUpTheScene(minecraft);
+                    runCommands(minecraft, SETUP_COMMANDS);
                 } else if (ticksInPhase >= TICKS_TO_SETTLE_IN_THE_WORLD) {
                     Path godot = Path.of(System.getProperty("gdinmc.testGodot"));
                     ClientConfig.GODOT_EXECUTABLE.set(godot.toString());
@@ -212,6 +244,110 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
+                    teleport(minecraft, BEFORE_THE_HIGH_STEP);
+                    enter(Phase.GOING_TO_THE_HIGH_STEP);
+                }
+            }
+            case GOING_TO_THE_HIGH_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), BEFORE_THE_HIGH_STEP), "the Owner to stand before the high step")) {
+                    holdForward(minecraft, true);
+                    ownerZ = BEFORE_THE_HIGH_STEP[2];
+                    ticksHeld = 0;
+                    enter(Phase.WALKING_AT_THE_HIGH_STEP);
+                }
+            }
+            case WALKING_AT_THE_HIGH_STEP -> {
+                double[] feet = ownerFeet(minecraft);
+                ticksHeld = Math.abs(feet[2] - ownerZ) < STILL ? ticksHeld + 1 : 0;
+                ownerZ = feet[2];
+                if (waitUntil(ticksHeld >= TICKS_TO_HOLD_STILL, "the Owner to stop at the high step")) {
+                    holdForward(minecraft, false);
+                    if (!near(feet, AT_THE_HIGH_STEP)) {
+                        throw failed("Walking at the step 0.8 high, the Owner stopped at y %.3f, z %.3f in the game, not at y 0, z %.3f"
+                                .formatted(feet[1], feet[2], AT_THE_HIGH_STEP[2]));
+                    }
+                    LOGGER.info("[screenshots] The step 0.8 high stopped the Owner");
+                    teleport(minecraft, BEFORE_THE_LOW_STEP);
+                    enter(Phase.GOING_TO_THE_LOW_STEP);
+                }
+            }
+            case GOING_TO_THE_LOW_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), BEFORE_THE_LOW_STEP), "the Owner to stand before the low step")) {
+                    holdForward(minecraft, true);
+                    enter(Phase.WALKING_ONTO_THE_LOW_STEP);
+                }
+            }
+            case WALKING_ONTO_THE_LOW_STEP -> {
+                double[] feet = ownerFeet(minecraft);
+                if (waitUntil(Math.abs(feet[1] - LOW_STEP_TOP) < OWNER_PLACED && feet[2] < STEPS_NEAR_FACE,
+                        "the Owner to walk up onto the step 0.3 high")) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] The Owner walked up onto the step 0.3 high");
+                    view = 0;
+                    enter(Phase.TAKING_THE_STEP_PICTURES);
+                }
+            }
+            case TAKING_THE_STEP_PICTURES -> {
+                camera = STEP_VIEWS.get(view).camera();
+                pitch = STEP_VIEWS.get(view).pitch();
+                if (shotSaved(STEP_VIEWS.get(view).shot())) {
+                    view++;
+                    if (view < STEP_VIEWS.size()) {
+                        enter(Phase.TAKING_THE_STEP_PICTURES);
+                    } else {
+                        teleport(minecraft, ON_THE_HIGH_STEP);
+                        enter(Phase.GOING_ONTO_THE_HIGH_STEP);
+                    }
+                }
+            }
+            case GOING_ONTO_THE_HIGH_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), ON_THE_HIGH_STEP), "the Owner to stand on the high step")) {
+                    KeyMapping.set(minecraft.options.keyShift.getKey(), true);
+                    holdForward(minecraft, true);
+                    enter(Phase.SNEAKING_TO_THE_EDGE);
+                }
+            }
+            case SNEAKING_TO_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                // On top while the box still overlaps the top; out at the edge once the feet are past the far face.
+                boolean onTop = Math.abs(feet[1] - HIGH_STEP_TOP) < OWNER_PLACED && feet[2] > HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH;
+                if (!onTop || ticksInPhase >= TICKS_TO_SNEAK && feet[2] >= HIGH_STEPS_FAR_FACE) {
+                    throw failed(("Sneaking to the edge of the step 0.8 high, the Owner went to y %.3f, z %.3f in the game, "
+                            + "not to its top at z -0.3 to 0").formatted(feet[1], feet[2]));
+                }
+                if (ticksInPhase >= TICKS_TO_SNEAK) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] Sneaking, the Owner stopped at the edge of the step 0.8 high, its feet at z {}", feet[2]);
+                    view = 0;
+                    enter(Phase.TAKING_THE_EDGE_PICTURES);
+                }
+            }
+            case TAKING_THE_EDGE_PICTURES -> {
+                camera = EDGE_VIEWS.get(view).camera();
+                pitch = EDGE_VIEWS.get(view).pitch();
+                if (shotSaved(EDGE_VIEWS.get(view).shot())) {
+                    view++;
+                    if (view < EDGE_VIEWS.size()) {
+                        enter(Phase.TAKING_THE_EDGE_PICTURES);
+                    } else {
+                        KeyMapping.set(minecraft.options.keyShift.getKey(), false);
+                        teleport(minecraft, ON_THE_HIGH_STEP);
+                        enter(Phase.GOING_BACK_ONTO_THE_HIGH_STEP);
+                    }
+                }
+            }
+            case GOING_BACK_ONTO_THE_HIGH_STEP -> {
+                if (waitUntil(near(ownerFeet(minecraft), ON_THE_HIGH_STEP), "the Owner to stand on the high step again")) {
+                    holdForward(minecraft, true);
+                    enter(Phase.WALKING_OFF_THE_EDGE);
+                }
+            }
+            case WALKING_OFF_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                if (waitUntil(Math.abs(feet[1]) < OWNER_PLACED && feet[2] < HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH,
+                        "the Owner to walk off the step 0.8 high without sneaking")) {
+                    holdForward(minecraft, false);
+                    LOGGER.info("[screenshots] Without sneaking, the Owner walked off the step 0.8 high");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -364,6 +500,34 @@ public final class ScreenshotDirector {
         return new Vec3(point[0], point[1], point[2]);
     }
 
+    /** Where the Owner's feet are in the game. */
+    private static double[] ownerFeet(Minecraft minecraft) {
+        Placement placement = GamePlay.placement();
+        if (placement == null) {
+            throw failed("The game is gone");
+        }
+        double[] feet = {minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ()};
+        placement.toGame(feet);
+        return feet;
+    }
+
+    private static boolean near(double[] feet, double[] target) {
+        return Math.abs(feet[0] - target[0]) < OWNER_PLACED && Math.abs(feet[1] - target[1]) < OWNER_PLACED
+                && Math.abs(feet[2] - target[2]) < OWNER_PLACED;
+    }
+
+    /** Sets the Owner's feet at a game point with a tp, so the client hears of it as of any teleport. */
+    private static void teleport(Minecraft minecraft, double[] feet) {
+        Vec3 point = worldPoint(feet);
+        String name = minecraft.player.getGameProfile().getName();
+        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp %s %f %f %f", name, point.x, point.y, point.z)));
+    }
+
+    /** Holds or lets go of the forward key the way the keyboard handler does, so the Owner walks as a player's key makes it. */
+    private static void holdForward(Minecraft minecraft, boolean held) {
+        KeyMapping.set(minecraft.options.keyUp.getKey(), held);
+    }
+
     /** Presses a key into the open Editor Screen, which hands it to Godot. */
     private static void press(Minecraft minecraft, int key) {
         long window = minecraft.getWindow().getWindow();
@@ -449,14 +613,15 @@ public final class ScreenshotDirector {
                 new TitleScreen());
     }
 
-    private static void setUpTheScene(Minecraft minecraft) {
+    /** Runs {@code commands} on the integrated server's thread, as its console would. */
+    private static void runCommands(Minecraft minecraft, List<String> commands) {
         IntegratedServer server = minecraft.getSingleplayerServer();
         if (server == null) {
-            throw failed("There is no integrated server to set the scene on");
+            throw failed("There is no integrated server to run commands on");
         }
         server.execute(() -> {
             CommandSourceStack source = server.createCommandSourceStack().withSuppressedOutput();
-            for (String command : SETUP_COMMANDS) {
+            for (String command : commands) {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });

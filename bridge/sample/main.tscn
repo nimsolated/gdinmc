@@ -183,6 +183,21 @@ size = Vector3(1, 2, 1)
 transparency = 1
 albedo_color = Color(0.3, 0.85, 1, 0.4)
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_low_step"]
+size = Vector3(1, 0.3, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_low_step"]
+size = Vector3(1, 0.3, 1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_high_step"]
+size = Vector3(1, 0.8, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_high_step"]
+size = Vector3(1, 0.8, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_step"]
+albedo_color = Color(0.95, 0.5, 0.1, 1)
+
 [node name="Main" type="Node3D"]
 
 [node name="TexturedBox" type="MeshInstance3D" parent="."]
@@ -375,6 +390,26 @@ shape = SubResource("BoxShape3D_walk_through")
 [node name="Mesh" type="MeshInstance3D" parent="WalkThrough"]
 mesh = SubResource("BoxMesh_walk_through")
 surface_material_override/0 = SubResource("StandardMaterial3D_walk_through")
+
+[node name="LowStep" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 0.15, 0.5)
+
+[node name="Shape" type="CollisionShape3D" parent="LowStep"]
+shape = SubResource("BoxShape3D_low_step")
+
+[node name="Mesh" type="MeshInstance3D" parent="LowStep"]
+mesh = SubResource("BoxMesh_low_step")
+surface_material_override/0 = SubResource("StandardMaterial3D_step")
+
+[node name="HighStep" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.5, 0.4, 0.5)
+
+[node name="Shape" type="CollisionShape3D" parent="HighStep"]
+shape = SubResource("BoxShape3D_high_step")
+
+[node name="Mesh" type="MeshInstance3D" parent="HighStep"]
+mesh = SubResource("BoxMesh_high_step")
+surface_material_override/0 = SubResource("StandardMaterial3D_step")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 4, 0)
