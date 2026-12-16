@@ -499,6 +499,81 @@ class WatchRulesTest {
     }
 
     @Test
+    void limitsLoweredWhileACreditIsOutSendAnotherCreditWithTheNewLimitsOnce() {
+        rules.state(OWNER, STATE);
+        tick();
+        WatchLimits lowered = new WatchLimits(16.0, SIZE, 16 * 1024, 4);
+        rules.limits(lowered);
+        sent.clear();
+        tick();
+        tick();
+        assertEquals(List.of("credit owner"), sent);
+        assertEquals(lowered, creditLimits);
+    }
+
+    @Test
+    void anIdleOwnersPictureForTheNewLimitsReachesAViewerWhoComesBackAtOnce() {
+        rules.state(OWNER, STATE);
+        tick();
+        assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
+        tick();
+        rules.received(VIEWER, OWNER);
+        // The Owner holds this credit: an idle editor draws no new frame to answer it with.
+        freshCredit();
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
+        tick();
+        rules.limits(new WatchLimits(16.0, SIZE, 16 * 1024, 4));
+        tick();
+        // The Owner's client makes its picture for the limits of the newest credit it holds.
+        List<Tile> picture = sized(creditLimits.maxBytes() / PictureTiles.COUNT);
+        assertTrue(rules.tiles(OWNER, SIZE, picture));
+        sent.clear();
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "tiles viewer owner 640x360 " + describe(picture)),
+                sent.stream().filter(line -> line.contains(" viewer ")).toList());
+    }
+
+    @Test
+    void anUpdateForTheOldLimitsThenOneForTheNewAreBothTakenAndTheNewTilesKept() {
+        rules.state(OWNER, STATE);
+        tick();
+        assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
+        tick();
+        rules.received(VIEWER, OWNER);
+        freshCredit();
+        WatchLimits lowered = new WatchLimits(16.0, SIZE, 16 * 1024, 4);
+        rules.limits(lowered);
+        tick();
+        // Within the new share alone, but together with the kept tiles still over the new limit.
+        assertTrue(rules.tiles(OWNER, SIZE, List.of(tile(4, 2))), "made for the credit before the change");
+        List<Tile> picture = sized(lowered.maxBytes() / PictureTiles.COUNT);
+        assertTrue(rules.tiles(OWNER, SIZE, picture), "made for the credit with the new limits");
+        assertFalse(rules.tiles(OWNER, SIZE, List.of()), "no credit is left");
+        sent.clear();
+        tick();
+        assertEquals(List.of("tiles viewer owner 640x360 " + describe(picture)), tileUpdates());
+        freshCredit();
+        assertTrue(sent.contains("credit owner"));
+    }
+
+    @Test
+    void anOwnerWithoutACreditWhoseTilesAreOverLoweredLimitsGetsOneOnTheViewersFirstTick() {
+        rules.state(OWNER, STATE);
+        tick();
+        assertTrue(rules.tiles(OWNER, SIZE, sized(TILE_BYTES)));
+        players.put(VIEWER, new Spot("overworld", 40, 64, 0, true, "Viewer"));
+        WatchLimits lowered = new WatchLimits(16.0, SIZE, 16 * 1024, 4);
+        rules.limits(lowered);
+        freshCredit();
+        sent.clear();
+        players.put(VIEWER, new Spot("overworld", 10, 64, 0, true, "Viewer"));
+        tick();
+        assertEquals(List.of("show viewer owner 30.0", "credit owner"), sent);
+        assertEquals(lowered, creditLimits);
+    }
+
+    @Test
     void anEmptyUpdateOnlyReturnsTheCredit() {
         rules.state(OWNER, STATE);
         tick();

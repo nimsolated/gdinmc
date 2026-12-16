@@ -20,9 +20,10 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Every hop holds one update in flight. An Owner with a Viewer in range gets one credit, and the next one no sooner than
  * {@link WatchLimits#ticksBetweenPictures()} after the last, once an update used the one before. An update without a credit is dropped.
- * An update carries only the {@link PictureTiles} that changed, each within its share of the byte limit. The rules keep the newest of
- * each tile and send a Viewer, once it confirmed the last, every tile that changed since: a slow Viewer skips pictures instead of filling
- * the server's send queue, and a Viewer that just came into range gets them all.
+ * When the limits change while a credit is out, the Owner gets another with the new limits, and an update for the one before is
+ * still taken: it may be on its way already. An update carries only the {@link PictureTiles} that changed, each within its share of
+ * the byte limit. The rules keep the newest of each tile and send a Viewer, once it confirmed the last, every tile that changed since:
+ * a slow Viewer skips pictures instead of filling the server's send queue, and a Viewer that just came into range gets them all.
  */
 public final class WatchRules {
 
@@ -56,6 +57,13 @@ public final class WatchRules {
         MonitorState state;
         boolean changed = true;
         boolean creditOut;
+        /** The limits the newest credit carried. */
+        @Nullable WatchLimits creditLimits;
+        /**
+         * Credits a newer one with other limits replaced, whose updates are still taken. The next credit never waits for them: an
+         * Owner's client that held one keeps only the newest and answers once, and the unused one stays until the entry goes.
+         */
+        int replacedCredits;
         long lastCreditTick = Long.MIN_VALUE / 2;
         /** Null until an update with every tile came. */
         @Nullable PictureSize size;
@@ -169,11 +177,15 @@ public final class WatchRules {
      */
     public boolean tiles(UUID owner, PictureSize size, List<PictureTiles.Tile> update) {
         Watched entry = watched.get(owner);
-        if (entry == null || !entry.creditOut) {
+        if (entry == null || !entry.creditOut && entry.replacedCredits == 0) {
             return false;
         }
         // Used either way: an update made for limits that were lowered since must not stop the Owner's next credit.
-        entry.creditOut = false;
+        if (entry.creditOut) {
+            entry.creditOut = false;
+        } else {
+            entry.replacedCredits--;
+        }
         if (update.isEmpty()) {
             return true;
         }
@@ -252,8 +264,14 @@ public final class WatchRules {
             }
             watchedOwner.changed = false;
             boolean anyViewer = shownTo.containsKey(owner);
-            if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= limits.ticksBetweenPictures()) {
+            if (watchedOwner.creditOut && !limits.equals(watchedOwner.creditLimits)) {
+                // The Owner's client makes its picture for the credit it holds, which an idle editor may leave unanswered for long.
+                watchedOwner.replacedCredits++;
+                watchedOwner.creditLimits = limits;
+                out.credit(owner, limits);
+            } else if (anyViewer && !watchedOwner.creditOut && tick - watchedOwner.lastCreditTick >= limits.ticksBetweenPictures()) {
                 watchedOwner.creditOut = true;
+                watchedOwner.creditLimits = limits;
                 watchedOwner.lastCreditTick = tick;
                 out.credit(owner, limits);
             }
