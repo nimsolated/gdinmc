@@ -199,11 +199,11 @@ static func sprite_texture(sprite: SpriteBase3D) -> Texture2D:
 
 
 ## Writes [param sprite]'s SPRITE message into [param bytes] in place: its quad and its frame's place in [method sprite_texture],
-## laid out as Godot's Sprite3D and AnimatedSprite3D draw them.
+## laid out as Godot's Sprite3D and AnimatedSprite3D draw them, and its billboard mode.
 static func write_sprite(bytes: PackedByteArray, id: int, sprite: SpriteBase3D, texture_id: int) -> void:
 	var texture := _frame_texture(sprite)
 	if texture == null:
-		GameProtocol.write_sprite(bytes, id, -1, sprite.axis, Rect2(), Vector2.ZERO, Vector2.ZERO)
+		GameProtocol.write_sprite(bytes, id, -1, sprite.axis, Rect2(), Vector2.ZERO, Vector2.ZERO, sprite.billboard)
 		return
 	var size := texture.get_size()
 	var source := Rect2(Vector2.ZERO, size)
@@ -239,7 +239,7 @@ static func write_sprite(bytes: PackedByteArray, id: int, sprite: SpriteBase3D, 
 		uv_offset.y += uv_scale.y
 		uv_scale.y = -uv_scale.y
 	GameProtocol.write_sprite(bytes, id, texture_id, sprite.axis,
-			Rect2(quad.position * sprite.pixel_size, quad.size * sprite.pixel_size), uv_scale, uv_offset)
+			Rect2(quad.position * sprite.pixel_size, quad.size * sprite.pixel_size), uv_scale, uv_offset, sprite.billboard)
 
 
 ## [param multimesh]'s visible instances as INSTANCES sends them: the buffer itself when all show, so an unchanged MultiMesh

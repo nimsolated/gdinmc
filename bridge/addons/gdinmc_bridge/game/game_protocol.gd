@@ -4,14 +4,16 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: this is copied into players' projects and must not add global names there.
 
-const GAME_PROTOCOL_VERSION := 1
+const GAME_PROTOCOL_VERSION := 3
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
 const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
 ## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
-const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 41
+const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 42
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
+## A POINTS message's first point starts here, after its object id and its count. Each point is x, y, z as f32.
+const POINTS_FIRST_BYTE := HEADER_BYTES + 8
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
 const REGION_BYTES := 6 * 4
 ## A box of a block shape is min x, y, z then max x, y, z, as f32.
@@ -35,6 +37,7 @@ enum MessageType {
 	TRANSFORMS = 9,
 	BLOCK_REGIONS = 10,
 	BODY = 11,
+	POINTS = 12,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
@@ -149,8 +152,9 @@ static func encode_object(id: int, mesh_id: int, visible: bool, material_ids: Pa
 
 ## Writes a whole SPRITE message into [param bytes] in place, so a frame change allocates nothing. [param rect] is the quad on
 ## the plane of [param axis] in the sprite's own space; [param uv_scale] and [param uv_offset] put the frame on the quad.
+## [param billboard] is the sprite's BaseMaterial3D.BillboardMode: disabled, enabled or Y-billboard.
 static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis: Vector3.Axis, rect: Rect2, uv_scale: Vector2,
-		uv_offset: Vector2) -> void:
+		uv_offset: Vector2, billboard: BaseMaterial3D.BillboardMode) -> void:
 	bytes.resize(SPRITE_MESSAGE_BYTES)
 	bytes.encode_u32(0, SPRITE_MESSAGE_BYTES - 4)
 	bytes[4] = MessageType.SPRITE
@@ -165,6 +169,7 @@ static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis:
 	bytes.encode_float(34, uv_scale.y)
 	bytes.encode_float(38, uv_offset.x)
 	bytes.encode_float(42, uv_offset.y)
+	bytes[46] = billboard
 
 
 ## [param floats] is a MultiMesh buffer's floats for each instance: its transform a row at a time, then its colour and its custom
@@ -206,7 +211,7 @@ static func encode_body(id: int, mask: int, flags: int, shapes: Array[Array]) ->
 	return _end(message)
 
 
-## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. put_data sends a
+## A TRANSFORMS message for [param count] entries, header written, for [method write_transform] to fill. The link sends a
 ## whole array, so it is exactly the message's size. Taken from [param pool], so a warm pool allocates nothing: a
 ## PackedByteArray grows its buffer to the larger of the new size and 1.5 times the old buffer, and moves to a smaller one
 ## only below a quarter of it (both measured in Godot 4.8). One array per power-of-two band of counts keeps every resize
@@ -241,6 +246,16 @@ static func write_transform(bytes: PackedByteArray, index: int, id: int, transfo
 	bytes.encode_float(at + 40, transform.origin.x)
 	bytes.encode_float(at + 44, transform.origin.y)
 	bytes.encode_float(at + 48, transform.origin.z)
+
+
+## Makes [param bytes] a whole POINTS message for object [param id] with room for [param count] points, x, y, z each from
+## [constant POINTS_FIRST_BYTE] on, in the game's space. Allocates nothing once [param bytes] has had this size.
+static func begin_points(bytes: PackedByteArray, id: int, count: int) -> void:
+	bytes.resize(POINTS_FIRST_BYTE + count * 12)
+	bytes.encode_u32(0, bytes.size() - 4)
+	bytes[4] = MessageType.POINTS
+	bytes.encode_u32(HEADER_BYTES, id)
+	bytes.encode_u32(HEADER_BYTES + 4, count)
 
 
 ## Region [param index] of a BLOCK_REGIONS message in [param bytes], which grows to hold it. [param region] holds whole cells.

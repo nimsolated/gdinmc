@@ -58,7 +58,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. It watches the Spinner turn for five seconds. Each drawn turn must be close to its newest transform,
+ * the sample's 45 Game Objects. It watches the Spinner turn for five seconds. Each drawn turn must be close to its newest transform,
  * and once three gaps between its transforms have had two or more frames drawn in them, the frames of at least one gap must differ.
  * It logs how often it could tell, since a slow machine draws too few frames, and takes pictures of the turning sample from four
  * views. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project
@@ -86,7 +86,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 45;
     /** Where {@code bridge/sample/main.tscn} puts the Spinner, in the game's units. It turns in place, so its origin finds it. */
     private static final double[] SPINNER = {0, 1.5, -5};
     private static final int TICKS_TO_WATCH_THE_SPINNER = 100;
@@ -356,6 +356,8 @@ public final class ScreenshotDirector {
         private final float[] target = new float[12];
         private final float[] firstDrawn = new float[12];
         private final float[] drawn = new float[12];
+        /** The Spinner is no billboard, so its placement never reads the camera. */
+        private final float[] noCamera = new float[9];
         private long arrivedAt;
         private long gapBefore = Long.MAX_VALUE;
         private int frames;
@@ -391,7 +393,7 @@ public final class ScreenshotDirector {
                 frames = 0;
                 framesDiffer = false;
             }
-            objects.placement(id, -1, drawn);
+            objects.placement(id, noCamera, drawn);
             for (int i = 0; i < 12; i++) {
                 if (Math.abs(drawn[i] - target[i]) > MOST_LAG) {
                     throw failed("The Spinner is drawn at %s, far from its newest transform %s".formatted(Arrays.toString(drawn),

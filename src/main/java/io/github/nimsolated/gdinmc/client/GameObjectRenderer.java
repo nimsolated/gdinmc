@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.nimsolated.gdinmc.ModIdentity;
+import io.github.nimsolated.gdinmc.game.BlockRay;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
@@ -26,37 +27,56 @@ import io.github.nimsolated.gdinmc.game.Placement;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.system.MemoryUtil;
 
 /**
  * Draws the running game's objects in the world, after the entities, lit by the world's light where they stand: opaque and cut out
- * surfaces first, then blended ones from far to near. The one owner of every vertex buffer and texture a game uploads: {@link #clear}
- * frees them all at every ending. Render thread only; the reader thread hands it messages through the game's
+ * surfaces first, then blended ones from far to near. The blended surfaces of an object with no water or stained glass in front of it
+ * wait until after the translucent blocks, so they blend over the water and glass behind them. A soft body's first surface draws from
+ * a buffer of its own, rewritten from its points when they move. The one owner of every vertex buffer and texture a game uploads:
+ * {@link #clear} frees them all at every ending. Render thread only; the reader thread hands it messages through the game's
  * {@link GameObjects.Inbox}.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
@@ -69,6 +89,8 @@ public final class GameObjectRenderer {
     private static final int NORMAL_AT = 24;
     /** A shader flag past the protocol's own: the surface samples its material's texture. */
     private static final int TEXTURED = 16;
+    /** Another: the object is a MultiMesh, and each instance takes its placement and colour from the object's instance texture. */
+    private static final int INSTANCED = 32;
     /** What Godot draws a surface with when it has no material. */
     private static final Material DEFAULT_MATERIAL = new Material(-1, new float[] {1f, 1f, 1f, 1f}, -1, GameMessages.OPAQUE, 0f,
             GameMessages.CULL_BACK, 0, new float[] {1f, 1f, 0f, 0f});
@@ -78,6 +100,13 @@ public final class GameObjectRenderer {
 
     private static final GameObjects OBJECTS = new GameObjects();
     private static final Consumer<Message> GPU = GameObjectRenderer::upload;
+    // shortcut: an object more than 64 blocks from the camera along an axis, fewer along a diagonal, counts as having no water or glass in
+    // front, so water in front of it hides it, upgrade if games put blended objects that far beyond water.
+    private static final int RAY_CELLS = 64;
+    /** Per block state, whether it draws with the translucent blocks; {@link #registerReloadListeners} forgets them at every reload. */
+    private static final Map<BlockState, Boolean> TRANSLUCENT = new IdentityHashMap<>();
+    private static final RandomSource MODEL_RANDOM = RandomSource.create();
+    private static final BlockRay.CellTest TRANSLUCENT_BLOCK = GameObjectRenderer::translucent;
 
     private static @Nullable ShaderInstance shader;
     private static @Nullable Uniform modelMat;
@@ -97,6 +126,8 @@ public final class GameObjectRenderer {
 
     /** Per mesh id, a buffer per surface, null for a surface with nothing to draw; null for a mesh not live. */
     private static VertexBuffer[][] meshes = new VertexBuffer[16][];
+    /** Per mesh id, each surface's index count, which {@link VertexBuffer} keeps to itself and an instanced draw needs. */
+    private static int[][] indexCounts = new int[16][];
     /** Per texture id, its GL texture, or 0. */
     private static int[] textures = new int[16];
     /** Per texture id, the {@link GameMessages#NEAREST} and {@link GameMessages#REPEAT} flags its GL state holds, or -1. */
@@ -104,8 +135,26 @@ public final class GameObjectRenderer {
     private static @Nullable Material[] materials = new Material[16];
     /** {@link #QUAD}, made with a game's first sprite. */
     private static @Nullable VertexBuffer quad;
+    /** Per object id, the buffer its points draw its mesh's first surface from, or null. */
+    private static @Nullable VertexBuffer[] moving = new VertexBuffer[16];
+    /** Per moving buffer, its GL vertex buffer, which the points rewrite. */
+    private static int[] movingVertexBuffers = new int[16];
+    /** Per moving buffer, the surface it was made from, so a new mesh makes a new buffer. */
+    private static @Nullable Surface[] movingFrom = new Surface[16];
+    /** The vertices a moving buffer is rewritten from, grown and never shrunk until {@link #clear}. */
+    private static @Nullable ByteBuffer movingVertices;
+    private static float[] movingNormals = new float[0];
+    /** Per MultiMesh object id, the GL texture with its instances as {@link GameObjects#instanceTexels} lays them out, or 0. */
+    private static int[] instanceTextures = new int[16];
+    /** Per MultiMesh object id, how many instances its texture holds. */
+    private static int[] instanceCounts = new int[16];
+    /** Instances on their way to a texture, reused by every MultiMesh; it grows and never shrinks until {@link #clear}. */
+    private static @Nullable FloatBuffer instanceFloats;
     private static int openBuffers;
     private static int openTextures;
+    /** Draw calls and instances drawn in the last frame, for the client test run. */
+    private static int drawCalls;
+    private static int instancesDrawn;
 
     /** Reused every frame. */
     private static final Matrix4f PLACE = new Matrix4f();
@@ -116,6 +165,9 @@ public final class GameObjectRenderer {
     private static final FrustumIntersection FRUSTUM = new FrustumIntersection();
     private static final double[] BOX = new double[6];
     private static final float[] FLOATS = new float[16];
+    /** This frame's camera right, up and back in the game's space, as Godot's camera basis holds them, for billboard sprites. */
+    private static final float[] CAMERA = new float[9];
+    private static final double[] DIRECTION = new double[3];
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     /**
      * This frame's blended surfaces, each as its distance's bits above its index in the arrays after, so one sort of plain longs
@@ -126,6 +178,8 @@ public final class GameObjectRenderer {
     private static int[] blendInstance = new int[64];
     private static int[] blendSurface = new int[64];
     private static int blends;
+    /** How many of them, first in {@link #blendOrder} once it is sorted, belong to objects behind water or glass and draw early. */
+    private static int earlyBlends;
     private static boolean began;
     /** The cull mode set for this frame's draws, or -1 before the first. */
     private static int cull;
@@ -143,6 +197,14 @@ public final class GameObjectRenderer {
 
     static int openTextures() {
         return openTextures;
+    }
+
+    static int drawCalls() {
+        return drawCalls;
+    }
+
+    static int instancesDrawn() {
+        return instancesDrawn;
     }
 
     /** Mod bus. Runs again at every resource reload, when Minecraft has closed the shader before. */
@@ -166,7 +228,13 @@ public final class GameObjectRenderer {
         // Any value makes apply() tell each sampler its unit and clear() unbind it; the draw binds the real textures.
         loaded.setSampler("Sampler0", 0);
         loaded.setSampler("Sampler2", 0);
+        loaded.setSampler("InstanceData", 0);
         shader = loaded;
+    }
+
+    /** Mod bus. A resource reload can change the block models, and with them which blocks draw with the translucent blocks. */
+    public static void registerReloadListeners(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) resources -> TRANSLUCENT.clear());
     }
 
     private static Uniform uniform(ShaderInstance loaded, String name) {
@@ -199,7 +267,19 @@ public final class GameObjectRenderer {
         for (int id = 0; id < textures.length; id++) {
             freeTexture(id);
         }
+        for (int id = 0; id < instanceTextures.length; id++) {
+            freeInstances(id);
+        }
+        MemoryUtil.memFree(instanceFloats);
+        instanceFloats = null;
         Arrays.fill(materials, null);
+        for (int id = 0; id < moving.length; id++) {
+            freeMoving(id);
+        }
+        if (movingVertices != null) {
+            MemoryUtil.memFree(movingVertices);
+            movingVertices = null;
+        }
         if (quad != null) {
             quad.close();
             quad = null;
@@ -208,6 +288,8 @@ public final class GameObjectRenderer {
         OBJECTS.clear();
         inbox = null;
         placement = null;
+        blends = 0;
+        earlyBlends = 0;
     }
 
     @SubscribeEvent
@@ -215,18 +297,20 @@ public final class GameObjectRenderer {
         clear();
     }
 
-    /** Finds each object's light once a tick, as Minecraft does for entities, rather than every frame. */
+    /** Finds each object's light, and whether it is behind water or glass, once a tick, as Minecraft does for entities' light. */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         ClientLevel level = Minecraft.getInstance().level;
         if (inbox == null || placement == null || level == null) {
             return;
         }
+        Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         for (int id = 0; id < OBJECTS.capacity(); id++) {
             if (OBJECTS.draws(id)) {
                 OBJECTS.bounds(id, BOX);
                 placement.boxToWorld(BOX);
                 OBJECTS.setLight(id, light(level));
+                OBJECTS.setBehindTranslucent(id, behindTranslucent(id, camera));
             }
         }
     }
@@ -241,15 +325,51 @@ public final class GameObjectRenderer {
     }
 
     /**
+     * Whether the object has a blended surface and a block between the camera and the centre of {@link #BOX} draws with the
+     * translucent blocks. Such an object draws before them, so the water or glass in front blends over it.
+     */
+    private static boolean behindTranslucent(int id, Vec3 camera) {
+        for (int s = 0; s < surfaces(id); s++) {
+            if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
+                return BlockRay.any(camera.x, camera.y, camera.z, (BOX[0] + BOX[3]) / 2, (BOX[1] + BOX[4]) / 2, (BOX[2] + BOX[5]) / 2,
+                        RAY_CELLS, TRANSLUCENT_BLOCK);
+            }
+        }
+        return false;
+    }
+
+    /** Whether the block draws in the translucent layer or holds a fluid that does, as the section compiler sorts it. */
+    private static boolean translucent(int x, int y, int z) {
+        BlockState state = Minecraft.getInstance().level.getBlockState(POS.set(x, y, z));
+        Boolean known = TRANSLUCENT.get(state);
+        if (known == null) {
+            known = ItemBlockRenderTypes.getRenderLayer(state.getFluidState()) == RenderType.translucent()
+                    || state.getRenderShape() == RenderShape.MODEL && Minecraft.getInstance().getBlockRenderer().getBlockModel(state)
+                            .getRenderTypes(state, MODEL_RANDOM, ModelData.EMPTY).contains(RenderType.translucent());
+            TRANSLUCENT.put(state, known);
+        }
+        return known;
+    }
+
+    /**
      * After the entities, so the objects are depth tested against the terrain and the entities, and before the translucent blocks
-     * and water, which then blend over them.
+     * and water, which then blend over them. The blended surfaces of objects with no water or glass in front wait until after the
+     * translucent blocks. They cannot all wait: the translucent blocks write depth, so water in front would hide an object behind it.
      */
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            drawLate(event);
+            return;
+        }
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES || inbox == null) {
             return;
         }
+        blends = 0;
+        earlyBlends = 0;
         inbox.replay(OBJECTS, GPU);
+        drawCalls = 0;
+        instancesDrawn = 0;
         ClientLevel level = Minecraft.getInstance().level;
         if (shader == null || placement == null || level == null || OBJECTS.count() == 0) {
             return;
@@ -257,31 +377,53 @@ public final class GameObjectRenderer {
         OBJECTS.blend(System.nanoTime());
         Vec3 camera = event.getCamera().getPosition();
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
+        cameraInGame(event.getCamera());
         began = false;
-        blends = 0;
         for (int id = 0; id < OBJECTS.capacity(); id++) {
             if (!OBJECTS.draws(id)) {
                 continue;
             }
-            int instances = OBJECTS.instanceCount(id);
-            if (instances < 0) {
-                drawInView(event, id, -1, camera, level);
-            }
-            for (int instance = 0; instance < instances; instance++) {
-                drawInView(event, id, instance, camera, level);
-            }
+            drawInView(event, id, camera, level);
         }
         if (blends > 0) {
-            drawBlended(camera);
+            Arrays.sort(blendOrder, 0, blends);
+            drawBlended(camera, 0, earlyBlends);
         }
         if (began) {
             end(shader);
         }
     }
 
-    /** Draws the opaque and cut out surfaces of an object, or of one of its instances, if it is in view, and queues its blended ones. */
-    private static void drawInView(RenderLevelStageEvent event, int id, int instance, Vec3 camera, ClientLevel level) {
-        OBJECTS.bounds(id, instance, BOX);
+    /** Turns Minecraft's camera directions into the game's {@link #CAMERA}: its left and look are Godot's right and back reversed. */
+    private static void cameraInGame(Camera view) {
+        cameraColumn(view.getLeftVector(), -1, 0);
+        cameraColumn(view.getUpVector(), 1, 3);
+        cameraColumn(view.getLookVector(), -1, 6);
+    }
+
+    private static void cameraColumn(Vector3f direction, float sign, int at) {
+        DIRECTION[0] = sign * direction.x();
+        DIRECTION[1] = sign * direction.y();
+        DIRECTION[2] = sign * direction.z();
+        placement.turnToGame(DIRECTION);
+        for (int i = 0; i < 3; i++) {
+            CAMERA[at + i] = (float) DIRECTION[i];
+        }
+    }
+
+    /** Draws the blended surfaces that wait for the translucent blocks, into whatever target those drew into. */
+    private static void drawLate(RenderLevelStageEvent event) {
+        if (earlyBlends == blends || shader == null) {
+            return;
+        }
+        begin(shader, event);
+        drawBlended(event.getCamera().getPosition(), earlyBlends, blends);
+        end(shader);
+    }
+
+    /** Draws an object's opaque and cut out surfaces, a MultiMesh's instances at once, if it is in view, and queues its blended ones. */
+    private static void drawInView(RenderLevelStageEvent event, int id, Vec3 camera, ClientLevel level) {
+        OBJECTS.bounds(id, BOX);
         placement.boxToWorld(BOX);
         if (!FRUSTUM.testAab((float) (BOX[0] - camera.x), (float) (BOX[1] - camera.y), (float) (BOX[2] - camera.z),
                 (float) (BOX[3] - camera.x), (float) (BOX[4] - camera.y), (float) (BOX[5] - camera.z))) {
@@ -294,55 +436,74 @@ public final class GameObjectRenderer {
         if (OBJECTS.light(id) == -1) {
             // New since the last tick.
             OBJECTS.setLight(id, light(level));
+            OBJECTS.setBehindTranslucent(id, behindTranslucent(id, camera));
+        }
+        if (OBJECTS.pointCount(id) > 0) {
+            move(id);
         }
         boolean placed = false;
-        int surfaces = OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
+        int surfaces = surfaces(id);
         for (int s = 0; s < surfaces; s++) {
             if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
-                queueBlend(id, instance, s, camera);
+                queueBlend(id, s, camera);
             } else {
                 if (!placed) {
-                    place(id, instance, camera);
+                    place(id, camera);
                     placed = true;
                 }
-                drawSurface(id, instance, s);
+                drawSurface(id, s);
             }
         }
     }
 
+    /** A sprite's one surface, or its mesh's. */
+    private static int surfaces(int id) {
+        return OBJECTS.sprite(id) != null ? 1 : meshes[OBJECTS.mesh(id)].length;
+    }
+
     /** Takes its distance from {@link #BOX}, the box of what it draws. */
-    private static void queueBlend(int id, int instance, int surface, Vec3 camera) {
+    private static void queueBlend(int id, int surface, Vec3 camera) {
         if (blends == blendOrder.length) {
             blendOrder = Arrays.copyOf(blendOrder, blends * 2);
             blendObject = Arrays.copyOf(blendObject, blends * 2);
-            blendInstance = Arrays.copyOf(blendInstance, blends * 2);
             blendSurface = Arrays.copyOf(blendSurface, blends * 2);
         }
         float x = (float) ((BOX[0] + BOX[3]) / 2 - camera.x);
         float y = (float) ((BOX[1] + BOX[4]) / 2 - camera.y);
         float z = (float) ((BOX[2] + BOX[5]) / 2 - camera.z);
         // A distance is never negative, so its bits order as it does; taken from the largest int, the farthest sorts first.
-        blendOrder[blends] = (long) (Integer.MAX_VALUE - Float.floatToIntBits(x * x + y * y + z * z)) << 32 | blends;
+        long order = (long) (Integer.MAX_VALUE - Float.floatToIntBits(x * x + y * y + z * z)) << 32 | blends;
+        if (OBJECTS.behindTranslucent(id)) {
+            // The sign bit sorts it before every surface that draws late.
+            order |= Long.MIN_VALUE;
+            earlyBlends++;
+        }
+        blendOrder[blends] = order;
         blendObject[blends] = id;
-        blendInstance[blends] = instance;
         blendSurface[blends] = surface;
         blends++;
     }
 
-    // shortcut: blended surfaces write no depth and draw before Minecraft's water and stained glass, so water or glass behind one
-    // draws over it, upgrade by drawing this pass at AFTER_TRANSLUCENT_BLOCKS if games show it.
-    private static void drawBlended(Vec3 camera) {
-        Arrays.sort(blendOrder, 0, blends);
+    // shortcut: a whole object draws early or late, judged at its centre, so water or glass behind a part of an early object draws
+    // over that part, and water or glass in front of a part of a late object hides that part, upgrade by judging each instance or
+    // surface if games show it.
+    // shortcut: blended surfaces write no depth, so a particle behind one can draw over it, upgrade if games show it.
+    /** Draws the sorted blended surfaces from {@code from} to before {@code to}. */
+    private static void drawBlended(Vec3 camera, int from, int to) {
         RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
+        // The translucent blocks' blending: Fabulous graphics' translucent target then holds colour times alpha, and the alpha that
+        // lets the world behind show through, which its composite needs.
+        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         // They hide nothing behind them, so they test depth but do not write it.
         RenderSystem.depthMask(false);
-        for (int i = 0; i < blends; i++) {
+        for (int i = from; i < to; i++) {
             int entry = (int) blendOrder[i];
-            place(blendObject[entry], blendInstance[entry], camera);
-            drawSurface(blendObject[entry], blendInstance[entry], blendSurface[entry]);
+            place(blendObject[entry], camera);
+            drawSurface(blendObject[entry], blendSurface[entry]);
         }
         RenderSystem.depthMask(true);
+        RenderSystem.defaultBlendFunc();
         RenderSystem.disableBlend();
     }
 
@@ -367,9 +528,9 @@ public final class GameObjectRenderer {
         RenderSystem.activeTexture(GL13.GL_TEXTURE0);
     }
 
-    /** Sets the uniforms that place an object, or one of its instances, and light it. */
-    private static void place(int id, int instance, Vec3 camera) {
-        OBJECTS.placement(id, instance, FLOATS);
+    /** Sets the uniforms that place an object and light it. */
+    private static void place(int id, Vec3 camera) {
+        OBJECTS.placement(id, CAMERA, FLOATS);
         MODEL.set(PLACE).setTranslation((float) (originX - camera.x), (float) (originY - camera.y), (float) (originZ - camera.z));
         MODEL.mul(OBJECT.set(FLOATS[0], FLOATS[1], FLOATS[2], 0f, FLOATS[3], FLOATS[4], FLOATS[5], 0f, FLOATS[6], FLOATS[7], FLOATS[8], 0f,
                 FLOATS[9], FLOATS[10], FLOATS[11], 1f));
@@ -382,10 +543,68 @@ public final class GameObjectRenderer {
         lightUv.upload();
     }
 
+    /**
+     * Rewrites the object's moving buffer from its points when they moved since it was last drawn, first making it from its mesh's
+     * first surface if it has none for that surface. Allocates nothing once the buffer is made and the scratch has grown.
+     */
+    private static void move(int id) {
+        Surface surface = OBJECTS.firstSurface(OBJECTS.mesh(id));
+        if (surface == null || surface.vertexCount() != OBJECTS.pointCount(id)) {
+            // Only a broken game sends a mesh anew under an id an object still draws.
+            return;
+        }
+        boolean made = false;
+        if (id >= moving.length || moving[id] == null || movingFrom[id] != surface) {
+            freeMoving(id);
+            moving = grow(moving, id);
+            movingVertexBuffers = grow(movingVertexBuffers, id);
+            movingFrom = grow(movingFrom, id);
+            VertexBuffer buffer;
+            try (ByteBufferBuilder builder = new ByteBufferBuilder(surface.vertexCount() * FORMAT.getVertexSize())) {
+                buffer = uploadSurface(surface, builder, VertexBuffer.Usage.DYNAMIC);
+            }
+            openBuffers++;
+            moving[id] = buffer;
+            movingFrom[id] = surface;
+            // VertexBuffer keeps its GL buffer to itself; its vertex array names it as the position's source.
+            buffer.bind();
+            movingVertexBuffers[id] = GL20.glGetVertexAttribi(0, GL20.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+            made = true;
+        }
+        if (!OBJECTS.takePointsMoved(id) && !made) {
+            return;
+        }
+        int vertices = surface.vertexCount();
+        float[] points = OBJECTS.points(id);
+        if (movingNormals.length < vertices * 3) {
+            movingNormals = new float[vertices * 3];
+        }
+        GameObjects.normals(points, vertices, surface.indices(), surface.normals(), movingNormals);
+        int bytes = vertices * FORMAT.getVertexSize();
+        if (movingVertices == null || movingVertices.capacity() < bytes) {
+            movingVertices = MemoryUtil.memRealloc(movingVertices, bytes);
+        }
+        writeVertices(MemoryUtil.memAddress0(movingVertices), vertices, points, movingNormals, surface.uvs(), surface.colours());
+        moving[id].bind();
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, movingVertexBuffers[id]);
+        RenderSystem.glBufferData(GL15.GL_ARRAY_BUFFER, movingVertices.clear().limit(bytes), GL15.GL_DYNAMIC_DRAW);
+    }
+
+    private static void freeMoving(int id) {
+        if (id >= moving.length || moving[id] == null) {
+            return;
+        }
+        moving[id].close();
+        openBuffers--;
+        moving[id] = null;
+        movingFrom[id] = null;
+    }
+
     /** Draws one surface of the object {@link #place} placed last. A sprite's one surface is {@link #QUAD} with its frame's texture. */
-    private static void drawSurface(int id, int instance, int s) {
+    private static void drawSurface(int id, int s) {
         Sprite sprite = OBJECTS.sprite(id);
-        VertexBuffer buffer = sprite != null ? quad : meshes[OBJECTS.mesh(id)][s];
+        VertexBuffer buffer = sprite != null ? quad
+                : s == 0 && OBJECTS.pointCount(id) > 0 ? (id < moving.length ? moving[id] : null) : meshes[OBJECTS.mesh(id)][s];
         Material material = material(OBJECTS.material(id, s));
         int texture = sprite != null ? sprite.texture() : material.texture();
         boolean textured = texture >= 0 && texture < textures.length && textures[texture] != 0;
@@ -394,15 +613,7 @@ public final class GameObjectRenderer {
             return;
         }
         float[] colour = material.albedo();
-        Instances instances = OBJECTS.instances(id);
-        float[] tints = instances != null ? instances.colours() : null;
-        if (tints != null && (material.flags() & GameMessages.VERTEX_COLOUR) != 0) {
-            // Godot gives an instance's colour to the vertex colour, which a material shows only when it takes vertex colours.
-            int t = instance * 4;
-            albedo.set(colour[0] * tints[t], colour[1] * tints[t + 1], colour[2] * tints[t + 2], colour[3] * tints[t + 3]);
-        } else {
-            albedo.set(colour[0], colour[1], colour[2], colour[3]);
-        }
+        albedo.set(colour[0], colour[1], colour[2], colour[3]);
         albedo.upload();
         alphaCutoff.set(material.transparency() == GameMessages.CUTOUT ? material.alphaThreshold() : 0f);
         alphaCutoff.upload();
@@ -412,14 +623,31 @@ public final class GameObjectRenderer {
         if (textured) {
             bind(texture, material.flags());
         }
-        flags.set(material.flags() | (textured ? TEXTURED : 0));
+        boolean instanced = OBJECTS.instanceCount(id) >= 0;
+        flags.set(material.flags() | (textured ? TEXTURED : 0) | (instanced ? INSTANCED : 0));
         flags.upload();
         if (material.cull() != cull) {
             cull = material.cull();
             setCull(cull);
         }
         buffer.bind();
-        buffer.draw();
+        if (instanced) {
+            drawInstances(id, s);
+        } else {
+            buffer.draw();
+            instancesDrawn++;
+        }
+        drawCalls++;
+    }
+
+    /** Draws every instance of a MultiMesh's surface, bound last, in one call. */
+    private static void drawInstances(int id, int s) {
+        RenderSystem.activeTexture(GL13.GL_TEXTURE2);
+        RenderSystem.bindTexture(instanceTextures[id]);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        // The buffer's vertex array keeps its own index buffer bound, so this draws what its draw() would, once per instance.
+        GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, indexCounts[OBJECTS.mesh(id)][s], GL11.GL_UNSIGNED_INT, 0L, instanceCounts[id]);
+        instancesDrawn += instanceCounts[id];
     }
 
     private static Material material(int id) {
@@ -475,6 +703,10 @@ public final class GameObjectRenderer {
             }
             case Free free -> {
                 switch (free.kind()) {
+                    case GameMessages.FREE_OBJECT -> {
+                        freeMoving(free.id());
+                        freeInstances(free.id());
+                    }
                     case GameMessages.FREE_MESH -> freeMesh(free.id());
                     case GameMessages.FREE_TEXTURE -> freeTexture(free.id());
                     case GameMessages.FREE_MATERIAL -> {
@@ -489,17 +721,16 @@ public final class GameObjectRenderer {
             case Sprite sprite -> {
                 if (quad == null) {
                     try (ByteBufferBuilder builder = new ByteBufferBuilder(256)) {
-                        quad = uploadSurface(QUAD, builder);
+                        quad = uploadSurface(QUAD, builder, VertexBuffer.Usage.STATIC);
                     }
                     openBuffers++;
                 }
             }
+            case Instances instances -> uploadInstances(instances);
             // Only the store and the Owner's collision need these.
             case GameObject object -> {
             }
             case Body body -> {
-            }
-            case Instances instances -> {
             }
         }
     }
@@ -507,28 +738,48 @@ public final class GameObjectRenderer {
     private static void uploadMesh(Mesh mesh) {
         freeMesh(mesh.id());
         meshes = grow(meshes, mesh.id());
+        indexCounts = grow(indexCounts, mesh.id());
         Surface[] surfaces = mesh.surfaces();
         VertexBuffer[] buffers = new VertexBuffer[surfaces.length];
+        int[] counts = new int[surfaces.length];
         try (ByteBufferBuilder builder = new ByteBufferBuilder(4096)) {
             for (int s = 0; s < surfaces.length; s++) {
                 if (surfaces[s].vertexCount() > 0 && surfaces[s].indices().length > 0) {
-                    buffers[s] = uploadSurface(surfaces[s], builder);
+                    buffers[s] = uploadSurface(surfaces[s], builder, VertexBuffer.Usage.STATIC);
+                    counts[s] = surfaces[s].indices().length;
                     openBuffers++;
                 }
             }
         }
         meshes[mesh.id()] = buffers;
+        indexCounts[mesh.id()] = counts;
     }
 
     // shortcut: VertexBuffer.upload grows Minecraft's shared sequential index buffer to each surface's index count before our own
     // index buffer replaces it, upgrade if a game's largest surface makes that buffer's memory matter.
-    private static VertexBuffer uploadSurface(Surface surface, ByteBufferBuilder builder) {
+    private static VertexBuffer uploadSurface(Surface surface, ByteBufferBuilder builder, VertexBuffer.Usage usage) {
         int vertices = surface.vertexCount();
-        float[] positions = surface.positions();
-        float[] normals = surface.normals();
-        float[] uvs = surface.uvs();
-        byte[] colours = surface.colours();
-        long at = builder.reserve(vertices * FORMAT.getVertexSize());
+        writeVertices(builder.reserve(vertices * FORMAT.getVertexSize()), vertices, surface.positions(), surface.normals(), surface.uvs(),
+                surface.colours());
+        ByteBufferBuilder.Result vertexData = builder.build();
+        int[] indices = surface.indices();
+        long index = builder.reserve(indices.length * Integer.BYTES);
+        for (int i = 0; i < indices.length; i++) {
+            MemoryUtil.memPutInt(index + (long) i * Integer.BYTES, indices[i]);
+        }
+        ByteBufferBuilder.Result indexData = builder.build();
+        VertexBuffer buffer = new VertexBuffer(usage);
+        buffer.bind();
+        // Both uploads close their data, which hands the builder's memory back for the next surface.
+        buffer.upload(new MeshData(vertexData, new MeshData.DrawState(FORMAT, vertices, indices.length, VertexFormat.Mode.TRIANGLES,
+                VertexFormat.IndexType.INT)));
+        buffer.uploadIndexBuffer(indexData);
+        VertexBuffer.unbind();
+        return buffer;
+    }
+
+    /** Writes {@code vertices} vertices in {@link #FORMAT} from {@code at}. */
+    private static void writeVertices(long at, int vertices, float[] positions, float[] normals, float[] uvs, byte @Nullable [] colours) {
         for (int v = 0; v < vertices; v++, at += FORMAT.getVertexSize()) {
             MemoryUtil.memPutFloat(at, positions[v * 3]);
             MemoryUtil.memPutFloat(at + 4, positions[v * 3 + 1]);
@@ -543,21 +794,6 @@ public final class GameObjectRenderer {
             }
             MemoryUtil.memPutByte(at + NORMAL_AT + 3, (byte) 0);
         }
-        ByteBufferBuilder.Result vertexData = builder.build();
-        int[] indices = surface.indices();
-        long index = builder.reserve(indices.length * Integer.BYTES);
-        for (int i = 0; i < indices.length; i++) {
-            MemoryUtil.memPutInt(index + (long) i * Integer.BYTES, indices[i]);
-        }
-        ByteBufferBuilder.Result indexData = builder.build();
-        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        buffer.bind();
-        // Both uploads close their data, which hands the builder's memory back for the next surface.
-        buffer.upload(new MeshData(vertexData, new MeshData.DrawState(FORMAT, vertices, indices.length, VertexFormat.Mode.TRIANGLES,
-                VertexFormat.IndexType.INT)));
-        buffer.uploadIndexBuffer(indexData);
-        VertexBuffer.unbind();
-        return buffer;
     }
 
     // shortcut: no mipmaps, so a texture far away shimmers, upgrade when a game's textures show it.
@@ -573,16 +809,66 @@ public final class GameObjectRenderer {
         ByteBuffer pixels = MemoryUtil.memAlloc(texture.rgba().length);
         try {
             pixels.put(texture.rgba()).flip();
-            GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
+            unpackWhole();
             // Row 0 is the top row, as Godot's UV origin is, so no flip.
             GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, texture.width(), texture.height(), GL11.GL_RGBA,
                     GL11.GL_UNSIGNED_BYTE, MemoryUtil.memAddress(pixels));
         } finally {
             MemoryUtil.memFree(pixels);
         }
+    }
+
+    // shortcut: a MultiMesh draws only as many instances as GL_MAX_TEXTURE_SIZE rows of 256 hold, which is all an INSTANCES can carry
+    // where 8192 rows fit, upgrade to a buffer texture if an older GPU shows it.
+    /** Puts a MultiMesh's instances into its texture, sized anew only when they need another number of rows. */
+    private static void uploadInstances(Instances instances) {
+        int id = instances.id();
+        if (!OBJECTS.live(id)) {
+            return;
+        }
+        instanceTextures = grow(instanceTextures, id);
+        instanceCounts = grow(instanceCounts, id);
+        int count = Math.min(instances.count(), RenderSystem.maxSupportedTextureSize() * GameObjects.INSTANCES_PER_ROW);
+        int rows = rows(count);
+        if (rows == 0) {
+            freeInstances(id);
+            return;
+        }
+        int floats = rows * GameObjects.INSTANCE_TEXTURE_WIDTH * 4;
+        if (instanceFloats == null || instanceFloats.capacity() < floats) {
+            MemoryUtil.memFree(instanceFloats);
+            instanceFloats = MemoryUtil.memAllocFloat(floats);
+        }
+        // The floats past the last instance are left from before; the shader never reads them.
+        GameObjects.instanceTexels(instances, count, instanceFloats);
+        if (instanceTextures[id] == 0) {
+            instanceTextures[id] = TextureUtil.generateTextureId();
+            openTextures++;
+        }
+        RenderSystem.bindTexture(instanceTextures[id]);
+        // A new texture holds no instances, so it is sized here too.
+        if (rows(instanceCounts[id]) != rows) {
+            // texelFetch reads level 0 only, but a texture whose filter wants the mipmaps it lacks reads as zeros.
+            RenderSystem.texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA32F, GameObjects.INSTANCE_TEXTURE_WIDTH, rows, 0, GL11.GL_RGBA,
+                    GL11.GL_FLOAT, null);
+        }
+        unpackWhole();
+        GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, GameObjects.INSTANCE_TEXTURE_WIDTH, rows, GL11.GL_RGBA, GL11.GL_FLOAT,
+                MemoryUtil.memAddress(instanceFloats));
+        instanceCounts[id] = count;
+    }
+
+    private static int rows(int instances) {
+        return (instances + GameObjects.INSTANCES_PER_ROW - 1) / GameObjects.INSTANCES_PER_ROW;
+    }
+
+    /** Sets the unpack state an upload of whole, tightly packed rows needs, whatever Minecraft left. */
+    private static void unpackWhole() {
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
     }
 
     private static void freeMesh(int id) {
@@ -605,6 +891,16 @@ public final class GameObjectRenderer {
         TextureUtil.releaseTextureId(textures[id]);
         openTextures--;
         textures[id] = 0;
+    }
+
+    private static void freeInstances(int id) {
+        if (id >= instanceTextures.length || instanceTextures[id] == 0) {
+            return;
+        }
+        TextureUtil.releaseTextureId(instanceTextures[id]);
+        openTextures--;
+        instanceTextures[id] = 0;
+        instanceCounts[id] = 0;
     }
 
     private static <T> T[] grow(T[] array, int id) {
