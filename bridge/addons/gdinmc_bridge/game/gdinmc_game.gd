@@ -40,6 +40,15 @@ func _exit_tree() -> void:
 	_blocks = null
 
 
+## Makes Minecraft's blocks solid along the path from [param from] to [param to], in the game's world, for a second
+## after the last call. They come a poll and a client tick after the first call, so a script calls this ahead of the
+## intersect_ray that needs them, and again while it does. Rays and shape casts get theirs without it.
+func need_blocks_along(from: Vector3, to: Vector3) -> void:
+	# [P] The name is a placeholder the owner has not given.
+	if _blocks != null:
+		_blocks.need_path(from, to)
+
+
 ## The mod reads game messages only once it has accepted the HELLO, which WELCOME says.
 func _on_message(message: Dictionary) -> void:
 	if message[&"type"] != GameProtocol.MessageType.WELCOME:

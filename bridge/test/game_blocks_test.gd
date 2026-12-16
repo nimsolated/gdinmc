@@ -1,7 +1,9 @@
 extends GdUnitTestSuite
-## Minecraft's blocks and the Owner as bodies in the game's physics, the mask rule, and every RID freed at the end.
+## Minecraft's blocks and the Owner as bodies in the game's physics, the mask rule, the regions sent, and every RID freed
+## at the end.
 ## The Bridge project sets no physics engine, so these run on Godot's default, GodotPhysics3D.
 
+const BlockRegions := preload("res://addons/gdinmc_bridge/game/block_regions.gd")
 const GameBlocks := preload("res://addons/gdinmc_bridge/game/game_blocks.gd")
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const BLOCK_LAYER := 1 << 31
@@ -117,6 +119,55 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	assert_array(regions[-1]).is_equal(expected)
 
 
+func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -> void:
+	var ray: RayCast3D = _add(RayCast3D.new())
+	ray.position = Vector3(20.5, 10, 0.5)
+	ray.target_position = Vector3(0, -12, 0)
+	var off: RayCast3D = _add(RayCast3D.new())
+	off.position = Vector3(-20.5, 10, 0.5)
+	off.enabled = false
+	var unmasked: RayCast3D = _add(RayCast3D.new())
+	unmasked.position = Vector3(0.5, 10, 20.5)
+	unmasked.collision_mask = 0
+	var cast: ShapeCast3D = _add(ShapeCast3D.new())
+	cast.position = Vector3(0.5, 10, -20.5)
+	cast.target_position = Vector3(0, -12, 0)
+	cast.shape = BoxShape3D.new()
+	_start()
+	await _polls()
+	# The cast's radius reaches the corners of its unit box.
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0],
+			[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+	ray.enabled = false
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(0.5, 10, -20.5), Vector3(0.5, -2, -20.5), sqrt(0.75)]]))
+
+
+func test_a_path_a_script_asks_for_lasts_a_second_and_each_call_renews_it() -> void:
+	_start()
+	var from := Vector3(20.5, 10, 0.5)
+	var to := Vector3(20.5, -2, 0.5)
+	_blocks.need_path(from, to)
+	await _seconds(0.5)
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 0.0]]))
+	_blocks.need_path(from, to)
+	# 1.2 seconds after the first call, so only the second keeps it.
+	await _seconds(0.7)
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 0.0]]))
+	await _seconds(0.6)
+	assert_array(_last_regions()).is_equal(_path_regions([]))
+
+
+func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> void:
+	_start()
+	_blocks.need_path(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5))
+	_blocks.need_path(Vector3(21, 10, 0.5), Vector3(21, -2, 0.5))
+	_blocks.need_path(Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5))
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[Vector3(30.5, 10, 0.5), Vector3(30.5, -2, 0.5), 0.0],
+			[Vector3(21, 10, 0.5), Vector3(21, -2, 0.5), 0.0]]))
+
+
 func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> void:
 	var ball := _ball(Vector3(0.5, 0.5, 0.5))
 	ball.freeze = true
@@ -204,11 +255,33 @@ func _hit(from: Vector3, direction: Vector3) -> RID:
 	return _blocks.get_world_3d().direct_space_state.intersect_ray(query).get(&"rid", RID())
 
 
-## Waits two polls' time on the clock the polls run on, so at least one poll runs after the call. Neither a timer nor a count of
-## physics frames does: Godot smooths the process delta, so game time can run twice as fast as real time, and one slow frame runs
-## several physics steps before any process.
+## The last BLOCK_REGIONS sent.
+func _last_regions() -> PackedByteArray:
+	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
+	return regions[-1] if not regions.is_empty() else PackedByteArray()
+
+
+## The BLOCK_REGIONS of [param paths], each a from, a to and a radius.
+func _path_regions(paths: Array) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	var count := 0
+	for path: Array in paths:
+		for piece in BlockRegions.pieces(path[0], path[1]):
+			GameProtocol.write_block_region(bytes, count, BlockRegions.along(path[0], path[1], path[2], piece))
+			count += 1
+	GameProtocol.finish_block_regions(bytes, count)
+	return bytes
+
+
+## Waits two polls' time, so at least one poll runs after the call.
 func _polls() -> void:
-	var until := Time.get_ticks_usec() + 2 * 1000000 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND
+	await _seconds(2.0 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND)
+
+
+## Waits on the clock the polls and paths run on. Neither a timer nor a count of physics frames does: Godot smooths the process
+## delta, so game time can run twice as fast as real time, and one slow frame runs several physics steps before any process.
+func _seconds(seconds: float) -> void:
+	var until := Time.get_ticks_usec() + int(seconds * 1000000)
 	while Time.get_ticks_usec() < until:
 		await get_tree().process_frame
 
