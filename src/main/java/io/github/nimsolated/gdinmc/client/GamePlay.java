@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -16,6 +17,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -94,6 +96,30 @@ public final class GamePlay {
             return false;
         }
         return GameBlocks.standsOn((LocalPlayer) player, dx, dz, height);
+    }
+
+    /** Notes a block that changed in the client's world, for the game's blocks. Called for every one, so it returns at once if no game. */
+    public static void blockChanged(BlockPos pos) {
+        if (playingOn != null) {
+            GameBlocks.blockChanged(pos);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        chunkChanged(event);
+    }
+
+    @SubscribeEvent
+    public static void onChunkUnload(ChunkEvent.Unload event) {
+        chunkChanged(event);
+    }
+
+    private static void chunkChanged(ChunkEvent event) {
+        // The integrated server's levels post these too, on its own thread.
+        if (event.getLevel().isClientSide() && playingOn != null) {
+            GameBlocks.chunkChanged();
+        }
     }
 
     @SubscribeEvent
