@@ -66,7 +66,8 @@ Focus and hides the Editor Monitor, so you see the world. `G` goes back into the
 monitor the game hid comes back when the game ends.
 
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
-when you leave the world or change dimension. A Play during a game restarts it.
+when you leave the world or change dimension. A Play during a game restarts it. While the game is stopped at a breakpoint
+in the editor, Minecraft keeps its frame rate. When the game continues, it gets the blocks and your body as they are then.
 
 The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the block under the panel's centre,
 level with the block you stand in, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter
@@ -142,6 +143,12 @@ and an empty list lets everyone near you watch. Names are compared without case.
 up to 16 letters, digits or underscores. The server checks each name again. A player you take off the list loses your monitor on
 the server's next tick.
 
+To let the players on your scoreboard team watch, turn on Let my team watch in the same Config screen. The server's `/team`
+command sets the teams. The option is off by default. On, your team watches beside the players on the list, and with an empty list
+only your team can. While you are on no team, only the list counts, so with an empty list nobody can watch. A player who leaves
+your team loses your monitor on the server's next tick. A server with an older GDinMC knows no teams, so there only the players on
+the list can watch.
+
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see
 it from behind or beside you. From in front of you they see the panel's dark back. The picture is cut into 12 tiles, 4 across and
@@ -165,6 +172,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
+change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
+its current picture again for it, so the Viewers of an idle editor still get it. A
 small byte limit with a large size lowers the picture's quality, and near 16 KB a tile of a 640x360 picture may not fit at all, so
 Viewers then see no new picture.
 
