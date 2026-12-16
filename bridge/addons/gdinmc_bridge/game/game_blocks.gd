@@ -1,7 +1,8 @@
 extends StaticBody3D
 
 ## Minecraft's blocks in the game, and the Owner's body (ADR 0006). This sends the regions round the
-## game's moving bodies, Minecraft sends the blocks in them as cells, and each cell becomes a static body
+## game's moving bodies and along its rays, shape casts and the paths scripts ask for, Minecraft sends the blocks in them
+## as cells, and each cell becomes a static body
 ## made through the PhysicsServer3D on layer 32. A ray or a slide that hits a block reports this node,
 ## and one that hits the Owner reports its child, so get_collider() is never null. Owns every RID it
 ## makes and frees them all when it leaves the tree. Starts after WELCOME.
@@ -18,6 +19,8 @@ const BLOCK_LAYER := 1 << 31
 const TELEPORT_BLOCKS := 8.0
 ## Minecraft's client tick, which OWNER comes at.
 const TICK_SECONDS := 0.05
+## How long a path a script asks for keeps its blocks after the last call.
+const PATH_KEPT_USEC := 1000000
 
 var _connection: GameConnection
 var _space: RID
@@ -38,7 +41,10 @@ var _owner_to := Vector3.ZERO
 var _owner_seconds := TICK_SECONDS
 ## Every node the mask rule applies to, by instance id.
 var _masked := PackedInt64Array()
-## The BLOCK_REGIONS being written and the one last sent, with each region's body. They swap when they differ.
+## The paths scripts asked for, from and to of each, and when each ends in Time.get_ticks_usec().
+var _paths := PackedVector3Array()
+var _path_ends := PackedInt64Array()
+## The BLOCK_REGIONS being written and the one last sent, with the node each region is for. They swap when they differ.
 var _regions := PackedByteArray()
 var _region_bodies := PackedInt64Array()
 var _sent_regions := PackedByteArray()
@@ -104,6 +110,23 @@ func take(message: Dictionary) -> void:
 			_move_owner(message[&"present"], message[&"box"], message[&"lead"])
 
 
+## Keeps the blocks along the path from [param from] to [param to] for PATH_KEPT_USEC from now. A path within PATH_MARGIN
+## of an earlier one at both ends takes its place, so a caller that moves keeps one path, not one per call; the earlier
+## path's cells stay inside the new one's regions.
+func need_path(from: Vector3, to: Vector3) -> void:
+	var end := Time.get_ticks_usec() + PATH_KEPT_USEC
+	for p in _path_ends.size():
+		if _paths[p * 2].distance_to(from) <= BlockRegions.PATH_MARGIN \
+				and _paths[p * 2 + 1].distance_to(to) <= BlockRegions.PATH_MARGIN:
+			_paths[p * 2] = from
+			_paths[p * 2 + 1] = to
+			_path_ends[p] = end
+			return
+	_paths.push_back(from)
+	_paths.push_back(to)
+	_path_ends.push_back(end)
+
+
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	if now >= _next_poll_usec:
@@ -134,7 +157,8 @@ func _apply_mask(node: Node3D) -> void:
 		node.set(&"collision_mask", mask | BLOCK_LAYER)
 
 
-## The mask rule again, for masks set after a node came, and the regions of the bodies that blocks move.
+## The mask rule again, for masks set after a node came, and the regions of the bodies that blocks move, then along the
+## rays, shape casts and paths that blocks stop.
 func _poll() -> void:
 	var count := 0
 	var i := 0
@@ -149,11 +173,31 @@ func _poll() -> void:
 			var velocity: Vector3 = (node as RigidBody3D).linear_velocity if node is RigidBody3D \
 					else (node as CharacterBody3D).velocity
 			var region := BlockRegions.region(_bounds(node as CollisionObject3D), velocity.length())
-			GameProtocol.write_block_region(_regions, count, region)
-			if count == _region_bodies.size():
-				_region_bodies.push_back(0)
-			_region_bodies[count] = node.get_instance_id()
+			_write_region(count, region, node.get_instance_id())
 			count += 1
+	# After every body's, so past the cell cap a ray loses its blocks before a body does.
+	for id in _masked:
+		var node := instance_from_id(id)
+		if node is RayCast3D:
+			var ray := node as RayCast3D
+			if ray.enabled and ray.collide_with_bodies and (ray.collision_mask & BLOCK_LAYER) != 0:
+				count = _write_path(count, ray.global_position, ray.to_global(ray.target_position), 0.0, id)
+		elif node is ShapeCast3D:
+			var cast := node as ShapeCast3D
+			if cast.enabled and cast.collide_with_bodies and (cast.collision_mask & BLOCK_LAYER) != 0 and cast.shape != null:
+				# The farthest corner of the shape's box from the cast's origin, turned and scaled as the cast is.
+				var box := Transform3D(cast.global_basis, Vector3.ZERO) * cast.shape.get_debug_mesh().get_aabb()
+				count = _write_path(count, cast.global_position, cast.to_global(cast.target_position),
+						box.position.abs().max(box.end.abs()).length(), id)
+	var now := Time.get_ticks_usec()
+	# Backwards, so a path that ended is removed without skipping the next.
+	for p in range(_path_ends.size() - 1, -1, -1):
+		if _path_ends[p] <= now:
+			_path_ends.remove_at(p)
+			_paths.remove_at(p * 2 + 1)
+			_paths.remove_at(p * 2)
+		else:
+			count = _write_path(count, _paths[p * 2], _paths[p * 2 + 1], 0.0, 0)
 	GameProtocol.finish_block_regions(_regions, count)
 	if _regions == _sent_regions:
 		return
@@ -165,6 +209,22 @@ func _poll() -> void:
 	_region_bodies = bodies
 	_sent_region_count = count
 	_connection.send(_sent_regions)
+
+
+## Region [param index] of the BLOCK_REGIONS being written, and the node it is for.
+func _write_region(index: int, region: AABB, node_id: int) -> void:
+	GameProtocol.write_block_region(_regions, index, region)
+	if index == _region_bodies.size():
+		_region_bodies.push_back(0)
+	_region_bodies[index] = node_id
+
+
+## Writes the regions along a path from region [param count] on, and returns the count after them.
+func _write_path(count: int, from: Vector3, to: Vector3, radius: float, node_id: int) -> int:
+	for piece in BlockRegions.pieces(from, to):
+		_write_region(count, BlockRegions.along(from, to, radius, piece), node_id)
+		count += 1
+	return count
 
 
 ## The box round the body's collision shapes. A shape's own box comes from its debug mesh, which Godot keeps

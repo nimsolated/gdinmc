@@ -62,6 +62,11 @@ final class GameBlocks {
         COLLISION.clear();
     }
 
+    /** How many cells the game's regions over its column x, z cover, for the client run; 0 with no game. */
+    static long cellsOver(int x, int z) {
+        return cells == null ? 0 : cells.cellsOver(x, z);
+    }
+
     /** Forgets the game, at every ending. The game's own bodies go with its process. */
     static void clear() {
         game = null;

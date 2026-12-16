@@ -28,14 +28,18 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -56,10 +60,13 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 34 Game Objects. F8 in Focus stops it and leaves no object, buffer or texture behind, and the game's autoload is gone
- * from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The
- * checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
- * picture taking they use, are in the git history of this file and come back when that work changes.
+ * the sample's 35 Game Objects. The sample's 40-block ray points down at the grass far from every body, and the marker it moves rests
+ * on the grass, not at the ray's end, so the blocks along the ray are solid in the game; the run logs how many cells the ray asks
+ * for. A stone set on the grass in the ray's way lifts the marker onto it, the run takes the pictures from four views, and the marker
+ * goes back down when the stone goes. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's
+ * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
+ * normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe,
+ * the input calls and the picture taking they use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -81,7 +88,24 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 34;
+    private static final int SAMPLE_OBJECTS = 35;
+    /**
+     * Where the marker the sample's long ray moves rests in the game: on the flat world's grass, the ground being the game's 0, and on
+     * the stone the run sets there.
+     */
+    private static final double[] MARKER_ON_THE_GRASS = {8.5, 0, -4.5};
+    private static final double[] MARKER_ON_THE_STONE = {8.5, 1, -4.5};
+    /** The centre of the cell on the grass under the ray, in the game. */
+    private static final double[] IN_THE_RAYS_WAY = {8.5, 0.5, -4.5};
+    /** The ray's column of cells in the game, which no body's region reaches. */
+    private static final int RAY_X = 8;
+    private static final int RAY_Z = -5;
+    /** The most cells the sample's 40-block ray may ask for. */
+    private static final long MAX_RAY_CELLS = 2000;
+    /** How near a spot an object counts as at it, as a ball resting on a block sinks into it by Godot's margin. */
+    private static final double AT_REST = 0.05;
+    /** Long enough that an object passing a spot is not taken for one resting there. */
+    private static final int TICKS_TO_HOLD_STILL = 20;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -96,9 +120,12 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_MARKER_ON_THE_GRASS,
+        WAITING_FOR_THE_MARKER_ON_THE_STONE, TAKING_THE_RAY_PICTURES, WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS, FOCUS_TO_STOP, STOPPING,
+        REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
+
+    private static final List<View> RAY_VIEWS = views("ray");
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
@@ -113,6 +140,9 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
+    private static int ticksHeld;
+    /** The cell in the ray's way, in the world. */
+    private static BlockPos inTheRaysWay;
 
     private ScreenshotDirector() {
     }
@@ -212,6 +242,54 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
+                    // The world stays from run to run, so a stone a failed run left goes.
+                    inTheRaysWay = BlockPos.containing(worldPoint(IN_THE_RAYS_WAY));
+                    setBlock(minecraft, inTheRaysWay, Blocks.AIR.defaultBlockState());
+                    enter(Phase.WAITING_FOR_THE_MARKER_ON_THE_GRASS);
+                }
+            }
+            case WAITING_FOR_THE_MARKER_ON_THE_GRASS -> {
+                // With no block along the ray, the marker would sit at the ray's end, two blocks down in the ground.
+                if (waitUntil(restsAt(MARKER_ON_THE_GRASS), "the ray's marker to rest on the grass")) {
+                    long cells = GameBlocks.cellsOver(RAY_X, RAY_Z);
+                    if (cells <= 0 || cells >= MAX_RAY_CELLS) {
+                        throw failed("The 40-block ray asks for %d block cells, not 1 to %d".formatted(cells, MAX_RAY_CELLS - 1));
+                    }
+                    LOGGER.info("[screenshots] The ray's marker rests on the grass far from every body, and the 40-block ray asks for {} "
+                            + "block cells", cells);
+                    setBlock(minecraft, inTheRaysWay, Blocks.STONE.defaultBlockState());
+                    enter(Phase.WAITING_FOR_THE_MARKER_ON_THE_STONE);
+                }
+            }
+            case WAITING_FOR_THE_MARKER_ON_THE_STONE -> {
+                if (waitUntil(restsAt(MARKER_ON_THE_STONE), "the ray's marker to rise onto the stone set in its way")) {
+                    LOGGER.info("[screenshots] The ray's marker rose onto the stone set in its way");
+                    lookAt(minecraft, worldPoint(MARKER_ON_THE_STONE));
+                    // Halfway back to straight ahead, so you do not hide the marker in the pictures from behind you.
+                    yaw = START_YAW + Mth.wrapDegrees(yaw - START_YAW) / 2;
+                    view = 0;
+                    enter(Phase.TAKING_THE_RAY_PICTURES);
+                }
+            }
+            case TAKING_THE_RAY_PICTURES -> {
+                camera = RAY_VIEWS.get(view).camera();
+                pitch = RAY_VIEWS.get(view).pitch();
+                if (!shotSaved(RAY_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < RAY_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_RAY_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                yaw = START_YAW;
+                pitch = 0;
+                setBlock(minecraft, inTheRaysWay, Blocks.AIR.defaultBlockState());
+                enter(Phase.WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS);
+            }
+            case WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS -> {
+                if (waitUntil(restsAt(MARKER_ON_THE_GRASS), "the ray's marker to go back down when the stone goes")) {
+                    LOGGER.info("[screenshots] The ray's marker went back down to the grass when the stone went");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -329,10 +407,16 @@ public final class ScreenshotDirector {
         pitch = minecraft.player.getXRot();
     }
 
-    /** The live object whose origin is at {@code point} in the game, or -1. */
-    private static int objectAt(GameObjects objects, double[] point) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
-                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
+    /** The live object whose origin is within {@code within} of {@code point} on each axis in the game, or -1. */
+    private static int objectAt(GameObjects objects, double[] point, double within) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < within
+                && Math.abs(objects.transform(id, 10) - point[1]) < within && Math.abs(objects.transform(id, 11) - point[2]) < within);
+    }
+
+    /** Whether an object has rested at {@code point} for {@link #TICKS_TO_HOLD_STILL} ticks, not just passed it. */
+    private static boolean restsAt(double[] point) {
+        ticksHeld = objectAt(GameObjectRenderer.objects(), point, AT_REST) >= 0 ? ticksHeld + 1 : 0;
+        return ticksHeld >= TICKS_TO_HOLD_STILL;
     }
 
     /** The first live object that passes {@code test}, or -1. */
@@ -423,6 +507,7 @@ public final class ScreenshotDirector {
     private static void enter(Phase next) {
         phase = next;
         ticksInPhase = 0;
+        ticksHeld = 0;
     }
 
     /** A failed run crashes the game, so that the Gradle task and the CI job that run it fail too. */
@@ -460,5 +545,12 @@ public final class ScreenshotDirector {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });
+    }
+
+    /** Sets a block on the integrated server, on its own thread, so the client hears of it as of a player's change. */
+    private static void setBlock(Minecraft minecraft, BlockPos pos, BlockState state) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        var dimension = minecraft.level.dimension();
+        server.execute(() -> server.getLevel(dimension).setBlockAndUpdate(pos, state));
     }
 }

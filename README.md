@@ -88,6 +88,29 @@ sleeps. Each block becomes a static body with the block's collision shape, so a 
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Up to 32768 blocks
 around the game's bodies are solid. Past that, Minecraft writes one warning to its log and the other blocks are air.
 
+Along each RayCast3D and ShapeCast3D that is enabled, collides with bodies and has layer 32 in its collision mask, Minecraft
+sends the blocks within 1 block of the path from the node to its target. For a shape cast, the blocks reach further by the size
+of its shape. The path is cut into pieces of at most 8 blocks, each with its own box, so a long diagonal path does not ask for one
+box around all of it. A ray 40 blocks straight down asks for 450 blocks. A ray 200 blocks long, diagonal on all three axes, asks
+for about 11000. These blocks count toward the 32768 after the bodies' blocks, so past the limit a ray loses its blocks before a
+body does.
+
+A script's own ray query, such as `intersect_ray`, meets only the blocks that a body, a RayCast3D or a ShapeCast3D asked for. To
+make the blocks solid along a ray of your own, call `need_blocks_along(from, to)` on the `GDinMCGame` autoload, with the ray's
+start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1 second after the last call.
+The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125 milliseconds, 4 to 8 physics frames
+at 60 a second. Call it at least 8 physics frames before the query, and again on every frame that runs the query. A call whose
+two ends are each within 1 block of an earlier call's ends moves that path and does not add a second one, so a moving body's
+ground check keeps one path. The autoload exists only while the game runs in Minecraft, so find it by its path:
+
+```gdscript
+var gdinmc := get_node_or_null(^"/root/GDinMCGame")
+if gdinmc:
+	gdinmc.need_blocks_along(from, to)
+```
+
+The name `need_blocks_along` may still change.
+
 You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak.
 While you are dead or a spectator, you have no body in the game.
 
@@ -109,8 +132,7 @@ physics body, CSG node with collision, GridMap, RayCast3D and ShapeCast3D in the
 again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not notice blocks or you
 unless you put layer 32 in their mask yourself. A
 ray, cast or slide that hits a block reports the `MinecraftBlocks` node as its collider, and one that hits you reports
-`MinecraftOwner`. These names may still change. Rays hit only the blocks near a RigidBody3D or a CharacterBody3D, so a ray far
-from every such body passes through blocks.
+`MinecraftOwner`. These names may still change.
 
 A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
 Minecraft: with Godot's Run Instances above 1, the other instances quit.
@@ -203,9 +225,12 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 34 Game Objects. `F8` in Focus stops it and leaves no object, buffer or texture behind, and
-`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
-close, and closes the game.
+run waits for the sample scene's 35 Game Objects. The sample's RayCast3D points 40 blocks down at the grass, far from every body,
+and the marker it moves must rest on the grass, not at the ray's end. The run logs how many block cells the ray asks for, which
+must be under 2000. A stone set in the ray's way on the integrated server lifts the marker onto it, the run takes the `ray`
+pictures from four views, and the marker goes back down when the stone goes. `F8` in Focus stops the game and leaves no object,
+buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that
+the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

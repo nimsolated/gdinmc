@@ -129,6 +129,17 @@ public final class BlockCells {
         return keptList.size();
     }
 
+    /** How many cells the regions over the game's column x, z cover, a cell in two regions twice, as the cap counts. For the client run. */
+    public long cellsOver(int x, int z) {
+        long cells = 0;
+        for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
+            if (regions[at] <= x && x < regions[at + 3] && regions[at + 2] <= z && z < regions[at + 5]) {
+                cells += (long) (regions[at + 3] - regions[at]) * (regions[at + 4] - regions[at + 1]) * (regions[at + 5] - regions[at + 2]);
+            }
+        }
+        return cells;
+    }
+
     private void visit(int x, int y, int z, @Nullable Object shape, Reader reader) {
         Cell cell = kept.get(probe.at(x, y, z));
         if (cell != null) {
