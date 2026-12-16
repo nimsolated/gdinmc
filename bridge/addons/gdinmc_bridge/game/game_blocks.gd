@@ -1,8 +1,8 @@
 extends StaticBody3D
 
 ## Minecraft's blocks in the game, and the Owner's body (ADR 0006). This sends the regions round the
-## game's moving bodies and along its rays, shape casts and the paths scripts ask for, Minecraft sends the blocks in them
-## as cells, and each cell becomes a static body
+## game's moving bodies and soft bodies and along its rays, shape casts, spring arms and the paths scripts ask for,
+## Minecraft sends the blocks in them as cells, and each cell becomes a static body
 ## made through the PhysicsServer3D on layer 32. A ray or a slide that hits a block reports this node,
 ## and one that hits the Owner reports its child, so get_collider() is never null. Owns every RID it
 ## makes and frees them all when it leaves the tree. Starts after WELCOME.
@@ -41,6 +41,8 @@ var _owner_to := Vector3.ZERO
 var _owner_seconds := TICK_SECONDS
 ## Every node the mask rule applies to, by instance id.
 var _masked := PackedInt64Array()
+## Each soft body's centre at the last poll, by instance id, for its speed, which the physics server does not give.
+var _soft_centres: Dictionary[int, Vector3] = {}
 ## The paths scripts asked for, from and to of each, and when each ends in Time.get_ticks_usec().
 var _paths := PackedVector3Array()
 var _path_ends := PackedInt64Array()
@@ -142,7 +144,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_node_added(node: Node) -> void:
-	if (node is PhysicsBody3D or node is CSGShape3D or node is GridMap or node is RayCast3D or node is ShapeCast3D) \
+	# A SoftBody3D is no PhysicsBody3D, and a SpringArm3D casts like a RayCast3D.
+	if (node is PhysicsBody3D or node is SoftBody3D or node is CSGShape3D or node is GridMap or node is RayCast3D \
+			or node is ShapeCast3D or node is SpringArm3D) \
 			and (node as Node3D).get_world_3d() == get_world_3d() and not _masked.has(node.get_instance_id()):
 		_masked.push_back(node.get_instance_id())
 		_apply_mask(node as Node3D)
@@ -157,14 +161,15 @@ func _apply_mask(node: Node3D) -> void:
 		node.set(&"collision_mask", mask | BLOCK_LAYER)
 
 
-## The mask rule again, for masks set after a node came, and the regions of the bodies that blocks move, then along the
-## rays, shape casts and paths that blocks stop.
+## The mask rule again, for masks set after a node came, and the regions of the bodies and soft bodies that blocks move,
+## then along the rays, shape casts, spring arms and paths that blocks stop.
 func _poll() -> void:
 	var count := 0
 	var i := 0
 	while i < _masked.size():
 		var node := instance_from_id(_masked[i]) as Node3D
 		if node == null or not node.is_inside_tree():
+			_soft_centres.erase(_masked[i])
 			_masked.remove_at(i)
 			continue
 		i += 1
@@ -174,6 +179,16 @@ func _poll() -> void:
 					else (node as CharacterBody3D).velocity
 			var region := BlockRegions.region(_bounds(node as CollisionObject3D), velocity.length())
 			_write_region(count, region, node.get_instance_id())
+			count += 1
+		elif node is SoftBody3D and (node as SoftBody3D).collision_mask != 0 and _simulates(node as SoftBody3D):
+			# The points' bounds: a simulating soft body's node stays at the origin and its mesh at rest.
+			var bounds := PhysicsServer3D.soft_body_get_bounds((node as SoftBody3D).get_physics_rid())
+			var id := node.get_instance_id()
+			var centre := bounds.get_center()
+			var last: Vector3 = _soft_centres.get(id, centre)
+			_soft_centres[id] = centre
+			var speed := centre.distance_to(last) * SceneTracker.STATE_POLLS_PER_SECOND
+			_write_region(count, BlockRegions.region(bounds, speed), id)
 			count += 1
 	# After every body's, so past the cell cap a ray loses its blocks before a body does.
 	for id in _masked:
@@ -185,10 +200,16 @@ func _poll() -> void:
 		elif node is ShapeCast3D:
 			var cast := node as ShapeCast3D
 			if cast.enabled and cast.collide_with_bodies and (cast.collision_mask & BLOCK_LAYER) != 0 and cast.shape != null:
-				# The farthest corner of the shape's box from the cast's origin, turned and scaled as the cast is.
-				var box := Transform3D(cast.global_basis, Vector3.ZERO) * cast.shape.get_debug_mesh().get_aabb()
 				count = _write_path(count, cast.global_position, cast.to_global(cast.target_position),
-						box.position.abs().max(box.end.abs()).length(), id)
+						_reach(cast, cast.shape), id)
+		elif node is SpringArm3D:
+			var arm := node as SpringArm3D
+			if (arm.collision_mask & BLOCK_LAYER) != 0:
+				# It casts along its own +Z. With no shape it casts a ray, or its Camera3D child's near-plane pyramid.
+				# shortcut: that pyramid counts as a ray, which PATH_MARGIN covers for a near plane under about half a block; reach
+				# its corners if a game needs a camera with a larger near.
+				count = _write_path(count, arm.global_position, arm.to_global(Vector3(0, 0, arm.spring_length)),
+						_reach(arm, arm.shape) if arm.shape != null else 0.0, id)
 	var now := Time.get_ticks_usec()
 	# Backwards, so a path that ended is removed without skipping the next.
 	for p in range(_path_ends.size() - 1, -1, -1):
@@ -225,6 +246,27 @@ func _write_path(count: int, from: Vector3, to: Vector3, radius: float, node_id:
 		_write_region(count, BlockRegions.along(from, to, radius, piece), node_id)
 		count += 1
 	return count
+
+
+## How far [param shape] cast from [param node] reaches from the path: the farthest corner of the shape's box from the
+## node's origin, turned and scaled as the node is.
+func _reach(node: Node3D, shape: Shape3D) -> float:
+	var box := Transform3D(node.global_basis, Vector3.ZERO) * shape.get_debug_mesh().get_aabb()
+	return box.position.abs().max(box.end.abs()).length()
+
+
+## Whether the physics server holds the soft body's points: it has a mesh and is not disabled with DISABLE_MODE_REMOVE.
+## Jolt prints an error for the bounds of one without, and GodotPhysics3D gives an empty box at the origin.
+func _simulates(soft: SoftBody3D) -> bool:
+	if soft.mesh == null:
+		return false
+	if soft.disable_mode == SoftBody3D.DISABLE_MODE_KEEP_ACTIVE:
+		return true
+	# Node.is_enabled() is not in the script API: the first process mode up the tree that is not INHERIT decides.
+	var node: Node = soft
+	while node != null and node.process_mode == PROCESS_MODE_INHERIT:
+		node = node.get_parent()
+	return node == null or node.process_mode != PROCESS_MODE_DISABLED
 
 
 ## The box round the body's collision shapes. A shape's own box comes from its debug mesh, which Godot keeps
@@ -291,12 +333,14 @@ func _set_cell(cell: Vector3i, shape_id: int) -> void:
 		PhysicsServer3D.body_add_shape(body, parts[at], parts[at + 1])
 
 
-## A rigid body asleep on a block stays asleep when the block goes, in both physics engines, so a changed cell
-## wakes the sleeping rigid bodies whose region holds it.
+## A rigid body asleep on a block stays asleep when the block goes, in both physics engines, and so does a soft body in
+## Jolt, so a changed cell wakes the rigid bodies and soft bodies whose region holds it.
 func _wake(cells: PackedInt32Array) -> void:
 	for r in _sent_region_count:
-		var body := instance_from_id(_sent_region_bodies[r]) as RigidBody3D
-		if body == null or not body.sleeping:
+		var node := instance_from_id(_sent_region_bodies[r])
+		var body := node as RigidBody3D
+		var soft := node as SoftBody3D
+		if not (body != null and body.sleeping or soft != null and _simulates(soft)):
 			continue
 		var at := GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES
 		var low := Vector3(_sent_regions.decode_s32(at), _sent_regions.decode_s32(at + 4), _sent_regions.decode_s32(at + 8))
@@ -305,7 +349,11 @@ func _wake(cells: PackedInt32Array) -> void:
 		for c in range(0, cells.size(), 4):
 			# The cell's centre, so a cell that only touches the region is not in it.
 			if region.has_point(Vector3(cells[c] + 0.5, cells[c + 1] + 0.5, cells[c + 2] + 0.5)):
-				body.sleeping = false
+				if body != null:
+					body.sleeping = false
+				else:
+					# Any impulse wakes a Jolt soft body, whose sleep the script API does not reach. GodotPhysics3D's never sleep.
+					soft.apply_central_impulse(Vector3.ZERO)
 				break
 
 

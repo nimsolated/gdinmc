@@ -191,6 +191,9 @@ height = 0.6
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_marker"]
 albedo_color = Color(1, 0.2, 0.7, 1)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_arm_marker"]
+albedo_color = Color(0.35, 0.2, 1, 1)
+
 [node name="Main" type="Node3D"]
 
 [node name="TexturedBox" type="MeshInstance3D" parent="."]
@@ -392,6 +395,14 @@ target_position = Vector3(0, -40, 0)
 mesh = SubResource("SphereMesh_marker")
 surface_material_override/0 = SubResource("StandardMaterial3D_marker")
 script = ExtResource("5_ray_marker")
+
+[node name="SpringArm" type="SpringArm3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, -8.5, 4, -4.5)
+spring_length = 6.0
+
+[node name="Marker" type="MeshInstance3D" parent="SpringArm"]
+mesh = SubResource("SphereMesh_marker")
+surface_material_override/0 = SubResource("StandardMaterial3D_arm_marker")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 4, 0)

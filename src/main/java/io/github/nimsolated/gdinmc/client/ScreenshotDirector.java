@@ -63,7 +63,9 @@ import org.slf4j.Logger;
  * the sample's 35 Game Objects. The sample's 40-block ray points down at the grass far from every body, and the marker it moves rests
  * on the grass, not at the ray's end, so the blocks along the ray are solid in the game; the run logs how many cells the ray asks
  * for. A stone set on the grass in the ray's way lifts the marker onto it, the run takes the pictures from four views, and the marker
- * goes back down when the stone goes. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's
+ * goes back down when the stone goes. The sample's spring arm points 6 blocks down from 4 blocks up, also far from every body, and the
+ * marker it holds rests on the grass, short of the arm's full length; the run takes its pictures from four views too. F8 in Focus
+ * stops the game and leaves no object, buffer or texture behind, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
  * normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe,
  * the input calls and the picture taking they use, are in the git history of this file and come back when that work changes.
@@ -88,7 +90,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 35;
+    private static final int SAMPLE_OBJECTS = 36;
     /**
      * Where the marker the sample's long ray moves rests in the game: on the flat world's grass, the ground being the game's 0, and on
      * the stone the run sets there.
@@ -100,6 +102,8 @@ public final class ScreenshotDirector {
     /** The ray's column of cells in the game, which no body's region reaches. */
     private static final int RAY_X = 8;
     private static final int RAY_Z = -5;
+    /** Where the marker the sample's spring arm holds rests on the grass. At the arm's full length it would be 2 blocks in the ground. */
+    private static final double[] ARM_MARKER_ON_THE_GRASS = {-8.5, 0, -4.5};
     /** The most cells the sample's 40-block ray may ask for. */
     private static final long MAX_RAY_CELLS = 2000;
     /** How near a spot an object counts as at it, as a ball resting on a block sinks into it by Godot's margin. */
@@ -121,11 +125,13 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, WAITING_FOR_THE_MARKER_ON_THE_GRASS,
-        WAITING_FOR_THE_MARKER_ON_THE_STONE, TAKING_THE_RAY_PICTURES, WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS, FOCUS_TO_STOP, STOPPING,
-        REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        WAITING_FOR_THE_MARKER_ON_THE_STONE, TAKING_THE_RAY_PICTURES, WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS,
+        WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS, TAKING_THE_SPRING_ARM_PICTURES, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
+        DONE
     }
 
     private static final List<View> RAY_VIEWS = views("ray");
+    private static final List<View> SPRING_ARM_VIEWS = views("spring_arm");
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
@@ -290,9 +296,35 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_MARKER_BACK_ON_THE_GRASS -> {
                 if (waitUntil(restsAt(MARKER_ON_THE_GRASS), "the ray's marker to go back down when the stone goes")) {
                     LOGGER.info("[screenshots] The ray's marker went back down to the grass when the stone went");
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                    enter(Phase.WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS);
                 }
+            }
+            case WAITING_FOR_THE_ARM_MARKER_ON_THE_GRASS -> {
+                // With no block along the arm, the marker would sit at the arm's full length, two blocks down in the ground.
+                if (waitUntil(restsAt(ARM_MARKER_ON_THE_GRASS), "the spring arm's marker to rest on the grass")) {
+                    LOGGER.info("[screenshots] The spring arm's marker rests on the grass far from every body, short of the arm's full "
+                            + "length");
+                    lookAt(minecraft, worldPoint(ARM_MARKER_ON_THE_GRASS));
+                    yaw = START_YAW + Mth.wrapDegrees(yaw - START_YAW) / 2;
+                    view = 0;
+                    enter(Phase.TAKING_THE_SPRING_ARM_PICTURES);
+                }
+            }
+            case TAKING_THE_SPRING_ARM_PICTURES -> {
+                camera = SPRING_ARM_VIEWS.get(view).camera();
+                pitch = SPRING_ARM_VIEWS.get(view).pitch();
+                if (!shotSaved(SPRING_ARM_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < SPRING_ARM_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_SPRING_ARM_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                yaw = START_YAW;
+                pitch = 0;
+                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
