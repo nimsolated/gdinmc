@@ -94,16 +94,19 @@ func test_a_sprite_frame_gives_its_quad_and_its_place_in_the_texture() -> void:
 	sprite.flip_h = true
 	var bytes := PackedByteArray()
 	ResourceEncoder.write_sprite(bytes, 3, sprite, 7)
-	assert_int(bytes.size()).is_equal(46)
+	assert_int(bytes.size()).is_equal(47)
 	assert_int(bytes.decode_s32(9)).is_equal(7)
 	assert_int(bytes[13]).is_equal(Vector3.AXIS_Z)
 	# Frame 1 of 2 across is the texture's right 32 by 32 half, centred on the offset: from (4 - 16, 2 - 16) in pixels of 0.5.
 	assert_array(_floats(bytes, 14, 4)).is_equal([-6.0, -7.0, 16.0, 16.0])
 	# Flipped, the quad's left edge takes the frame's right edge: u from 1 back to 0.5.
 	assert_array(_floats(bytes, 30, 4)).is_equal([-0.5, 1.0, 1.0, 0.0])
+	assert_int(bytes[46]).is_equal(BaseMaterial3D.BILLBOARD_DISABLED)
 	sprite.centered = false
+	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	ResourceEncoder.write_sprite(bytes, 3, sprite, 7)
 	assert_array(_floats(bytes, 14, 2)).is_equal([2.0, 1.0])
+	assert_int(bytes[46]).is_equal(BaseMaterial3D.BILLBOARD_FIXED_Y)
 
 
 func test_an_atlas_frame_shows_its_region_and_keeps_a_top_margin_at_the_top() -> void:
