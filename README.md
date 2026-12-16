@@ -141,6 +141,12 @@ and an empty list lets everyone near you watch. Names are compared without case.
 up to 16 letters, digits or underscores. The server checks each name again. A player you take off the list loses your monitor on
 the server's next tick.
 
+To let the players on your scoreboard team watch, turn on Let my team watch in the same Config screen. The server's `/team`
+command sets the teams. The option is off by default. On, your team watches beside the players on the list, and with an empty list
+only your team can. While you are on no team, only the list counts, so with an empty list nobody can watch. A player who leaves
+your team loses your monitor on the server's next tick. A server with an older GDinMC knows no teams, so there only the players on
+the list can watch.
+
 Viewers see your editor's picture at up to 640x360, up to five times a second while it changes, also while you look away from your
 monitor (the server config below can change these numbers). The picture is on the side of the panel that faces you, so Viewers see
 it from behind or beside you. From in front of you they see the panel's dark back. The picture is cut into 12 tiles, 4 across and
