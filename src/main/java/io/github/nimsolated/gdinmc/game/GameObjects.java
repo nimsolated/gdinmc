@@ -10,6 +10,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Sprite;
 import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +24,13 @@ import org.jetbrains.annotations.Nullable;
  * only, which is also the client tick's; the reader thread fills an {@link Inbox}.
  */
 public final class GameObjects {
+
+    /**
+     * How many RGBA texels wide a MultiMesh's instance texture is: the least GL_MAX_TEXTURE_SIZE OpenGL 3.2 allows, so it always
+     * fits. Each instance takes 4 texels of a row, as {@link #instanceTexels} lays them out and game_object.vsh reads them.
+     */
+    public static final int INSTANCE_TEXTURE_WIDTH = 1024;
+    public static final int INSTANCES_PER_ROW = INSTANCE_TEXTURE_WIDTH / 4;
 
     private static final int FIRST_CAPACITY = 16;
     /** The box of the unit quad every sprite draws, in the quad's own space. */
@@ -39,12 +47,15 @@ public final class GameObjects {
     private @Nullable Body[] bodies = new Body[FIRST_CAPACITY];
     private float[] transforms = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
     private int[] light = new int[FIRST_CAPACITY];
+    private boolean[] behindTranslucent = new boolean[FIRST_CAPACITY];
     /** Per object, its sprite frame, or null for an object that draws a mesh. */
     private @Nullable Sprite[] sprites = new Sprite[FIRST_CAPACITY];
     /** Per sprite, where its unit quad lies in its own space, in a transform's order. */
     private float[] quads = new float[FIRST_CAPACITY * GameMessages.TRANSFORM_FLOATS];
     /** Per object, its MultiMesh instances, or null for an object that draws its mesh once. */
     private @Nullable Instances[] instances = new Instances[FIRST_CAPACITY];
+    /** Per MultiMesh object, the box round all its instances in its own space, as {@link #meshBounds} holds a mesh's. */
+    private float[] instanceBounds = new float[FIRST_CAPACITY * 6];
     private boolean[] meshLive = new boolean[FIRST_CAPACITY];
     /** Per mesh, its box in its own space: min x, y, z then max x, y, z. */
     private float[] meshBounds = new float[FIRST_CAPACITY * 6];
@@ -106,10 +117,6 @@ public final class GameObjects {
         return sprites[id];
     }
 
-    public @Nullable Instances instances(int id) {
-        return instances[id];
-    }
-
     /** How many times the object draws its mesh, one per MultiMesh instance, or -1 for an object that draws it once. */
     public int instanceCount(int id) {
         Instances own = instances[id];
@@ -135,63 +142,58 @@ public final class GameObjects {
         light[id] = packed;
     }
 
+    /** Whether the renderer last found water, stained glass or another translucent block between the camera and the object. */
+    public boolean behindTranslucent(int id) {
+        return behindTranslucent[id];
+    }
+
+    public void setBehindTranslucent(int id, boolean behind) {
+        behindTranslucent[id] = behind;
+    }
+
     /**
      * Fills {@code out} with the transform, in the game's space, that places what the object draws: a sprite's quad, turned to the
-     * camera when it is a billboard, instance {@code instance} of a MultiMesh's mesh (-1 for none), or the object's mesh.
-     * {@code camera} is the camera's right, up and back in the game's space, 9 floats.
+     * camera when it is a billboard, or the object's mesh, which a MultiMesh's instances then place again on the GPU. {@code camera}
+     * is the camera's right, up and back in the game's space, 9 floats.
      */
-    public void placement(int id, int instance, float[] camera, float[] out) {
+    public void placement(int id, float[] camera, float[] out) {
         Sprite sprite = sprites[id];
         if (sprite != null && sprite.billboard() != GameMessages.BILLBOARD_DISABLED) {
             int t = id * GameMessages.TRANSFORM_FLOATS;
             billboard(sprite.billboard(), camera, transforms, t, facing);
             compose(facing, 0, quads, t, out);
         } else {
-            placement(id, instance, out);
+            placement(id, out);
         }
     }
 
-    /** {@link #placement(int, int, float[], float[])} without the camera: a billboard sprite's quad as its node holds it. */
-    private void placement(int id, int instance, float[] out) {
+    /** {@link #placement(int, float[], float[])} without the camera: a billboard sprite's quad as its node holds it. */
+    private void placement(int id, float[] out) {
         int t = id * GameMessages.TRANSFORM_FLOATS;
-        Instances own = instances[id];
         if (sprites[id] != null) {
             compose(transforms, t, quads, t, out);
-        } else if (instance >= 0 && own != null) {
-            compose(transforms, t, own.transforms(), instance * GameMessages.TRANSFORM_FLOATS, out);
         } else {
             System.arraycopy(transforms, t, out, 0, GameMessages.TRANSFORM_FLOATS);
         }
     }
 
     /**
-     * Fills {@code box} with the box in the game's space, min x, y, z then max x, y, z, of what {@link #placement} places. The object
-     * must draw.
+     * Fills {@code box} with the whole object's box in the game's space, min x, y, z then max x, y, z, round every instance of a
+     * MultiMesh. The object must draw.
      */
-    public void bounds(int id, int instance, double[] box) {
+    public void bounds(int id, double[] box) {
         Sprite sprite = sprites[id];
         if (sprite != null && sprite.billboard() != GameMessages.BILLBOARD_DISABLED) {
             billboardBox(id * GameMessages.TRANSFORM_FLOATS, box);
             return;
         }
-        placement(id, instance, scratch);
+        placement(id, scratch);
         if (sprite != null) {
             transformBox(scratch, UNIT_QUAD, 0, box);
+        } else if (instances[id] != null) {
+            transformBox(scratch, instanceBounds, id * 6, box);
         } else {
             transformBox(scratch, meshBounds, mesh[id] * 6, box);
-        }
-    }
-
-    /** Fills {@code box} with the whole object's box, round every instance of a MultiMesh. The object must draw. */
-    public void bounds(int id, double[] box) {
-        int instanceCount = instanceCount(id);
-        bounds(id, instanceCount > 0 ? 0 : -1, box);
-        for (int instance = 1; instance < instanceCount; instance++) {
-            bounds(id, instance, instanceBox);
-            for (int i = 0; i < 3; i++) {
-                box[i] = Math.min(box[i], instanceBox[i]);
-                box[3 + i] = Math.max(box[3 + i], instanceBox[3 + i]);
-            }
         }
     }
 
@@ -202,6 +204,11 @@ public final class GameObjects {
                 growMeshes(m.id());
                 meshLive[m.id()] = true;
                 measure(m);
+                for (int id = 0; id < live.length; id++) {
+                    if (live[id] && mesh[id] == m.id()) {
+                        measureInstances(id);
+                    }
+                }
             }
             case GameObject o -> {
                 take(o.id());
@@ -209,6 +216,7 @@ public final class GameObjects {
                 mesh[o.id()] = o.mesh();
                 materials[o.id()] = o.materials();
                 bodies[o.id()] = null;
+                measureInstances(o.id());
             }
             // A collision object draws nothing, but its transforms come as an object's do.
             case Body b -> {
@@ -222,7 +230,10 @@ public final class GameObjects {
                 sprites[s.id()] = s;
                 quad(s, quads, s.id() * GameMessages.TRANSFORM_FLOATS);
             }
-            case Instances i when live(i.id()) -> instances[i.id()] = i;
+            case Instances i when live(i.id()) -> {
+                instances[i.id()] = i;
+                measureInstances(i.id());
+            }
             case Free f when f.kind() == GameMessages.FREE_OBJECT && live(f.id()) -> {
                 live[f.id()] = false;
                 materials[f.id()] = null;
@@ -265,6 +276,7 @@ public final class GameObjects {
             live[id] = true;
             placed[id] = false;
             light[id] = -1;
+            behindTranslucent[id] = false;
             sprites[id] = null;
             instances[id] = null;
             count++;
@@ -405,6 +417,51 @@ public final class GameObjects {
         System.arraycopy(box, 0, meshBounds, m.id() * 6, 6);
     }
 
+    /**
+     * Unites the boxes of a MultiMesh's instances in its own space, at each change of its instances or its mesh, so culling and
+     * lighting it costs what a plain object's do. A MultiMesh with no instances or no mesh draws nothing and keeps its old box.
+     */
+    private void measureInstances(int id) {
+        Instances own = instances[id];
+        if (own == null || own.count() == 0 || !meshLive(mesh[id])) {
+            return;
+        }
+        int at = id * 6;
+        Arrays.fill(instanceBounds, at, at + 3, Float.POSITIVE_INFINITY);
+        Arrays.fill(instanceBounds, at + 3, at + 6, Float.NEGATIVE_INFINITY);
+        for (int instance = 0; instance < own.count(); instance++) {
+            System.arraycopy(own.transforms(), instance * GameMessages.TRANSFORM_FLOATS, scratch, 0, GameMessages.TRANSFORM_FLOATS);
+            transformBox(scratch, meshBounds, mesh[id] * 6, instanceBox);
+            for (int i = 0; i < 3; i++) {
+                instanceBounds[at + i] = Math.min(instanceBounds[at + i], (float) instanceBox[i]);
+                instanceBounds[at + 3 + i] = Math.max(instanceBounds[at + 3 + i], (float) instanceBox[3 + i]);
+            }
+        }
+    }
+
+    /**
+     * Writes the first {@code count} instances into {@code out} from index 0 as game_object.vsh reads them from the instance
+     * texture: per instance 4 RGBA texels, the transform's three rows (basis x, y and z then origin of each) and the colour, white
+     * for a MultiMesh without colours. Instance i's texels are at x = i % {@link #INSTANCES_PER_ROW} * 4, y = i /
+     * {@link #INSTANCES_PER_ROW}, so whole rows of the texture are the floats in this order.
+     */
+    public static void instanceTexels(Instances instances, int count, FloatBuffer out) {
+        float[] transforms = instances.transforms();
+        float[] colours = instances.colours();
+        for (int instance = 0; instance < count; instance++) {
+            int t = instance * GameMessages.TRANSFORM_FLOATS;
+            int at = instance * 16;
+            for (int row = 0; row < 3; row++) {
+                for (int column = 0; column < 4; column++) {
+                    out.put(at + row * 4 + column, transforms[t + column * 3 + row]);
+                }
+            }
+            for (int c = 0; c < 4; c++) {
+                out.put(at + 12 + c, colours != null ? colours[instance * 4 + c] : 1f);
+            }
+        }
+    }
+
     private void growObjects(int id) {
         if (id < live.length) {
             return;
@@ -418,9 +475,11 @@ public final class GameObjects {
         bodies = Arrays.copyOf(bodies, capacity);
         transforms = Arrays.copyOf(transforms, capacity * GameMessages.TRANSFORM_FLOATS);
         light = Arrays.copyOf(light, capacity);
+        behindTranslucent = Arrays.copyOf(behindTranslucent, capacity);
         sprites = Arrays.copyOf(sprites, capacity);
         quads = Arrays.copyOf(quads, capacity * GameMessages.TRANSFORM_FLOATS);
         instances = Arrays.copyOf(instances, capacity);
+        instanceBounds = Arrays.copyOf(instanceBounds, capacity * 6);
     }
 
     private void growMeshes(int id) {

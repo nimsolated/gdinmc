@@ -57,7 +57,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 36 Game Objects. It takes pictures of the billboard sprites from four views, then moves the player beside and above
+ * the sample's 43 Game Objects. It takes pictures of the billboard sprites from four views, then moves the player beside and above
  * them: the Enabled one shows its colour from the side and from above, the Y-billboard from the side but not from straight above,
  * and the plain sprite not from the side. F8 in Focus stops the game and leaves no object, buffer or texture behind, and the game's
  * autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a
@@ -84,7 +84,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 36;
+    private static final int SAMPLE_OBJECTS = 43;
     /** Where main.tscn puts its sprites' centres, in the game's units: the plain yellow one and the two billboards. */
     private static final double[] SPRITE = {-2, 3, -9};
     private static final double[] BILLBOARD = {-5, 1.5, -6.5};

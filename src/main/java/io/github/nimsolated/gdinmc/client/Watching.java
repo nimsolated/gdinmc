@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorStatePayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorTilesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
+import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowRulesPayload;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -37,8 +38,9 @@ public final class Watching {
     /** The server asked for a picture within these limits: a Viewer is near. Null without a credit. */
     private static @Nullable PictureCreditPayload credit;
     private static PictureEncoder encoder = new PictureEncoder();
-    /** The server forgets the list at logout, so it goes again after each join. */
+    /** The server forgets the list and the team option at logout, so they go again after each join. */
     private static List<? extends String> allowedSent = List.of();
+    private static boolean teamSent;
     /** The server's count of Viewers, as the sign draws it. */
     private static String watchers = "0";
     /** Made at the first draw: an item stack made while the mod loads finds the item's components not bound yet. */
@@ -76,6 +78,7 @@ public final class Watching {
         lastSent = MonitorStatePayload.HIDDEN;
         credit = null;
         allowedSent = List.of();
+        teamSent = false;
         watchers = "0";
         // Drops the last session and the frame buffers; an encode still running finishes into nothing.
         encoder = new PictureEncoder();
@@ -124,9 +127,16 @@ public final class Watching {
         }
         // Before the state, so no Viewer the list leaves out gets the panel first.
         List<? extends String> allowed = ClientConfig.ALLOWED_VIEWERS.get();
-        if (!allowed.equals(allowedSent) && connection.hasChannel(WatchAllowListPayload.TYPE)) {
-            PacketDistributor.sendToServer(new WatchAllowListPayload(List.copyOf(allowed)));
+        boolean team = ClientConfig.ALLOW_TEAM_VIEWERS.get();
+        if (!allowed.equals(allowedSent) || team != teamSent) {
+            if (connection.hasChannel(WatchAllowRulesPayload.TYPE)) {
+                PacketDistributor.sendToServer(new WatchAllowRulesPayload(List.copyOf(allowed), team));
+            } else if (connection.hasChannel(WatchAllowListPayload.TYPE)) {
+                // An older server knows no teams. There a name no player can have lets nobody in, where an empty list lets everyone.
+                PacketDistributor.sendToServer(new WatchAllowListPayload(team && allowed.isEmpty() ? List.of("") : List.copyOf(allowed)));
+            }
             allowedSent = allowed;
+            teamSent = team;
         }
         MonitorStatePayload state = state(minecraft);
         if (!state.equals(lastSent)) {
