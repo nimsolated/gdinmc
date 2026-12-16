@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
@@ -27,8 +26,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -57,12 +56,12 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts a game (ADR 0006) and the run waits for
- * the sample's 41 Game Objects. The run then looks at the BlendedBox, red and almost opaque, with blue stained glass and then water
- * placed in front of it and behind it: in front they tint it, behind they leave it red, and the run removes them again. F8 in Focus
- * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last,
- * the run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the
- * work merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the
- * git history of this file and come back when that work changes.
+ * the sample's 41 Game Objects. It takes pictures of the MultiMesh InstanceRow and the GridMap beside it from four views, then looks at
+ * the row's last instance: its centre shows the instance's blue, and the frame drew more instances than it made draw calls. F8 in Focus
+ * stops the game and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the
+ * run asks the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work
+ * merged between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git
+ * history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -85,12 +84,9 @@ public final class ScreenshotDirector {
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
     private static final int SAMPLE_OBJECTS = 41;
-    /** Where main.tscn puts the BlendedBox, alone to the Owner's right, in the game's units. */
-    private static final double[] BLENDED_BOX = {10.5, 1.5, 2.5};
-    /** Past the BlendedBox's side, seen through the wall in front of it. */
-    private static final double[] BESIDE_THE_BLENDED_BOX = {10.5, 1.5, 3.6};
-    /** How far, as the sum of the three channels, a pixel must be from another to count as a different colour. */
-    private static final int OTHER_COLOUR = 30;
+    /** Where main.tscn puts the middle of the MultiMesh InstanceRow and the centre of its last instance, blue, in the game's units. */
+    private static final double[] INSTANCE_ROW = {-5.5, 0.25, -9};
+    private static final double[] LAST_INSTANCE = {-4.9, 0.25, -9};
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -105,8 +101,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, LOOKING_AT_THE_BLENDED_BOX, GLASS_IN_FRONT, BESIDE_THE_GLASS,
-        WATER_IN_FRONT, WATER_BEHIND, GLASS_BEHIND, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAME, WAITING_FOR_THE_OBJECTS, TAKING_THE_INSTANCE_PICTURES, LOOKING_AT_AN_INSTANCE,
+        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -122,9 +118,6 @@ public final class ScreenshotDirector {
     private static boolean pendingPixel;
     /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
     private static int centrePixel;
-    /** The BlendedBox's centre with nothing near it, and through the glass or water in front of it. */
-    private static int bareBox;
-    private static int throughTheWall;
 
     private ScreenshotDirector() {
     }
@@ -224,77 +217,53 @@ public final class ScreenshotDirector {
             }
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(GameObjectRenderer.objects().count() == SAMPLE_OBJECTS, "the sample's objects")) {
-                    // The shots world is kept, so blocks a failed run left go first.
-                    clearAroundTheBlendedBox(minecraft);
-                    // The crosshair inverts the centre pixel, and the hand covers the view's corner.
-                    minecraft.options.hideGui = true;
-                    lookAtTheBlendedBox(minecraft);
-                    enter(Phase.LOOKING_AT_THE_BLENDED_BOX);
+                    lookAt(minecraft, worldPoint(INSTANCE_ROW));
+                    view = 0;
+                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
                 }
             }
-            case LOOKING_AT_THE_BLENDED_BOX -> {
-                if (pixelRead()) {
-                    bareBox = centrePixel;
-                    checkRed();
-                    fill(minecraft, 8, 1, 1, 8, 2, 3, "blue_stained_glass");
-                    enter(Phase.GLASS_IN_FRONT);
+            case TAKING_THE_INSTANCE_PICTURES -> {
+                // [P] The pictures' topic is a placeholder the owner has not given.
+                List<View> views = views("instances");
+                camera = views.get(view).camera();
+                pitch = views.get(view).pitch();
+                if (!shotSaved(views.get(view).shot())) {
+                    return;
                 }
+                if (++view < views.size()) {
+                    enter(Phase.TAKING_THE_INSTANCE_PICTURES);
+                    return;
+                }
+                // The crosshair inverts the centre pixel, and the hand covers the view's corner.
+                minecraft.options.hideGui = true;
+                camera = CameraType.FIRST_PERSON;
+                lookAt(minecraft, worldPoint(LAST_INSTANCE));
+                enter(Phase.LOOKING_AT_AN_INSTANCE);
             }
-            case GLASS_IN_FRONT -> {
-                // & and not &&: the picture and the pixel are asked for in the same frame.
-                if (shotSaved("02_blend_glass_in_front.png") & pixelRead()) {
-                    throughTheWall = centrePixel;
-                    lookAt(minecraft, worldPoint(BESIDE_THE_BLENDED_BOX));
-                    enter(Phase.BESIDE_THE_GLASS);
+            case LOOKING_AT_AN_INSTANCE -> {
+                if (!pixelRead()) {
+                    return;
                 }
-            }
-            case BESIDE_THE_GLASS -> {
-                if (pixelRead()) {
-                    checkTinted("Blue stained glass");
-                    checkSeenThrough("Blue stained glass");
-                    clearAroundTheBlendedBox(minecraft);
-                    // Invisible barriers hold the water in, and draw nothing.
-                    fill(minecraft, 7, 0, 0, 9, 2, 4, "barrier");
-                    fill(minecraft, 8, 1, 1, 8, 2, 3, "water");
-                    lookAtTheBlendedBox(minecraft);
-                    enter(Phase.WATER_IN_FRONT);
+                // The instances are red, green and blue in a row, so only the last one's own place and colour give blue here.
+                float hue = hue(centrePixel);
+                if (hue < 215 || hue > 265) {
+                    throw failed("The centre of InstanceRow's last instance should be its blue, hue 240, but it is %08x, hue %.0f"
+                            .formatted(centrePixel, hue));
                 }
-            }
-            case WATER_IN_FRONT -> {
-                if (pixelRead()) {
-                    throughTheWall = centrePixel;
-                    checkTinted("Water");
-                    // Not told from the water alone by its pixel: a block of water shows its near and far side, which hide nine tenths
-                    // of the box, so the box changes the pixel no more than the water's animation does. Its flag tells instead whether
-                    // it draws before the water, or after it, where the water's depth would hide it.
-                    GameObjects objects = GameObjectRenderer.objects();
-                    if (!objects.behindTranslucent(objectAt(objects, BLENDED_BOX))) {
-                        throw failed("The BlendedBox with water in front of it draws after the water, which hides it");
-                    }
-                    clearAroundTheBlendedBox(minecraft);
-                    fill(minecraft, 10, 0, 0, 12, 2, 4, "barrier");
-                    fill(minecraft, 11, 1, 1, 11, 2, 3, "water");
-                    enter(Phase.WATER_BEHIND);
+                // Before, each instance cost a draw call of its own, so the two counts were equal.
+                int calls = GameObjectRenderer.drawCalls();
+                int drawn = GameObjectRenderer.instancesDrawn();
+                LOGGER.info("[screenshots] The last instance shows its blue, and the frame drew {} instances with {} draw calls", drawn,
+                        calls);
+                if (calls >= drawn) {
+                    throw failed("The frame drew %d instances with %d draw calls, so no MultiMesh drew its instances in one call"
+                            .formatted(drawn, calls));
                 }
-            }
-            case WATER_BEHIND -> {
-                if (shotSaved("03_blend_water_behind.png") & pixelRead()) {
-                    checkUntouched("Water");
-                    clearAroundTheBlendedBox(minecraft);
-                    fill(minecraft, 11, 1, 1, 11, 2, 3, "blue_stained_glass");
-                    enter(Phase.GLASS_BEHIND);
-                }
-            }
-            case GLASS_BEHIND -> {
-                if (shotSaved("01_blend_glass_behind.png") & pixelRead()) {
-                    checkUntouched("Blue stained glass");
-                    clearAroundTheBlendedBox(minecraft);
-                    minecraft.options.hideGui = false;
-                    yaw = START_YAW;
-                    pitch = 0f;
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
-                }
+                minecraft.options.hideGui = false;
+                yaw = START_YAW;
+                pitch = 0f;
+                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
@@ -400,67 +369,6 @@ public final class ScreenshotDirector {
         }
         float sixths = max == red ? (green - blue) / range : max == green ? 2 + (blue - red) / range : 4 + (red - green) / range;
         return (sixths * 60 + 360) % 360;
-    }
-
-    /** Fails unless the window's centre, the BlendedBox on its own, is red. */
-    private static void checkRed() {
-        float hue = hue(centrePixel);
-        if (hue < 0 || hue > 15 && hue < 345) {
-            throw failed("The BlendedBox should be red, but its centre is %08x, hue %.0f".formatted(centrePixel, hue));
-        }
-        LOGGER.info("[screenshots] The BlendedBox on its own is red: {}, hue {}, in {} graphics", "%08x".formatted(centrePixel),
-                Math.round(hue), Minecraft.getInstance().options.graphicsMode().get());
-    }
-
-    /**
-     * Fails unless the window's centre, the BlendedBox with {@code wall} behind it, is about the bare box, and so the wall did not
-     * draw over it. The box lets a fiftieth of what is behind it through, so the wall and the background the bare box had, sky on one
-     * PC and grass on another, move its pixel by at most 15 of the 30 allowed.
-     */
-    private static void checkUntouched(String wall) {
-        if (difference(centrePixel, bareBox) >= OTHER_COLOUR) {
-            throw failed("%s behind the BlendedBox draws over it: its centre is %08x, but the bare box is %08x".formatted(wall, centrePixel,
-                    bareBox));
-        }
-        LOGGER.info("[screenshots] {} behind the BlendedBox leaves it red: {}, the bare box {}", wall, "%08x".formatted(centrePixel),
-                "%08x".formatted(bareBox));
-    }
-
-    /** Fails unless {@link #throughTheWall}, the BlendedBox seen through {@code wall}, differs from the bare box: the wall tints it. */
-    private static void checkTinted(String wall) {
-        if (difference(throughTheWall, bareBox) < OTHER_COLOUR) {
-            throw failed("%s in front of the BlendedBox should tint it, but through it is %08x, as the bare box %08x".formatted(wall,
-                    throughTheWall, bareBox));
-        }
-        LOGGER.info("[screenshots] {} in front of the BlendedBox tints it: {} through it, {} bare", wall, "%08x".formatted(throughTheWall),
-                "%08x".formatted(bareBox));
-    }
-
-    /**
-     * Fails unless {@link #throughTheWall} differs from {@link #centrePixel}, the wall alone beside the BlendedBox: the box shows
-     * through the wall rather than hiding behind it.
-     */
-    private static void checkSeenThrough(String wall) {
-        if (difference(throughTheWall, centrePixel) < OTHER_COLOUR) {
-            throw failed("The BlendedBox should show through %s, but through it is %08x, as the wall alone %08x".formatted(
-                    wall.toLowerCase(Locale.ROOT), throughTheWall, centrePixel));
-        }
-        LOGGER.info("[screenshots] The BlendedBox shows through {}: {}, the wall alone {}", wall.toLowerCase(Locale.ROOT),
-                "%08x".formatted(throughTheWall), "%08x".formatted(centrePixel));
-    }
-
-    /** The sum of the differences of two pixels' red, green and blue. */
-    private static int difference(int a, int b) {
-        int sum = 0;
-        for (int shift = 0; shift < 24; shift += 8) {
-            sum += Math.abs((a >> shift & 0xFF) - (b >> shift & 0xFF));
-        }
-        return sum;
-    }
-
-    private static void lookAtTheBlendedBox(Minecraft minecraft) {
-        GameObjects objects = GameObjectRenderer.objects();
-        lookAt(minecraft, worldOrigin(objects, objectAt(objects, BLENDED_BOX)));
     }
 
     /** Turns the camera to look at {@code target} from the player's eyes. */
@@ -591,30 +499,15 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
-        for (String command : SETUP_COMMANDS) {
-            run(minecraft, command);
-        }
-    }
-
-    /** Takes every block the BlendedBox's checks place away again: the glass, the water and the barriers that hold it in. */
-    private static void clearAroundTheBlendedBox(Minecraft minecraft) {
-        fill(minecraft, 7, 0, 0, 12, 2, 4, "air");
-    }
-
-    /** Fills the game's cells from x0, y0, z0 to x1, y1, z1 with {@code block}, wherever the game is in the world. */
-    private static void fill(Minecraft minecraft, int x0, int y0, int z0, int x1, int y1, int z1, String block) {
-        BlockPos from = BlockPos.containing(worldPoint(new double[] {x0 + 0.5, y0 + 0.5, z0 + 0.5}));
-        BlockPos to = BlockPos.containing(worldPoint(new double[] {x1 + 0.5, y1 + 0.5, z1 + 0.5}));
-        run(minecraft, "fill %d %d %d %d %d %d minecraft:%s".formatted(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(),
-                to.getZ(), block));
-    }
-
-    /** Runs a command on the integrated server, after the ones run before it. */
-    private static void run(Minecraft minecraft, String command) {
         IntegratedServer server = minecraft.getSingleplayerServer();
         if (server == null) {
-            throw failed("There is no integrated server to run " + command + " on");
+            throw failed("There is no integrated server to set the scene on");
         }
-        server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command));
+        server.execute(() -> {
+            CommandSourceStack source = server.createCommandSourceStack().withSuppressedOutput();
+            for (String command : SETUP_COMMANDS) {
+                server.getCommands().performPrefixedCommand(source, command);
+            }
+        });
     }
 }

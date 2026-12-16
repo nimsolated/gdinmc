@@ -82,8 +82,8 @@ part. A billboard sprite does not turn to face you. A MultiMesh shows the instan
 but one filled by script with `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window.
 Minecraft does not draw Label3D, particles, decals, lights, the sky or the game's UI.
 
-Minecraft draws each Game Object, GridMap cell and MultiMesh instance on its own, so a game with thousands of them lowers your
-frame rate.
+Minecraft draws each Game Object and GridMap cell on its own, so a game with thousands of them lowers your frame rate. It draws
+all the instances of a MultiMesh with one draw call for each of the mesh's surfaces.
 
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
@@ -248,10 +248,11 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 41 Game Objects. It then looks at a red box that is almost opaque. Blue stained glass and then
-water in front of the box must tint it, and behind the box they must leave it as it was. The run removes these blocks again. `F8`
-in Focus stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards.
-Last, it asks the editor to quit, checks that the screen reports a normal close, and closes the game.
+run waits for the sample scene's 41 Game Objects. It takes pictures of the MultiMesh and the GridMap beside it from four views,
+then reads the window's centre on the MultiMesh's last instance, which must show that instance's blue, and checks that the frame
+drew more instances than it made draw calls. `F8` in Focus stops the game and leaves no object, buffer or texture behind, and
+`project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen reports a normal
+close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

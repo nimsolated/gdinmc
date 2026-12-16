@@ -27,6 +27,7 @@ import io.github.nimsolated.gdinmc.game.Placement;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -62,6 +63,8 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.system.MemoryUtil;
 
 /**
@@ -81,6 +84,8 @@ public final class GameObjectRenderer {
     private static final int NORMAL_AT = 24;
     /** A shader flag past the protocol's own: the surface samples its material's texture. */
     private static final int TEXTURED = 16;
+    /** Another: the object is a MultiMesh, and each instance takes its placement and colour from the object's instance texture. */
+    private static final int INSTANCED = 32;
     /** What Godot draws a surface with when it has no material. */
     private static final Material DEFAULT_MATERIAL = new Material(-1, new float[] {1f, 1f, 1f, 1f}, -1, GameMessages.OPAQUE, 0f,
             GameMessages.CULL_BACK, 0, new float[] {1f, 1f, 0f, 0f});
@@ -116,6 +121,8 @@ public final class GameObjectRenderer {
 
     /** Per mesh id, a buffer per surface, null for a surface with nothing to draw; null for a mesh not live. */
     private static VertexBuffer[][] meshes = new VertexBuffer[16][];
+    /** Per mesh id, each surface's index count, which {@link VertexBuffer} keeps to itself and an instanced draw needs. */
+    private static int[][] indexCounts = new int[16][];
     /** Per texture id, its GL texture, or 0. */
     private static int[] textures = new int[16];
     /** Per texture id, the {@link GameMessages#NEAREST} and {@link GameMessages#REPEAT} flags its GL state holds, or -1. */
@@ -123,8 +130,17 @@ public final class GameObjectRenderer {
     private static @Nullable Material[] materials = new Material[16];
     /** {@link #QUAD}, made with a game's first sprite. */
     private static @Nullable VertexBuffer quad;
+    /** Per MultiMesh object id, the GL texture with its instances as {@link GameObjects#instanceTexels} lays them out, or 0. */
+    private static int[] instanceTextures = new int[16];
+    /** Per MultiMesh object id, how many instances its texture holds. */
+    private static int[] instanceCounts = new int[16];
+    /** Instances on their way to a texture, reused by every MultiMesh; it grows and never shrinks until {@link #clear}. */
+    private static @Nullable FloatBuffer instanceFloats;
     private static int openBuffers;
     private static int openTextures;
+    /** Draw calls and instances drawn in the last frame, for the client test run. */
+    private static int drawCalls;
+    private static int instancesDrawn;
 
     /** Reused every frame. */
     private static final Matrix4f PLACE = new Matrix4f();
@@ -166,6 +182,14 @@ public final class GameObjectRenderer {
         return openTextures;
     }
 
+    static int drawCalls() {
+        return drawCalls;
+    }
+
+    static int instancesDrawn() {
+        return instancesDrawn;
+    }
+
     /** Mod bus. Runs again at every resource reload, when Minecraft has closed the shader before. */
     public static void registerShaders(RegisterShadersEvent event) {
         try {
@@ -187,6 +211,7 @@ public final class GameObjectRenderer {
         // Any value makes apply() tell each sampler its unit and clear() unbind it; the draw binds the real textures.
         loaded.setSampler("Sampler0", 0);
         loaded.setSampler("Sampler2", 0);
+        loaded.setSampler("InstanceData", 0);
         shader = loaded;
     }
 
@@ -225,6 +250,11 @@ public final class GameObjectRenderer {
         for (int id = 0; id < textures.length; id++) {
             freeTexture(id);
         }
+        for (int id = 0; id < instanceTextures.length; id++) {
+            freeInstances(id);
+        }
+        MemoryUtil.memFree(instanceFloats);
+        instanceFloats = null;
         Arrays.fill(materials, null);
         if (quad != null) {
             quad.close();
@@ -314,6 +344,8 @@ public final class GameObjectRenderer {
         blends = 0;
         earlyBlends = 0;
         inbox.replay(OBJECTS, GPU);
+        drawCalls = 0;
+        instancesDrawn = 0;
         ClientLevel level = Minecraft.getInstance().level;
         if (shader == null || placement == null || level == null || OBJECTS.count() == 0) {
             return;
@@ -325,13 +357,7 @@ public final class GameObjectRenderer {
             if (!OBJECTS.draws(id)) {
                 continue;
             }
-            int instances = OBJECTS.instanceCount(id);
-            if (instances < 0) {
-                drawInView(event, id, -1, camera, level);
-            }
-            for (int instance = 0; instance < instances; instance++) {
-                drawInView(event, id, instance, camera, level);
-            }
+            drawInView(event, id, camera, level);
         }
         if (blends > 0) {
             Arrays.sort(blendOrder, 0, blends);
@@ -352,9 +378,9 @@ public final class GameObjectRenderer {
         end(shader);
     }
 
-    /** Draws the opaque and cut out surfaces of an object, or of one of its instances, if it is in view, and queues its blended ones. */
-    private static void drawInView(RenderLevelStageEvent event, int id, int instance, Vec3 camera, ClientLevel level) {
-        OBJECTS.bounds(id, instance, BOX);
+    /** Draws an object's opaque and cut out surfaces, a MultiMesh's instances at once, if it is in view, and queues its blended ones. */
+    private static void drawInView(RenderLevelStageEvent event, int id, Vec3 camera, ClientLevel level) {
+        OBJECTS.bounds(id, BOX);
         placement.boxToWorld(BOX);
         if (!FRUSTUM.testAab((float) (BOX[0] - camera.x), (float) (BOX[1] - camera.y), (float) (BOX[2] - camera.z),
                 (float) (BOX[3] - camera.x), (float) (BOX[4] - camera.y), (float) (BOX[5] - camera.z))) {
@@ -373,13 +399,13 @@ public final class GameObjectRenderer {
         int surfaces = surfaces(id);
         for (int s = 0; s < surfaces; s++) {
             if (material(OBJECTS.material(id, s)).transparency() == GameMessages.BLEND) {
-                queueBlend(id, instance, s, camera);
+                queueBlend(id, s, camera);
             } else {
                 if (!placed) {
-                    place(id, instance, camera);
+                    place(id, camera);
                     placed = true;
                 }
-                drawSurface(id, instance, s);
+                drawSurface(id, s);
             }
         }
     }
@@ -390,11 +416,10 @@ public final class GameObjectRenderer {
     }
 
     /** Takes its distance from {@link #BOX}, the box of what it draws. */
-    private static void queueBlend(int id, int instance, int surface, Vec3 camera) {
+    private static void queueBlend(int id, int surface, Vec3 camera) {
         if (blends == blendOrder.length) {
             blendOrder = Arrays.copyOf(blendOrder, blends * 2);
             blendObject = Arrays.copyOf(blendObject, blends * 2);
-            blendInstance = Arrays.copyOf(blendInstance, blends * 2);
             blendSurface = Arrays.copyOf(blendSurface, blends * 2);
         }
         float x = (float) ((BOX[0] + BOX[3]) / 2 - camera.x);
@@ -409,7 +434,6 @@ public final class GameObjectRenderer {
         }
         blendOrder[blends] = order;
         blendObject[blends] = id;
-        blendInstance[blends] = instance;
         blendSurface[blends] = surface;
         blends++;
     }
@@ -429,8 +453,8 @@ public final class GameObjectRenderer {
         RenderSystem.depthMask(false);
         for (int i = from; i < to; i++) {
             int entry = (int) blendOrder[i];
-            place(blendObject[entry], blendInstance[entry], camera);
-            drawSurface(blendObject[entry], blendInstance[entry], blendSurface[entry]);
+            place(blendObject[entry], camera);
+            drawSurface(blendObject[entry], blendSurface[entry]);
         }
         RenderSystem.depthMask(true);
         RenderSystem.defaultBlendFunc();
@@ -458,9 +482,9 @@ public final class GameObjectRenderer {
         RenderSystem.activeTexture(GL13.GL_TEXTURE0);
     }
 
-    /** Sets the uniforms that place an object, or one of its instances, and light it. */
-    private static void place(int id, int instance, Vec3 camera) {
-        OBJECTS.placement(id, instance, FLOATS);
+    /** Sets the uniforms that place an object and light it. */
+    private static void place(int id, Vec3 camera) {
+        OBJECTS.placement(id, FLOATS);
         MODEL.set(PLACE).setTranslation((float) (originX - camera.x), (float) (originY - camera.y), (float) (originZ - camera.z));
         MODEL.mul(OBJECT.set(FLOATS[0], FLOATS[1], FLOATS[2], 0f, FLOATS[3], FLOATS[4], FLOATS[5], 0f, FLOATS[6], FLOATS[7], FLOATS[8], 0f,
                 FLOATS[9], FLOATS[10], FLOATS[11], 1f));
@@ -474,7 +498,7 @@ public final class GameObjectRenderer {
     }
 
     /** Draws one surface of the object {@link #place} placed last. A sprite's one surface is {@link #QUAD} with its frame's texture. */
-    private static void drawSurface(int id, int instance, int s) {
+    private static void drawSurface(int id, int s) {
         Sprite sprite = OBJECTS.sprite(id);
         VertexBuffer buffer = sprite != null ? quad : meshes[OBJECTS.mesh(id)][s];
         Material material = material(OBJECTS.material(id, s));
@@ -485,15 +509,7 @@ public final class GameObjectRenderer {
             return;
         }
         float[] colour = material.albedo();
-        Instances instances = OBJECTS.instances(id);
-        float[] tints = instances != null ? instances.colours() : null;
-        if (tints != null && (material.flags() & GameMessages.VERTEX_COLOUR) != 0) {
-            // Godot gives an instance's colour to the vertex colour, which a material shows only when it takes vertex colours.
-            int t = instance * 4;
-            albedo.set(colour[0] * tints[t], colour[1] * tints[t + 1], colour[2] * tints[t + 2], colour[3] * tints[t + 3]);
-        } else {
-            albedo.set(colour[0], colour[1], colour[2], colour[3]);
-        }
+        albedo.set(colour[0], colour[1], colour[2], colour[3]);
         albedo.upload();
         alphaCutoff.set(material.transparency() == GameMessages.CUTOUT ? material.alphaThreshold() : 0f);
         alphaCutoff.upload();
@@ -503,14 +519,31 @@ public final class GameObjectRenderer {
         if (textured) {
             bind(texture, material.flags());
         }
-        flags.set(material.flags() | (textured ? TEXTURED : 0));
+        boolean instanced = OBJECTS.instanceCount(id) >= 0;
+        flags.set(material.flags() | (textured ? TEXTURED : 0) | (instanced ? INSTANCED : 0));
         flags.upload();
         if (material.cull() != cull) {
             cull = material.cull();
             setCull(cull);
         }
         buffer.bind();
-        buffer.draw();
+        if (instanced) {
+            drawInstances(id, s);
+        } else {
+            buffer.draw();
+            instancesDrawn++;
+        }
+        drawCalls++;
+    }
+
+    /** Draws every instance of a MultiMesh's surface, bound last, in one call. */
+    private static void drawInstances(int id, int s) {
+        RenderSystem.activeTexture(GL13.GL_TEXTURE2);
+        RenderSystem.bindTexture(instanceTextures[id]);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        // The buffer's vertex array keeps its own index buffer bound, so this draws what its draw() would, once per instance.
+        GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, indexCounts[OBJECTS.mesh(id)][s], GL11.GL_UNSIGNED_INT, 0L, instanceCounts[id]);
+        instancesDrawn += instanceCounts[id];
     }
 
     private static Material material(int id) {
@@ -568,6 +601,7 @@ public final class GameObjectRenderer {
                 switch (free.kind()) {
                     case GameMessages.FREE_MESH -> freeMesh(free.id());
                     case GameMessages.FREE_TEXTURE -> freeTexture(free.id());
+                    case GameMessages.FREE_OBJECT -> freeInstances(free.id());
                     case GameMessages.FREE_MATERIAL -> {
                         if (free.id() < materials.length) {
                             materials[free.id()] = null;
@@ -585,12 +619,11 @@ public final class GameObjectRenderer {
                     openBuffers++;
                 }
             }
+            case Instances instances -> uploadInstances(instances);
             // Only the store and the Owner's collision need these.
             case GameObject object -> {
             }
             case Body body -> {
-            }
-            case Instances instances -> {
             }
         }
     }
@@ -598,17 +631,21 @@ public final class GameObjectRenderer {
     private static void uploadMesh(Mesh mesh) {
         freeMesh(mesh.id());
         meshes = grow(meshes, mesh.id());
+        indexCounts = grow(indexCounts, mesh.id());
         Surface[] surfaces = mesh.surfaces();
         VertexBuffer[] buffers = new VertexBuffer[surfaces.length];
+        int[] counts = new int[surfaces.length];
         try (ByteBufferBuilder builder = new ByteBufferBuilder(4096)) {
             for (int s = 0; s < surfaces.length; s++) {
                 if (surfaces[s].vertexCount() > 0 && surfaces[s].indices().length > 0) {
                     buffers[s] = uploadSurface(surfaces[s], builder);
+                    counts[s] = surfaces[s].indices().length;
                     openBuffers++;
                 }
             }
         }
         meshes[mesh.id()] = buffers;
+        indexCounts[mesh.id()] = counts;
     }
 
     // shortcut: VertexBuffer.upload grows Minecraft's shared sequential index buffer to each surface's index count before our own
@@ -664,16 +701,66 @@ public final class GameObjectRenderer {
         ByteBuffer pixels = MemoryUtil.memAlloc(texture.rgba().length);
         try {
             pixels.put(texture.rgba()).flip();
-            GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
-            GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
+            unpackWhole();
             // Row 0 is the top row, as Godot's UV origin is, so no flip.
             GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, texture.width(), texture.height(), GL11.GL_RGBA,
                     GL11.GL_UNSIGNED_BYTE, MemoryUtil.memAddress(pixels));
         } finally {
             MemoryUtil.memFree(pixels);
         }
+    }
+
+    // shortcut: a MultiMesh draws only as many instances as GL_MAX_TEXTURE_SIZE rows of 256 hold, which is all an INSTANCES can carry
+    // where 8192 rows fit, upgrade to a buffer texture if an older GPU shows it.
+    /** Puts a MultiMesh's instances into its texture, sized anew only when they need another number of rows. */
+    private static void uploadInstances(Instances instances) {
+        int id = instances.id();
+        if (!OBJECTS.live(id)) {
+            return;
+        }
+        instanceTextures = grow(instanceTextures, id);
+        instanceCounts = grow(instanceCounts, id);
+        int count = Math.min(instances.count(), RenderSystem.maxSupportedTextureSize() * GameObjects.INSTANCES_PER_ROW);
+        int rows = rows(count);
+        if (rows == 0) {
+            freeInstances(id);
+            return;
+        }
+        int floats = rows * GameObjects.INSTANCE_TEXTURE_WIDTH * 4;
+        if (instanceFloats == null || instanceFloats.capacity() < floats) {
+            MemoryUtil.memFree(instanceFloats);
+            instanceFloats = MemoryUtil.memAllocFloat(floats);
+        }
+        // The floats past the last instance are left from before; the shader never reads them.
+        GameObjects.instanceTexels(instances, count, instanceFloats);
+        if (instanceTextures[id] == 0) {
+            instanceTextures[id] = TextureUtil.generateTextureId();
+            openTextures++;
+        }
+        RenderSystem.bindTexture(instanceTextures[id]);
+        // A new texture holds no instances, so it is sized here too.
+        if (rows(instanceCounts[id]) != rows) {
+            // texelFetch reads level 0 only, but a texture whose filter wants the mipmaps it lacks reads as zeros.
+            RenderSystem.texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA32F, GameObjects.INSTANCE_TEXTURE_WIDTH, rows, 0, GL11.GL_RGBA,
+                    GL11.GL_FLOAT, null);
+        }
+        unpackWhole();
+        GlStateManager._texSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, GameObjects.INSTANCE_TEXTURE_WIDTH, rows, GL11.GL_RGBA, GL11.GL_FLOAT,
+                MemoryUtil.memAddress(instanceFloats));
+        instanceCounts[id] = count;
+    }
+
+    private static int rows(int instances) {
+        return (instances + GameObjects.INSTANCES_PER_ROW - 1) / GameObjects.INSTANCES_PER_ROW;
+    }
+
+    /** Sets the unpack state an upload of whole, tightly packed rows needs, whatever Minecraft left. */
+    private static void unpackWhole() {
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_SKIP_ROWS, 0);
+        GlStateManager._pixelStore(GL11.GL_UNPACK_ALIGNMENT, 4);
     }
 
     private static void freeMesh(int id) {
@@ -696,6 +783,16 @@ public final class GameObjectRenderer {
         TextureUtil.releaseTextureId(textures[id]);
         openTextures--;
         textures[id] = 0;
+    }
+
+    private static void freeInstances(int id) {
+        if (id >= instanceTextures.length || instanceTextures[id] == 0) {
+            return;
+        }
+        TextureUtil.releaseTextureId(instanceTextures[id]);
+        openTextures--;
+        instanceTextures[id] = 0;
+        instanceCounts[id] = 0;
     }
 
     private static <T> T[] grow(T[] array, int id) {
