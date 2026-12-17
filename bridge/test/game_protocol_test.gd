@@ -229,6 +229,19 @@ func test_entities_whose_items_run_past_the_message_or_name_a_slot_past_the_last
 	assert_dict(GameProtocol.decode(attributes)).is_empty()
 
 
+func test_server_values_match_the_example_and_a_count_past_the_message_is_refused() -> void:
+	var message := GameProtocol.decode(_examples["server_values"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.ENTITIES)
+	assert_array(message[&"bytes"]).is_equal(_examples["server_values"])
+	# The effect count, after the entry's id and mask.
+	var more := _examples["server_values"].duplicate()
+	more.encode_u16(GameProtocol.HEADER_BYTES + 4 + 8, 3)
+	assert_dict(GameProtocol.decode(more)).is_empty()
+	var cut := _examples["server_values"].slice(0, -1)
+	cut.encode_u32(0, cut.size() - 4)
+	assert_dict(GameProtocol.decode(cut)).is_empty()
+
+
 func test_answers_match_the_examples() -> void:
 	var answer := GameProtocol.MessageType.ANSWER
 	assert_dict(GameProtocol.decode(_examples["answer_block"])).is_equal({&"type": answer, &"request": 7,

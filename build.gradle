@@ -88,8 +88,9 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
     // The game puts SLF4J on the classpath; the unit tests run without the game, so they bring their own.
     testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
-    // EntityStates keys its rows with fastutil, which the game puts on the classpath too.
-    testRuntimeOnly 'it.unimi.dsi:fastutil:8.5.12'
+    // EntityStates and ReadRules key their rows with fastutil, which the game puts on the classpath too. The tests read EntityValues
+    // into one of its maps.
+    testImplementation 'it.unimi.dsi:fastutil:8.5.12'
     // GLFW's key names for the key table's tests. They are constants, compiled into the tests, so nothing loads at run time.
     testCompileOnly 'org.lwjgl:lwjgl-glfw:3.3.3'
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -189,8 +190,11 @@ var serverCheckLog = file('runs/servercheck/logs/latest.log')
 tasks.matching { it.name == 'runServerCheck' }.configureEach {
     doFirst { serverCheckLog.delete() }
     doLast {
-        if (!serverCheckLog.exists() || !serverCheckLog.text.contains('[server check]')) {
+        if (!serverCheckLog.exists() || !serverCheckLog.text.contains('[server check] The dedicated server started')) {
             throw new GradleException("The dedicated server did not start with GDinMC, see ${serverCheckLog}")
+        }
+        if (!serverCheckLog.text.contains('[server check] Server values round-trip')) {
+            throw new GradleException("A pig's server values did not survive their payload, see ${serverCheckLog}")
         }
     }
 }

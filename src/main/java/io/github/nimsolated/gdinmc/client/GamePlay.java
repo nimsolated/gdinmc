@@ -225,6 +225,7 @@ public final class GamePlay {
             if (minecraft.screen instanceof EditorScreen) {
                 minecraft.setScreen(null);
             }
+            ServerValues.subscribe();
         } else if (paused) {
             // A later instance joins a paused Play running; the editor pauses every game it runs.
             session.gameSuspend(true);
@@ -258,6 +259,9 @@ public final class GamePlay {
     }
 
     private static void clear() {
+        if (playingOn != null) {
+            ServerValues.unsubscribe();
+        }
         playingOn = null;
         dimension = null;
         hidesMonitor = false;

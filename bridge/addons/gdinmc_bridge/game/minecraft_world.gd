@@ -232,6 +232,8 @@ func _take_entities(bytes: PackedByteArray) -> void:
 			at = name_end + GameProtocol.PLAYER_BYTES
 		if mask & (GameProtocol.EntityGroup.INVENTORY | GameProtocol.EntityGroup.STACK):
 			at = _take_stacks(entity, bytes, at, mask)
+		if mask & (GameProtocol.EntityGroup.EFFECTS | GameProtocol.EntityGroup.TARGET):
+			at = _take_server_values(entity as MinecraftLivingEntity, bytes, at, mask)
 		# After LIVING, so a killing blow's hurt comes before the death.
 		if died:
 			_events.append([entity.died])
@@ -290,6 +292,25 @@ func _take_stacks(entity: MinecraftEntity, bytes: PackedByteArray, at: int, mask
 		var dropped := entity as MinecraftItemEntity
 		if dropped != null:
 			dropped._item = item
+	return at
+
+
+## Reads EFFECTS' and TARGET's groups at [param at] into [param living], or past them when it is null, and gives
+## where they end.
+func _take_server_values(living: MinecraftLivingEntity, bytes: PackedByteArray, at: int, mask: int) -> int:
+	if mask & GameProtocol.EntityGroup.EFFECTS:
+		var effects: Dictionary[StringName, Vector2i] = {}
+		var count := bytes.decode_u16(at)
+		at += 2
+		for _i in count:
+			effects[_text(bytes.decode_u32(at))] = Vector2i(bytes[at + 4], bytes.decode_s32(at + 5))
+			at += GameProtocol.EFFECT_BYTES
+		if living != null:
+			living._effects = effects
+	if mask & GameProtocol.EntityGroup.TARGET:
+		if living != null:
+			living._target = bytes.decode_s32(at)
+		at += GameProtocol.TARGET_BYTES
 	return at
 
 

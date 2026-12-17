@@ -48,6 +48,10 @@ const ATTRIBUTE_BYTES := 4 + 8
 const ENCHANTMENT_BYTES := 4 + 4
 ## An item's attribute modifier: its attribute, amount, operation and slot group.
 const MODIFIER_BYTES := 4 + 8 + 4 + 4
+## An effect in EFFECTS: its id, its amplifier, and the tick it ends at, -1 for never.
+const EFFECT_BYTES := 4 + 1 + 4
+## ENTITIES' TARGET: the target's entity id, -1 for none.
+const TARGET_BYTES := 4
 
 enum MessageType {
 	HELLO = 1,
@@ -87,6 +91,14 @@ enum EntityGroup {
 	PLAYER = 512,
 	INVENTORY = 1024,
 	STACK = 2048,
+	EFFECTS = 4096,
+	TARGET = 8192,
+}
+
+## WORLD's flags.
+enum WorldFlag {
+	## The server has GDinMC and sends its values: effects, every attribute and targets.
+	SERVER_VALUES = 2,
 }
 
 ## SPAWN's kinds: the nearest of the handle classes that the entity's class matches.
@@ -473,7 +485,7 @@ static func _decode_entities(message: PackedByteArray) -> Dictionary:
 		return {}
 	var known_groups := EntityGroup.SPAWN | EntityGroup.GONE | EntityGroup.MOVE | EntityGroup.STATE | EntityGroup.LINKS \
 			| EntityGroup.NAME | EntityGroup.LIVING | EntityGroup.EQUIPMENT | EntityGroup.ATTRIBUTES | EntityGroup.PLAYER \
-			| EntityGroup.INVENTORY | EntityGroup.STACK
+			| EntityGroup.INVENTORY | EntityGroup.STACK | EntityGroup.EFFECTS | EntityGroup.TARGET
 	var at := HEADER_BYTES + 4
 	for _i in message.decode_u32(HEADER_BYTES):
 		# Each entry is checked before it is read, so a count larger than the message stops at its end.
@@ -551,6 +563,14 @@ static func _entry_end(message: PackedByteArray, at: int, mask: int) -> int:
 					return -1
 		if mask & EntityGroup.STACK:
 			at = _item_end(message, at)
+			if at < 0:
+				return -1
+	if mask & EntityGroup.EFFECTS:
+		if at + 2 > message.size():
+			return -1
+		at += 2 + message.decode_u16(at) * EFFECT_BYTES
+	if mask & EntityGroup.TARGET:
+		at += TARGET_BYTES
 	return at if at <= message.size() else -1
 
 

@@ -6,8 +6,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * A stack of items as ENTITIES carries it (ADR 0007): its id, count, shown name, damage, max damage, enchantments and attribute
- * modifiers, the item's defaults among them. Ids, operations and slot groups are string indices, and the name is UTF-8, cut to
- * {@link GameMessages#MAX_NAME_BYTES}. A reader builds one only for a slot whose items changed.
+ * modifiers, the item's defaults among them. In ENTITIES, ids, operations and slot groups are string indices. In the server's
+ * {@code entity_values} payload they are registry ids and the enums' ordinals, which the client turns into string indices. The name
+ * is UTF-8, cut to {@link GameMessages#MAX_NAME_BYTES}. A reader builds one only for a slot whose items changed. Never changed after
+ * it is built, so the server thread can hand one to the client thread in singleplayer.
  *
  * @param maxDamage 0 for an item that does not wear
  */
@@ -16,6 +18,8 @@ public record ItemValue(int id, int count, byte[] name, int damage, int maxDamag
 
     /** An item counts its enchantments and its modifiers each in a byte. */
     public static final int MAX_ENTRIES = 255;
+    /** The most bytes {@link #write} puts for one item: 7417. */
+    public static final int MAX_BYTES = 21 + GameMessages.MAX_NAME_BYTES + 8 * MAX_ENTRIES + 20 * MAX_ENTRIES;
 
     /** An enchantment's id and its level. */
     public record Enchantment(int id, int level) {
