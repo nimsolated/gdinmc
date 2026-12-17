@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://sample/fall.gd" id="3_fall"]
 [ext_resource type="Script" path="res://sample/move_once.gd" id="4_move"]
 [ext_resource type="Script" path="res://sample/ray_marker.gd" id="5_ray_marker"]
+[ext_resource type="Script" path="res://sample/minecraft_probe.gd" id="6_minecraft_probe"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
@@ -489,6 +490,14 @@ shape = SubResource("BoxShape3D_high_step")
 [node name="Mesh" type="MeshInstance3D" parent="HighStep"]
 mesh = SubResource("BoxMesh_high_step")
 surface_material_override/0 = SubResource("StandardMaterial3D_step")
+
+[node name="MinecraftProbe" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 2, -6)
+script = ExtResource("6_minecraft_probe")
+
+[node name="InMinecraft" type="MeshInstance3D" parent="MinecraftProbe"]
+transform = Transform3D(0.3, 0, 0, 0, 0.3, 0, 0, 0, 0.3, 0, 0, 0)
+mesh = SubResource("BoxMesh_box")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 4, 0)

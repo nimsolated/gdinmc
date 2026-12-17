@@ -4,7 +4,7 @@ extends RefCounted
 ## [u32 length][u8 type][payload], little-endian, where the length counts the type
 ## byte and the payload. Strings are a u16 byte count followed by UTF-8. A modifiers
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
-## No class_name: the Bridge is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const PROTOCOL_VERSION := 5
 const LENGTH_BYTES := 4

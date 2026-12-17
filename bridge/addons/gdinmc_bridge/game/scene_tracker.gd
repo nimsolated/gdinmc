@@ -9,7 +9,7 @@ extends RefCounted
 ## whichever viewport: a SubViewport with a world of its own has its own physics space, not the one Minecraft's
 ## blocks are in. GDinMC's own nodes are left out. A SoftBody3D sends its mesh as a MeshInstance3D does, then a
 ## POINTS with where each vertex of it is whenever a physics step moved it.
-## No class_name: this is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")

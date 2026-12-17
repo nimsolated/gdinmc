@@ -2,7 +2,7 @@ extends RefCounted
 
 ## The game link's wire format, shared with the mod's GameMessages.java. Framed as the Bridge's
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
-## No class_name: this is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const GAME_PROTOCOL_VERSION := 3
 const HEADER_BYTES := 5

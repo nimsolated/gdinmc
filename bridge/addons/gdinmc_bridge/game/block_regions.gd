@@ -3,7 +3,7 @@ extends RefCounted
 ## The cells Minecraft sends as blocks: round one moving body, its collision bounds grown by a margin and by the
 ## distance it covers before its region can follow it; along a ray's path, a box round each short piece of it.
 ## Static, no state.
-## No class_name: this is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const BLOCK_MARGIN := 2.0
 const BLOCK_LOOKAHEAD_SECONDS := 0.25

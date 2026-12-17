@@ -1,6 +1,5 @@
 package io.github.nimsolated.gdinmc.client;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -8,7 +7,6 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.game.GameObjects;
-import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -27,7 +25,6 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -38,7 +35,6 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -56,13 +52,13 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 45 Game Objects in each. The second game's origin must
- * be 16 blocks to the Owner's right of the first's. The run turns to each game's Spinner and checks that the window's centre shows its
- * blue, then takes pictures of both games from four views. F8 in Focus stops both games and leaves no object, buffer or texture
- * behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the
- * connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged between them, and the questions to the
- * Bridge's test probe, the input calls and the picture taking they use, are in the git history of this file and come back when that
- * work changes.
+ * as the test project's Run Instances asks, and the run waits for the sample's 46 Game Objects in each. In each game the sample's
+ * InMinecraft marker must rise by 1, which it does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007)
+ * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. F8 in Focus stops both games
+ * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the
+ * editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
+ * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
+ * of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -84,13 +80,13 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 45;
-    /** Where {@code bridge/sample/main.tscn} puts the Spinner, in the game's units. It turns in place, so its origin finds it. */
-    private static final double[] SPINNER = {0, 1.5, -5};
+    private static final int SAMPLE_OBJECTS = 46;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
-    /** Between the two games' scenes and past their Spinners, in game 0's space: looking there, the pictures hold both games. */
-    private static final double[] BETWEEN_THE_GAMES = {8, 1.5, -10};
+    /** The InMinecraft marker's scale in {@code bridge/sample/main.tscn}, which tells it from every other object. */
+    private static final float IN_MINECRAFT_SCALE = 0.3f;
+    /** The InMinecraft marker's height in the game where main.tscn puts it, before it rises. */
+    private static final double IN_MINECRAFT_Y = 2;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -103,11 +99,11 @@ public final class ScreenshotDirector {
                 new View("04_" + topic + "_from_above.png", CameraType.THIRD_PERSON_BACK, 45f));
     }
 
-    private static final List<View> INSTANCES_VIEWS = views("instances_two_games");
+    private static final View CLASSES_VIEW = views("minecraft_classes").get(0);
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, LOOKING_AT_EACH_GAME, TAKING_THE_INSTANCES_PICTURES,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_CLASSES, TAKING_THE_CLASSES_PICTURE,
         FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
@@ -120,10 +116,6 @@ public final class ScreenshotDirector {
     private static CameraType camera = CameraType.FIRST_PERSON;
     private static float yaw = START_YAW;
     private static float pitch;
-    private static int view;
-    private static boolean pendingPixel;
-    /** The window's centre pixel as {@link NativeImage#getPixelRGBA} gives it: red in the low byte. */
-    private static int centrePixel;
 
     private ScreenshotDirector() {
     }
@@ -224,59 +216,23 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_OBJECTS -> {
                 if (waitUntil(gamesWithTheSample() == GAMES && GameObjectRenderer.objects(GAMES) == null,
                         "the sample's objects in exactly %d games".formatted(GAMES))) {
-                    Vec3 apart = worldPoint(1, new double[3]).subtract(worldPoint(0, new double[3]));
-                    // Facing north, the Owner's right is east.
-                    if (!apart.equals(new Vec3(16, 0, 0))) {
-                        throw failed("The second game's origin should be 16 blocks east of the first's, but it is %s from it"
-                                .formatted(apart));
-                    }
-                    LOGGER.info("[screenshots] Both games sent the sample's {} objects, the second 16 blocks east of the first",
-                            SAMPLE_OBJECTS);
-                    // The crosshair inverts the centre pixel.
-                    minecraft.options.hideGui = true;
-                    view = 0;
-                    enter(Phase.LOOKING_AT_EACH_GAME);
+                    LOGGER.info("[screenshots] Both games sent the sample's {} objects", SAMPLE_OBJECTS);
+                    enter(Phase.CHECKING_THE_CLASSES);
                 }
             }
-            case LOOKING_AT_EACH_GAME -> {
-                // view counts the games here.
-                if (ticksInPhase == 1) {
-                    GameObjects objects = GameObjectRenderer.objects(view);
-                    lookAt(minecraft, worldOrigin(view, objects, objectAt(objects, SPINNER)));
+            case CHECKING_THE_CLASSES -> {
+                if (waitUntil(gamesWithTheMarkerRisen() == GAMES, "the InMinecraft marker to rise by 1 in both games")) {
+                    LOGGER.info("[screenshots] Minecraft.is_in_minecraft() is true in both games: their InMinecraft markers rose by 1");
+                    enter(Phase.TAKING_THE_CLASSES_PICTURE);
                 }
-                if (!pixelRead()) {
-                    return;
-                }
-                float hue = hue(centrePixel);
-                if (hue < 200 || hue > 250) {
-                    throw failed(("Game %d's Spinner should show the sample's blue, hue 225, at the window's centre, but it is %08x, "
-                            + "hue %.0f").formatted(view, centrePixel, hue));
-                }
-                LOGGER.info("[screenshots] Game {}'s Spinner is drawn where its placement puts it, hue {}", view, Math.round(hue));
-                if (++view < GAMES) {
-                    enter(Phase.LOOKING_AT_EACH_GAME);
-                    return;
-                }
-                minecraft.options.hideGui = false;
-                lookAt(minecraft, worldPoint(0, BETWEEN_THE_GAMES));
-                view = 0;
-                enter(Phase.TAKING_THE_INSTANCES_PICTURES);
             }
-            case TAKING_THE_INSTANCES_PICTURES -> {
-                camera = INSTANCES_VIEWS.get(view).camera();
-                pitch = INSTANCES_VIEWS.get(view).pitch();
-                if (!shotSaved(INSTANCES_VIEWS.get(view).shot())) {
-                    return;
+            case TAKING_THE_CLASSES_PICTURE -> {
+                camera = CLASSES_VIEW.camera();
+                pitch = CLASSES_VIEW.pitch();
+                if (shotSaved(CLASSES_VIEW.shot())) {
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
                 }
-                if (++view < INSTANCES_VIEWS.size()) {
-                    enter(Phase.TAKING_THE_INSTANCES_PICTURES);
-                    return;
-                }
-                yaw = START_YAW;
-                camera = CameraType.FIRST_PERSON;
-                pitch = 0;
-                KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                enter(Phase.FOCUS_TO_STOP);
             }
             case FOCUS_TO_STOP -> {
                 if (waitUntil(minecraft.screen instanceof MonitorFocusScreen, "Focus to stop the game")) {
@@ -338,21 +294,13 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || (pendingShot == null && !pendingPixel)) {
+        if (!ENABLED || pendingShot == null) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (pendingShot != null) {
-            Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
-                    message -> LOGGER.info("[screenshots] {}", message.getString()));
-            pendingShot = null;
-        }
-        if (pendingPixel) {
-            try (NativeImage image = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
-                centrePixel = image.getPixelRGBA(image.getWidth() / 2, image.getHeight() / 2);
-            }
-            pendingPixel = false;
-        }
+        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
+                message -> LOGGER.info("[screenshots] {}", message.getString()));
+        pendingShot = null;
     }
 
     /** Asks for a picture once the phase has settled, and tells when it is saved. */
@@ -363,39 +311,10 @@ public final class ScreenshotDirector {
         return ticksInPhase > TICKS_BEFORE_THE_SHOT && pendingShot == null;
     }
 
-    /** Asks for the window's centre pixel once the phase has settled, and tells when {@link #centrePixel} holds it. */
-    private static boolean pixelRead() {
-        if (ticksInPhase == TICKS_BEFORE_THE_SHOT) {
-            pendingPixel = true;
-        }
-        return ticksInPhase > TICKS_BEFORE_THE_SHOT && !pendingPixel;
-    }
-
-    /** The hue of a pixel in degrees, or -1 for a pixel too grey to have one. */
-    private static float hue(int pixel) {
-        int red = pixel & 0xFF;
-        int green = pixel >> 8 & 0xFF;
-        int blue = pixel >> 16 & 0xFF;
-        int max = Math.max(red, Math.max(green, blue));
-        float range = max - Math.min(red, Math.min(green, blue));
-        if (range < max / 2f) {
-            return -1;
-        }
-        float sixths = max == red ? (green - blue) / range : max == green ? 2 + (blue - red) / range : 4 + (red - green) / range;
-        return (sixths * 60 + 360) % 360;
-    }
-
-    /** Turns the camera to look at {@code target} from the player's eyes. */
-    private static void lookAt(Minecraft minecraft, Vec3 target) {
-        minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
-        yaw = minecraft.player.getYRot();
-        pitch = minecraft.player.getXRot();
-    }
-
-    /** The live object whose origin is at {@code point} in the game, or -1. */
-    private static int objectAt(GameObjects objects, double[] point) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < 1e-4
-                && Math.abs(objects.transform(id, 10) - point[1]) < 1e-4 && Math.abs(objects.transform(id, 11) - point[2]) < 1e-4);
+    /** The live marker of {@code bridge/sample/minecraft_probe.gd} with {@code scale} on all three axes, or -1. */
+    private static int marker(GameObjects objects, float scale) {
+        return firstObject(objects, id -> Math.abs(objects.transform(id, 0) - scale) < 1e-4
+                && Math.abs(objects.transform(id, 4) - scale) < 1e-4 && Math.abs(objects.transform(id, 8) - scale) < 1e-4);
     }
 
     /** The first live object that passes {@code test}, or -1. */
@@ -418,23 +337,15 @@ public final class ScreenshotDirector {
         return games;
     }
 
-    /** Where in the world the game in {@code slot} puts object {@code id}'s origin. */
-    private static Vec3 worldOrigin(int slot, GameObjects objects, int id) {
-        if (id < 0) {
-            throw failed("The object to look at is gone");
+    /** How many games show their InMinecraft marker 1 above where main.tscn puts it. */
+    private static int gamesWithTheMarkerRisen() {
+        int games = 0;
+        for (int slot = 0; slot < GAMES; slot++) {
+            GameObjects objects = GameObjectRenderer.objects(slot);
+            int marker = objects == null ? -1 : marker(objects, IN_MINECRAFT_SCALE);
+            games += marker >= 0 && Math.abs(objects.transform(marker, 10) - (IN_MINECRAFT_Y + 1)) < 1e-4 ? 1 : 0;
         }
-        return worldPoint(slot, new double[] {objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)});
-    }
-
-    /** Where in the world the game in {@code slot} puts its point {@code gamePoint}. */
-    private static Vec3 worldPoint(int slot, double[] gamePoint) {
-        Placement placement = GamePlay.placement(slot);
-        if (placement == null) {
-            throw failed("Game %d is gone".formatted(slot));
-        }
-        double[] point = gamePoint.clone();
-        placement.toWorld(point);
-        return new Vec3(point[0], point[1], point[2]);
+        return games;
     }
 
     /** Presses a key into the open Editor Screen, which hands it to Godot. */

@@ -2,7 +2,7 @@ extends RefCounted
 
 ## Turns Godot's meshes, textures, materials, sprites, MultiMesh buffers and collision shapes into the plain data
 ## game_protocol.gd encodes.
-## No class_name: this is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const GameProtocol := preload("game_protocol.gd")
 const MAX_TEXTURE_SIDE := 2048

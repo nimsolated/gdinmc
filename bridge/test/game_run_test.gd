@@ -27,3 +27,12 @@ func test_a_uid_path_resolves() -> void:
 func test_headless_goes_before_the_run_arguments() -> void:
 	assert_array(GameRun.headless(PackedStringArray(["--", "level=2"]))).is_equal(
 		PackedStringArray(["--headless", "--", "level=2"]))
+
+
+func test_a_minecraft_class_name_clashes_only_outside_the_bridge_s_folder() -> void:
+	var classes: Array[Dictionary] = [
+		{&"class": &"Minecraft", &"path": "res://addons/gdinmc_bridge/minecraft/minecraft.gd"},
+		{&"class": &"MinecraftItem", &"path": "res://items/minecraft_item.gd"},
+		{&"class": &"Zombie", &"path": "res://mobs/zombie.gd"},
+	]
+	assert_array(GameRun.class_name_clashes(classes)).is_equal(PackedStringArray(["res://items/minecraft_item.gd"]))

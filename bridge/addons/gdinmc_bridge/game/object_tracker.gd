@@ -2,7 +2,7 @@ extends Node3D
 
 ## An internal child of one tracked node. Node3D sends its children the parent's transform, visibility
 ## and tree changes as notifications, so the tracker learns of them with no polling and no change to the
-## player's node. No class_name: this is copied into players' projects and must not add global names there.
+## player's node. No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const SceneTracker := preload("scene_tracker.gd")
 

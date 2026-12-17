@@ -40,6 +40,9 @@ var _own_window: WindowPlacement
 func _enter_tree() -> void:
 	# Left in project.godot when Minecraft or the editor was killed during a game. Plain Godot cleans it too.
 	GameRun.set_autoload(false)
+	for path in GameRun.class_name_clashes(ProjectSettings.get_global_class_list()):
+		push_warning(("GDinMC Bridge: %s takes the name of one of the Bridge's Minecraft classes, so scripts that use the"
+				+ " name fail to parse. Rename its class_name.") % path)
 	var port := OS.get_environment("GDINMC_PORT").to_int()
 	if port <= 0:
 		return
