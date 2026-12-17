@@ -69,18 +69,19 @@ The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when 
 when you leave the world or change dimension. A Play during a game restarts it. While the game is stopped at a breakpoint
 in the editor, Minecraft keeps its frame rate. When the game continues, it gets the blocks and your body as they are then.
 
-The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the block under the panel's centre,
-level with the block you stand in, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter
-turn. With the monitor hidden, the scene starts where the panel would float if you showed it, straight ahead of you. One unit in
-Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D, GridMap, Sprite3D, AnimatedSprite3D and
-SoftBody3D nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites' frames. Each object takes
-the block light and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in its rest pose. Alpha
-scissor and alpha hash cut out, and other transparent materials blend. Water and stained glass behind a transparent object show
-through it, and water or stained glass in front of it tints it. Minecraft judges this at the object's centre alone. If the centre
-is behind water or glass, water or glass behind another part of the object draws over that part. If not, water or glass in front
-of another part hides that part. A billboard sprite turns to face your camera as Godot turns it to the game's camera: Enabled all
-the way, Y-Billboard only about the up axis. A SoftBody3D bends in Minecraft as Godot simulates it, each physics frame its points
-move. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script with
+The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the centre of the panel at rest, at
+your eye height, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter turn. With the
+monitor hidden, the scene starts where the panel would float if you showed it, straight ahead of you. A scene's y = 0 is at your
+eye level, so a scene built when the origin was the block under the panel at your feet starts about 1.6 blocks higher than before.
+One unit in Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D, GridMap, Sprite3D,
+AnimatedSprite3D and SoftBody3D nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites' frames.
+Each object takes the block light and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in its rest
+pose. Alpha scissor and alpha hash cut out, and other transparent materials blend. Water and stained glass behind a transparent
+object show through it, and water or stained glass in front of it tints it. Minecraft judges this at the object's centre alone. If
+the centre is behind water or glass, water or glass behind another part of the object draws over that part. If not, water or glass
+in front of another part hides that part. A billboard sprite turns to face your camera as Godot turns it to the game's camera:
+Enabled all the way, Y-Billboard only about the up axis. A SoftBody3D bends in Minecraft as Godot simulates it, each physics frame
+its points move. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script with
 `set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw Label3D,
 particles, decals, lights, the sky or the game's UI. Nodes under a SubViewport, as in a pixel-art or split-screen game, draw and
 collide like the others while the SubViewport shares the root viewport's World3D, as it does by default. A SubViewport with Own
@@ -426,14 +427,17 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 74 Game Objects in each. In each
-game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 75 Game Objects in each. In each
+game the sample's `Origin` marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. In each game the sample's `InMinecraft`
+marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
 13000`, `time set noon`, `weather rain` and `weather clear`, and read plains and sky light 15. The run sets oak stairs facing west,
-then east, at one cell of game 0's space, where only game 0's probe may see them, then at the cell 16 blocks east, where game 1's
-probe must. It takes four pictures and removes the stairs. Then the entities, in both games. The probe's `Owner` marker must
-float 3 blocks above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
+then east, in the block one point of game 0's space falls in, where only game 0's probe may see them, then in the block 16 blocks
+east, where game 1's probe must. It takes four pictures and removes the stairs. Then the entities, in both games. The game's
+y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor. The probe's `Owner` marker must float 3 blocks
+above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
 `Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
 between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
 gets the old handle back. It takes four pictures. Then the entities' bodies. The run summons a dropped item that never despawns.
