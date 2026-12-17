@@ -28,6 +28,16 @@ const MOVING_RIGID_BODY := 1
 const QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 3 * 4
 ## Every WORLD has this size.
 const WORLD_MESSAGE_BYTES := HEADER_BYTES + 38
+## ENTITIES' SPAWN: uuid, kind, body class and type.
+const SPAWN_BYTES := 16 + 1 + 1 + 4
+## ENTITIES' MOVE: position, velocity, yaw, pitch and head yaw.
+const MOVE_BYTES := 9 * 4
+## ENTITIES' STATE: flags, pose, hitbox width and height, and air.
+const STATE_BYTES := 2 + 4 + 4 + 4 + 4
+## ENTITIES' LIVING: health, max health, absorption, armor and arrows.
+const LIVING_BYTES := 4 + 4 + 4 + 4 + 1
+## ENTITIES' PLAYER after the player's name: game mode, known, hunger, saturation, XP level and progress, and slot.
+const PLAYER_BYTES := 4 + 1 + 4 + 4 + 4 + 4 + 1
 
 enum MessageType {
 	HELLO = 1,
@@ -49,7 +59,50 @@ enum MessageType {
 	OWNER = 104,
 	STRINGS = 105,
 	WORLD = 106,
+	ENTITIES = 107,
 	ANSWER = 108,
+}
+
+## ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order, and GONE comes alone.
+enum EntityGroup {
+	SPAWN = 1,
+	GONE = 2,
+	MOVE = 4,
+	STATE = 8,
+	LINKS = 16,
+	NAME = 32,
+	LIVING = 64,
+	PLAYER = 512,
+}
+
+## SPAWN's kinds: the nearest of the handle classes that the entity's class matches.
+enum EntityKind {
+	ENTITY = 0,
+	LIVING = 1,
+	PLAYER = 2,
+	ITEM = 3,
+}
+
+## STATE's flags.
+enum EntityFlag {
+	ON_GROUND = 1,
+	SPRINTING = 2,
+	INVISIBLE = 4,
+	GLOWING = 8,
+	BURNING = 16,
+	FREEZING = 32,
+	IN_WATER = 64,
+	IN_LAVA = 128,
+	BABY = 256,
+	OWNER = 512,
+	NEAR = 1024,
+	DEAD = 2048,
+}
+
+## PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
+enum PlayerKnown {
+	STATS = 1,
+	SLOT = 2,
 }
 
 ## What a QUERY asks about a point in the game's space, and what its ANSWER gives.
@@ -311,7 +364,8 @@ static func write_query(bytes: PackedByteArray, request: int, kind: QueryKind, p
 ## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
 ## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes. STRINGS has [code]&"first"[/code], the index of
-## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. ANSWER has
+## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. ENTITIES has
+## [code]&"bytes"[/code], the whole message, checked here and read in place by the Minecraft world. ANSWER has
 ## [code]&"request"[/code], [code]&"kind"[/code] and [code]&"found"[/code], and when found a block's [code]&"id"[/code]
 ## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], or [code]&"block"[/code]
 ## and [code]&"sky"[/code] light.
@@ -354,6 +408,8 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				&"thunder": message.decode_float(35),
 				&"dimension": message.decode_u32(39),
 			}
+		MessageType.ENTITIES:
+			return _decode_entities(message)
 		MessageType.ANSWER:
 			return _decode_answer(message)
 	return {}
@@ -395,6 +451,69 @@ static func _decode_strings(message: PackedByteArray) -> Dictionary:
 	if at != message.size():
 		return {}
 	return {&"type": MessageType.STRINGS, &"first": message.decode_u32(HEADER_BYTES), &"texts": texts}
+
+
+## Checks every entry's length, so the Minecraft world reads the message in place, with no Dictionary per entity.
+static func _decode_entities(message: PackedByteArray) -> Dictionary:
+	if message.size() < HEADER_BYTES + 4:
+		return {}
+	var known_groups := EntityGroup.SPAWN | EntityGroup.GONE | EntityGroup.MOVE | EntityGroup.STATE | EntityGroup.LINKS \
+			| EntityGroup.NAME | EntityGroup.LIVING | EntityGroup.PLAYER
+	var at := HEADER_BYTES + 4
+	for _i in message.decode_u32(HEADER_BYTES):
+		# Each entry is checked before it is read, so a count larger than the message stops at its end.
+		if at + 8 > message.size():
+			return {}
+		var mask := message.decode_u32(at + 4)
+		# Most entries of a tick only move, so they skip the walk through the groups.
+		if mask == EntityGroup.MOVE:
+			at += 8 + MOVE_BYTES
+			continue
+		if mask & ~known_groups or (mask & EntityGroup.GONE and mask != EntityGroup.GONE):
+			return {}
+		at = _entry_end(message, at + 8, mask)
+		if at < 0:
+			return {}
+	if at != message.size():
+		return {}
+	return {&"type": MessageType.ENTITIES, &"bytes": message}
+
+
+## Where the groups in [param mask] that start at [param at] end, or -1 when they run past the message.
+static func _entry_end(message: PackedByteArray, at: int, mask: int) -> int:
+	if mask & EntityGroup.SPAWN:
+		at += SPAWN_BYTES
+	if mask & EntityGroup.MOVE:
+		at += MOVE_BYTES
+	if mask & EntityGroup.STATE:
+		at += STATE_BYTES
+	if mask & EntityGroup.LINKS:
+		if at + 9 > message.size():
+			return -1
+		at += 9 + message[at + 8] * 4
+	if mask & EntityGroup.NAME:
+		at = _text_end(message, at)
+		if at < 0:
+			return -1
+		at = _text_end(message, at + 1)
+		if at < 0:
+			return -1
+	if mask & EntityGroup.LIVING:
+		at += LIVING_BYTES
+	if mask & EntityGroup.PLAYER:
+		at = _text_end(message, at)
+		if at < 0:
+			return -1
+		at += PLAYER_BYTES
+	return at if at <= message.size() else -1
+
+
+## Where the text at [param at] ends, or -1 when it runs past the message.
+static func _text_end(message: PackedByteArray, at: int) -> int:
+	if at + 2 > message.size():
+		return -1
+	var end := at + 2 + message.decode_u16(at)
+	return end if end <= message.size() else -1
 
 
 static func _decode_answer(message: PackedByteArray) -> Dictionary:

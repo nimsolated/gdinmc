@@ -204,7 +204,42 @@ A block is `{id, state}`, with the state's properties as names, a biome is its i
 15. Each gives null where Minecraft has no chunk loaded, above and below the world, and when the game stops before the answer
 comes. Outside Minecraft each gives null at once, so the `await` ends in the same frame.
 
-The entities still give what they give outside Minecraft, until GDinMC sends them.
+In Minecraft, `get_entities()` gives every entity the Owner's client tracks, players included, and `get_players()` only the
+players. Both arrays are read-only and stay the same object until an entity comes or goes. `get_owner()` gives your own player.
+`get_entities_near(point, radius, type_id)` gives those within a radius of a point in the game's space, of one type if you name
+it, and `get_entity(uuid)` finds one by its uuid.
+
+Each entity has one handle for the whole Play. When an entity leaves the client's range, `Minecraft.entity_exited` fires and its
+handle stays with `is_present` false. When it comes back, or a player respawns, `Minecraft.entity_entered` fires with the same
+handle. `entity_entered` also fires for every entity there when the game starts, a frame after Minecraft sent them, so a script
+that connects in `_ready` hears of them too. A living entity's `hurt(amount)` fires when its health and absorption drop, and
+`died` fires once when it dies.
+
+```gdscript
+func _ready() -> void:
+	Minecraft.entity_entered.connect(_on_entity_entered)
+
+
+func _on_entity_entered(entity: MinecraftEntity) -> void:
+	if entity is MinecraftLivingEntity and not entity.died.is_connected(_on_died):
+		entity.died.connect(_on_died.bind(entity))
+
+
+func _on_died(entity: MinecraftEntity) -> void:
+	print(entity.name, " died at ", entity.minecraft_position)
+```
+
+A handle's properties are read-only. `position`, `velocity`, `look_direction` and `head_direction` are in the game's space, in
+blocks and blocks per second, and `minecraft_position` and `minecraft_yaw` are Minecraft's own. The game sees each value one tick
+late, as it sees your own player's body. Positions, velocities and angles glide from one tick to the next, so a node that follows
+an entity in `_process` or `_physics_process` moves smoothly. A jump of more than 8 blocks, such as a teleport, snaps. The other
+values keep Minecraft's units, as health in half hearts.
+
+Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selected_slot` are known. Another player's are null,
+since the client does not know them. The entities' equipment, effects, attributes, targets and inventory are still empty, until
+GDinMC sends them.
+
+Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
 resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected

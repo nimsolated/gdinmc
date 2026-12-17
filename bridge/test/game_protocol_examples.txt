@@ -46,6 +46,12 @@ strings = 5400000069010000000500000014006d696e6563726166743a6f616b5f737461697273
 # WORLD: tick 1234, no flags, the placement's origin at block (10, -60, -5) turned 2 quarter turns, time of day 6000 on day 3,
 # rain 0.5, thunder 0.25, in dimension string 4
 world = 270000006ad2040000000a000000c4fffffffbffffff0270170000030000000000003f0000803e04000000
+# ENTITIES, two entries. Entity 5 comes whole: SPAWN with uuid 00112233-4455-6677-8899-aabbccddeeff, a player, no body, type
+# string 6; MOVE at (1.5, 0, -2.25) moving (5, 0, -2.5) a second, yaw 90, pitch -30, head yaw 45; STATE on ground, sprinting and
+# the Owner, pose string 7, 0.6 wide and 1.8 high, air 300; LINKS no vehicle, no leash holder and passenger 9; NAME "Steve" with no
+# custom name; LIVING health 20 of 20, absorption 4, armour 7, 2 arrows; PLAYER "Steve" in game mode string 8 with all known,
+# hunger 18, saturation 5.5, XP level 30 and half way to 31, slot 4. Entity 3 is GONE.
+entities = a60000006b02000000050000007d02000000112233445566778899aabbccddeeff0200060000000000c03f00000000000010c00000a04000000000000020c00000b4420000f0c1000034420302070000009a99193f6666e63f2c010000ffffffffffffffff0109000000050053746576650000000000a0410000a041000080400700000002050053746576650800000003120000000000b0401e0000000000003f040300000002000000
 # ANSWER to request 7, a block: string 1 with one state property, string 2 set to string 3
 answer_block = 140000006c07000000010101000000010200000003000000
 # ANSWER to request 8, a biome: string 5

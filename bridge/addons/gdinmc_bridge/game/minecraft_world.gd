@@ -2,7 +2,8 @@ extends RefCounted
 
 ## What the Minecraft classes read in one game (ADR 0007). GDinMC's game autoload makes it once Minecraft welcomed the
 ## game and puts it in Minecraft._world, and takes it out when the game ends. Handles reach it only through there, so
-## no reference cycle is left at exit.
+## no reference cycle is left at exit. It keeps one handle per entity for the whole Play: a known uuid gets its old
+## handle back, so a player who respawns and a mob that comes back into range keep theirs.
 ## No class_name: only the Minecraft classes add global names to players' projects.
 
 const GameBlocks := preload("game_blocks.gd")
@@ -19,6 +20,24 @@ var day := 0
 var rain := 0.0
 var thunder := 0.0
 var dimension := &""
+## The last WORLD's tick, Minecraft's game time.
+var tick := 0
+## The last WORLD's flags, none yet.
+var flags := 0
+## The block whose min corner is the game's origin, in Minecraft's coordinates.
+var origin := Vector3i.ZERO
+## The Owner's facing at the start in quarter turns, 0 south, 1 west, 2 north, 3 east, which turns the game's axes.
+var turns := 0
+## The clock the handles glide on outside physics frames, in seconds, stepped each process frame.
+var process_clock := Time.get_ticks_usec() / 1000000.0
+## The clock the handles glide on in physics frames, in seconds, stepped by a physics tick each physics frame.
+var physics_clock := 0.0
+## The Owner's handle, once Minecraft sent it.
+var owner: MinecraftPlayer
+## The handles of the entities the Owner's client tracks, by network id.
+var _by_id: Dictionary[int, MinecraftEntity] = {}
+## Every handle of this Play, by uuid, also of the entities that left.
+var _by_uuid: Dictionary[String, MinecraftEntity] = {}
 
 ## Every text Minecraft sent, by index. Index 0 is the empty text, which Minecraft never sends.
 var _strings: Array[StringName] = [&""]
@@ -27,6 +46,14 @@ var _waiters: Dictionary[int, _Waiter] = {}
 var _next_request := 0
 ## Reused by every query, which the link copies only when the socket does not take it at once.
 var _query := PackedByteArray()
+## What get_entities and get_players give, read-only, made again only after an entity came or went.
+var _entities: Array[MinecraftEntity] = []
+var _players: Array[MinecraftPlayer] = []
+var _lists_stale := true
+## The signals of the messages that came since the last process frame, each a Signal and its argument, if any. They
+## are emitted on the frame, so the first tick's reach the scene's scripts once each _ready has connected them, and a
+## handler meets every entity of its tick.
+var _events: Array[Array] = []
 
 
 ## One query's wait for its answer.
@@ -41,7 +68,7 @@ func _init(game_connection: GameConnection, game_blocks: GameBlocks) -> void:
 		connection.connection_lost.connect(end)
 
 
-## Takes a message Minecraft sent about the world: STRINGS, WORLD or ANSWER.
+## Takes a message Minecraft sent about the world: STRINGS, WORLD, ENTITIES or ANSWER.
 func take(message: Dictionary) -> void:
 	match message[&"type"]:
 		GameProtocol.MessageType.STRINGS:
@@ -50,11 +77,17 @@ func take(message: Dictionary) -> void:
 				for text in message[&"texts"]:
 					_strings.append(StringName(text))
 		GameProtocol.MessageType.WORLD:
+			tick = message[&"tick"]
+			flags = message[&"flags"]
+			origin = message[&"origin"]
+			turns = message[&"turns"]
 			time_of_day = message[&"time_of_day"]
 			day = message[&"day"]
 			rain = message[&"rain"]
 			thunder = message[&"thunder"]
 			dimension = _text(message[&"dimension"])
+		GameProtocol.MessageType.ENTITIES:
+			_take_entities(message[&"bytes"])
 		GameProtocol.MessageType.ANSWER:
 			var waiter: _Waiter = _waiters.get(message[&"request"])
 			if waiter != null:
@@ -73,13 +106,173 @@ func ask(kind: GameProtocol.QueryKind, point: Vector3) -> Variant:
 	return await waiter.answered
 
 
-## Ends every query still waiting with null, as when the link ends or the game stops.
+## Every tracked entity's handle. The array is read-only.
+func entities() -> Array[MinecraftEntity]:
+	_refresh_lists()
+	return _entities
+
+
+## Every tracked player's handle. The array is read-only.
+func players() -> Array[MinecraftPlayer]:
+	_refresh_lists()
+	return _players
+
+
+## Steps the clock the handles read outside physics frames, and emits the signals of what came since the last frame.
+## GDinMC's game autoload calls it on each process frame, after the link's poll. Real time, as Minecraft's ticks are,
+## whatever the game's Engine.time_scale.
+func step() -> void:
+	process_clock = Time.get_ticks_usec() / 1000000.0
+	if _events.is_empty():
+		return
+	var events := _events
+	# Taken first, since a handler may read on and take more.
+	_events = []
+	for event in events:
+		var emitted: Signal = event[0]
+		if event.size() > 1:
+			emitted.emit(event[1])
+		else:
+			emitted.emit()
+
+
+## Steps the clock the handles read in physics frames by one physics tick. GDinMC's game autoload calls it on each.
+func step_physics() -> void:
+	physics_clock += 1.0 / Engine.physics_ticks_per_second
+
+
+## Ends every query still waiting with null, as when the link ends or the game stops, and drops the signals not yet
+## emitted.
 func end() -> void:
+	_events.clear()
 	var waiting := _waiters.values()
 	# Cleared first, since an ended wait runs its caller on, which may ask again.
 	_waiters.clear()
 	for waiter: _Waiter in waiting:
 		waiter.answered.emit(null)
+
+
+## Reads an ENTITIES message in place. The game's decoder checked its lengths.
+func _take_entities(bytes: PackedByteArray) -> void:
+	var at := GameProtocol.HEADER_BYTES + 4
+	for _i in bytes.decode_u32(GameProtocol.HEADER_BYTES):
+		var id := bytes.decode_s32(at)
+		var mask := bytes.decode_u32(at + 4)
+		at += 8
+		# Most entries of a tick only move, so they skip the other groups' checks.
+		if mask == GameProtocol.EntityGroup.MOVE:
+			var moved: MinecraftEntity = _by_id.get(id)
+			if moved != null:
+				moved._move(bytes, at, process_clock, physics_clock)
+			at += GameProtocol.MOVE_BYTES
+			continue
+		if mask == GameProtocol.EntityGroup.GONE:
+			_leave(id)
+			continue
+		var entity: MinecraftEntity
+		if mask & GameProtocol.EntityGroup.SPAWN:
+			entity = _enter(id, bytes, at)
+			at += GameProtocol.SPAWN_BYTES
+		else:
+			entity = _by_id.get(id)
+		var died := false
+		if mask & GameProtocol.EntityGroup.MOVE:
+			if entity != null:
+				entity._move(bytes, at, process_clock, physics_clock)
+			at += GameProtocol.MOVE_BYTES
+		if mask & GameProtocol.EntityGroup.STATE:
+			if entity != null:
+				var entity_flags := bytes.decode_u16(at)
+				var width := bytes.decode_float(at + 6)
+				died = entity._set_state(entity_flags, _text(bytes.decode_u32(at + 2)),
+						Vector3(width, bytes.decode_float(at + 10), width), bytes.decode_s32(at + 14))
+				if entity_flags & GameProtocol.EntityFlag.OWNER and entity is MinecraftPlayer:
+					owner = entity
+			at += GameProtocol.STATE_BYTES
+		if mask & GameProtocol.EntityGroup.LINKS:
+			var links_end := at + 9 + bytes[at + 8] * 4
+			if entity != null:
+				entity._set_links(bytes.decode_s32(at), bytes.decode_s32(at + 4), bytes.slice(at + 9, links_end).to_int32_array())
+			at = links_end
+		if mask & GameProtocol.EntityGroup.NAME:
+			var shown_end := at + 2 + bytes.decode_u16(at)
+			var custom_end := shown_end + 3 + bytes.decode_u16(shown_end + 1)
+			if entity != null:
+				var custom: Variant = bytes.slice(shown_end + 3, custom_end).get_string_from_utf8() if bytes[shown_end] else null
+				entity._set_name(bytes.slice(at + 2, shown_end).get_string_from_utf8(), custom)
+			at = custom_end
+		if mask & GameProtocol.EntityGroup.LIVING:
+			var living := entity as MinecraftLivingEntity
+			if living != null:
+				var drop := living._set_living(bytes.decode_float(at), bytes.decode_float(at + 4), bytes.decode_float(at + 8),
+						bytes.decode_s32(at + 12), bytes[at + 16])
+				if drop > 0.0:
+					_events.append([living.hurt, drop])
+			at += GameProtocol.LIVING_BYTES
+		if mask & GameProtocol.EntityGroup.PLAYER:
+			var name_end := at + 2 + bytes.decode_u16(at)
+			var player := entity as MinecraftPlayer
+			if player != null:
+				player._set_player(bytes.slice(at + 2, name_end).get_string_from_utf8(), _text(bytes.decode_u32(name_end)),
+						bytes[name_end + 4], bytes.decode_s32(name_end + 5), bytes.decode_float(name_end + 9),
+						bytes.decode_s32(name_end + 13), bytes.decode_float(name_end + 17), bytes[name_end + 21])
+			at = name_end + GameProtocol.PLAYER_BYTES
+		# After LIVING, so a killing blow's hurt comes before the death.
+		if died:
+			_events.append([entity.died])
+
+
+## The handle of the entity a SPAWN at [param at] brings under [param id]: its old one if its uuid was seen before,
+## else a new one of its kind's class.
+func _enter(id: int, bytes: PackedByteArray, at: int) -> MinecraftEntity:
+	var hex := bytes.slice(at, at + 16).hex_encode()
+	var uuid := "%s-%s-%s-%s-%s" % [hex.substr(0, 8), hex.substr(8, 4), hex.substr(12, 4), hex.substr(16, 4), hex.substr(20)]
+	var entity: MinecraftEntity = _by_uuid.get(uuid)
+	if entity == null:
+		match bytes[at + 16]:
+			GameProtocol.EntityKind.LIVING:
+				entity = MinecraftLivingEntity.new()
+			GameProtocol.EntityKind.PLAYER:
+				entity = MinecraftPlayer.new()
+			GameProtocol.EntityKind.ITEM:
+				entity = MinecraftItemEntity.new()
+			_:
+				entity = MinecraftEntity.new()
+		_by_uuid[uuid] = entity
+	elif entity.is_present:
+		# Still here under its old id, as a player who respawned before the old body went: it leaves, then comes.
+		_by_id.erase(entity._id)
+		_events.append([Minecraft.entity_exited, entity])
+	entity._enter(id, uuid, _text(bytes.decode_u32(at + 18)))
+	_by_id[id] = entity
+	_lists_stale = true
+	_events.append([Minecraft.entity_entered, entity])
+	return entity
+
+
+func _leave(id: int) -> void:
+	var entity: MinecraftEntity = _by_id.get(id)
+	if entity == null:
+		return
+	_by_id.erase(id)
+	entity._present = false
+	_lists_stale = true
+	_events.append([Minecraft.entity_exited, entity])
+
+
+func _refresh_lists() -> void:
+	if not _lists_stale:
+		return
+	_lists_stale = false
+	# New arrays, since a script may still hold the old ones.
+	_entities = []
+	_players = []
+	for entity: MinecraftEntity in _by_id.values():
+		_entities.append(entity)
+		if entity is MinecraftPlayer:
+			_players.append(entity)
+	_entities.make_read_only()
+	_players.make_read_only()
 
 
 func _answer_value(message: Dictionary) -> Variant:
