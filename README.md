@@ -291,13 +291,12 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts a game, and the
-run waits for the sample scene's 45 Game Objects. It watches the Spinner turn for five seconds. Each turn Minecraft draws must be
-close to the Spinner's newest transform. The run counts the gaps between two of the Spinner's transforms with two or more frames
-drawn in them and logs the count. Once there are three, the frames of at least one gap must show different turns. A slow machine
-draws too few frames for this to prove anything. The run then takes pictures of the turning sample from four views. `F8` in Focus
-stops the game and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it
-asks the editor to quit, checks that the screen reports a normal close, and closes the game.
+until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 46 Game Objects in each. In each
+game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
+classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. `F8` in Focus stops
+both games and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks
+the editor to quit, checks that the screen reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
@@ -313,7 +312,8 @@ payload through its codec. After them: the half-size picture at rest, the Focus 
 players' monitors, the allow list, the Watching sign in the HUD and in Focus, the server's lowered picture limits, and the picture's
 tiles on a second player's panel. Milestone 4's: pictures of every kind of Game Object from four views, the window's centre on
 a sphere, a hidden box, a half-transparent box, a sprite and a box with a ShaderMaterial, Minecraft's pause holding the game
-still, `F5` in Focus restarting the game, and leaving the world stopping it. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+still, `F5` in Focus restarting the game, and leaving the world stopping it. After them: the Spinner's turns drawn between its
+transforms, and each run instance's Spinner where its placement puts it. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.
