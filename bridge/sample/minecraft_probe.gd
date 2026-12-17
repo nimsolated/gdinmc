@@ -13,8 +13,6 @@ const PIG_UUID := "00000001-0000-0002-0000-000300000004"
 const ITEM_UUID := "00000005-0000-0006-0000-000700000008"
 ## The pig the run summons with 5 health, by [I;1,2,3,5].
 const HURT_PIG_UUID := "00000001-0000-0002-0000-000300000005"
-## HURT_PIG_UUID as saved data holds it.
-const HURT_PIG_UUID_INTS := PackedInt32Array([1, 2, 3, 5])
 ## The apples the run drops, by [I;1,2,3,6].
 const APPLES_UUID := "00000001-0000-0002-0000-000300000006"
 ## How far above an entity its marker floats.
@@ -226,7 +224,9 @@ func _read_saved_data(pig: MinecraftEntity) -> void:
 			await get_tree().create_timer(SAVED_DATA_RETRY_SECONDS).timeout
 	if data == null:
 		return
-	var whole: bool = data.get("Health") is float and data.get("UUID") is PackedInt32Array and data["UUID"] == HURT_PIG_UUID_INTS
+	# HURT_PIG_UUID as saved data holds it.
+	var uuid := PackedInt32Array([1, 2, 3, 5])
+	var whole: bool = data.get("Health") is float and data.get("UUID") is PackedInt32Array and data["UUID"] == uuid
 	_rise(_saved, 1.0 if whole else 0.0)
 	while pig.is_present:
 		_burst_ended = 0
