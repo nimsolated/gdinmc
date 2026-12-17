@@ -54,8 +54,8 @@ class GameMessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(4, "abc123"))));
-        assertEquals(new Hello(4, "abc123"), GameMessages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(5, "abc123"))));
+        assertEquals(new Hello(5, "abc123"), GameMessages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -339,9 +339,16 @@ class GameMessagesTest {
     @Test
     void worldMatchesTheExampleAndReusesABigEnoughBuffer() {
         ByteBuffer big = ByteBuffer.allocate(64);
-        ByteBuffer world = GameMessages.encodeWorld(big, 1234, 0, new int[] {10, -60, -5}, 2, 6000, 3, 0.5f, 0.25f, 4);
+        ByteBuffer world = GameMessages.encodeWorld(big, 1234, 0, 6000, 3, 0.5f, 0.25f, 4);
         assertSame(big, world);
         assertArrayEquals(examples.get("world"), bytes(world));
+    }
+
+    @Test
+    void placementMatchesTheExample() {
+        Placement placement = new Placement(10.25, -58.375, -4.5, 180f);
+        assertArrayEquals(examples.get("placement"),
+                bytes(GameMessages.encodePlacement(placement.corner(), placement.cellOrigin(), placement.turns())));
     }
 
     @Test

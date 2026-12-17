@@ -37,6 +37,8 @@ public final class BlockCells {
     }
 
     private final Placement placement;
+    /** Where the cells' corner sits in the game's space, so a box there can be compared with the regions. */
+    private final double[] cellOrigin;
     /** The cells holding a block, by position. {@link #probe} looks a position up without allocating. */
     private final Map<Cell, Cell> kept = new HashMap<>();
     /** The same cells in a list, so a sweep walks them without an iterator. */
@@ -46,7 +48,7 @@ public final class BlockCells {
     /** Per shape id, its boxes in its cell's space on the game's axes. */
     private final List<double[]> shapes = new ArrayList<>();
     private final double[] region = new double[6];
-    /** The game's regions as last taken, in the game's cells, and whether the next scan has yet to see them. */
+    /** The game's regions as last taken, in cells, and whether the next scan has yet to see them. */
     private int[] regions = new int[0];
     private int regionCount;
     private boolean regionsMoved;
@@ -63,13 +65,14 @@ public final class BlockCells {
     /** Cells read while their block could change shape by itself, x, y, z each, read again every scan until it cannot. */
     private int[] volatiles = new int[3 * 8];
     private int volatileCount;
-    /** Per change since the scan began: the game's cell x, y, z and its shape id or {@link GameMessages#NO_BLOCK}. */
+    /** Per change since the scan began: the cell x, y, z and its shape id or {@link GameMessages#NO_BLOCK}. */
     private int[] changes = new int[64];
     private int changeCount;
     private int scans;
 
     public BlockCells(Placement placement) {
         this.placement = placement;
+        cellOrigin = placement.cellOrigin();
     }
 
     /** Takes the game's latest regions, if new ones came since the last call. */
@@ -165,7 +168,7 @@ public final class BlockCells {
         return !cut;
     }
 
-    /** The changes the last scan found: the game's cell x, y, z then a shape id or {@link GameMessages#NO_BLOCK}, 4 ints each. */
+    /** The changes the last scan found: the cell x, y, z then a shape id or {@link GameMessages#NO_BLOCK}, 4 ints each. */
     public int[] changes() {
         return changes;
     }
@@ -184,7 +187,7 @@ public final class BlockCells {
         return keptList.size();
     }
 
-    /** How many cells the regions over the game's column x, z cover, a cell in two regions twice, as the cap counts. For the client run. */
+    /** How many cells the regions over the cell column x, z cover, a cell in two regions twice, as the cap counts. For the client run. */
     public long cellsOver(int x, int z) {
         long cells = 0;
         for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
@@ -200,11 +203,18 @@ public final class BlockCells {
      * Entity there gets a body where blocks are solid. Faces that meet count.
      */
     public boolean touches(double[] box) {
+        // In cells, as the regions are.
+        double minX = box[0] - cellOrigin[0];
+        double minY = box[1] - cellOrigin[1];
+        double minZ = box[2] - cellOrigin[2];
+        double maxX = box[3] - cellOrigin[0];
+        double maxY = box[4] - cellOrigin[1];
+        double maxZ = box[5] - cellOrigin[2];
         // shortcut: the regions as asked, not cut to MAX_BLOCK_CELLS, so past the cap a body can stand where no block is solid; test
         // the cut boxes if a game hits the cap.
         for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
-            if (box[0] <= regions[at + 3] && regions[at] <= box[3] && box[1] <= regions[at + 4] && regions[at + 1] <= box[4]
-                    && box[2] <= regions[at + 5] && regions[at + 2] <= box[5]) {
+            if (minX <= regions[at + 3] && regions[at] <= maxX && minY <= regions[at + 4] && regions[at + 1] <= maxY
+                    && minZ <= regions[at + 5] && regions[at + 2] <= maxZ) {
                 return true;
             }
         }
@@ -225,7 +235,7 @@ public final class BlockCells {
             for (int i = 0; i < 6; i++) {
                 region[i] = regions[at + i];
             }
-            placement.boxToWorld(region);
+            placement.cellsToWorld(region);
             int box = r * 6;
             for (int i = 0; i < 6; i++) {
                 boxes[box + i] = (int) region[i];
@@ -411,7 +421,7 @@ public final class BlockCells {
             changes = Arrays.copyOf(changes, changes.length * 2);
         }
         int at = changeCount * GameMessages.CELL_INTS;
-        placement.blockToGame(cell.x, cell.y, cell.z, changes, at);
+        placement.blockToCell(cell.x, cell.y, cell.z, changes, at);
         changes[at + 3] = shapeId;
         changeCount++;
     }

@@ -1,43 +1,65 @@
 package io.github.nimsolated.gdinmc.game;
 
+import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
+
 /**
- * Where the game's space sits in the world, fixed at the game's start, and the map between the two. The game's origin is the
- * corner of a block, its +Y is the world's up, and its forward, -Z, is a facing rounded to a quarter turn. One game unit is one
+ * Where the game's space sits in the world, fixed at the game's start, and the maps between the two. The game's origin can be
+ * anywhere in a block, its +Y is the world's up, and its forward, -Z, is a facing rounded to a quarter turn. One game unit is one
  * block.
+ *
+ * <p>Minecraft's blocks reach the game as whole cells, counted on the game's axes from the corner of the block that holds the
+ * origin. That corner sits at {@link #cellOrigin} in the game's space, so a cell's corner there is the cell plus that point.
  */
 public final class Placement {
 
     private final double originX;
     private final double originY;
     private final double originZ;
+    /** The corner of the block that holds the origin, which the cells count from. */
+    private final int cornerX;
+    private final int cornerY;
+    private final int cornerZ;
+    /** That corner in the game's space. */
+    private final double cellOriginX;
+    private final double cellOriginY;
+    private final double cellOriginZ;
     private final int turns;
     private final int cos;
     private final int sin;
 
     /**
-     * The origin in the block at {@code y}'s level under the spot {@code distance} blocks from {@code x}, {@code z} along
-     * {@code yaw}, facing {@code yaw}: where the Editor Monitor floats, on the Owner's floor.
+     * The origin at the centre of the Editor Monitor's panel where it floats {@code distance} blocks from the eyes along {@code yaw},
+     * as {@link MonitorPanel#floating} puts it, facing {@code yaw}.
      */
-    public static Placement ahead(double x, double y, double z, double yaw, double distance) {
-        double radians = Math.toRadians(yaw);
-        return new Placement(x - Math.sin(radians) * distance, y, z + Math.cos(radians) * distance, (float) yaw);
+    public static Placement ahead(double eyeX, double eyeY, double eyeZ, double yaw, double distance) {
+        // A panel's size does not move its centre.
+        MonitorPanel panel = MonitorPanel.floating(eyeX, eyeY, eyeZ, yaw, distance, 0, 0);
+        return new Placement(panel.centreX(), panel.centreY(), panel.centreZ(), (float) yaw);
     }
 
-    /** The origin in the block at x, y, z. {@code yaw} is Minecraft's: 0 faces south (+Z), 90 west, 180 north, 270 east. */
+    /** The origin at x, y, z. {@code yaw} is Minecraft's: 0 faces south (+Z), 90 west, 180 north, 270 east. */
     public Placement(double x, double y, double z, float yaw) {
-        originX = Math.floor(x);
-        originY = Math.floor(y);
-        originZ = Math.floor(z);
+        originX = x;
+        originY = y;
+        originZ = z;
+        cornerX = (int) Math.floor(x);
+        cornerY = (int) Math.floor(y);
+        cornerZ = (int) Math.floor(z);
         turns = (int) Math.floor(yaw / 90f + 0.5f) & 3;
         // Facing north, the game's -Z is already the world's, so the game turns by none; each facing on turns it a quarter more.
         int rotation = (2 - turns) & 3;
         cos = rotation == 0 ? 1 : rotation == 2 ? -1 : 0;
         sin = rotation == 1 ? 1 : rotation == 3 ? -1 : 0;
+        double[] corner = {cornerX, cornerY, cornerZ};
+        toGame(corner);
+        cellOriginX = corner[0];
+        cellOriginY = corner[1];
+        cellOriginZ = corner[2];
     }
 
     /**
      * This placement moved {@code blocks} along the game's +X, the Owner's right as they faced at the start, with the same facing. A
-     * whole number of blocks keeps the origin on a block corner, so blocks still map onto whole cells.
+     * whole number of blocks keeps the origin where it was in its block, so the cells sit where they did in the game's space.
      */
     public Placement movedRight(int blocks) {
         return new Placement(originX + cos * blocks, originY, originZ - sin * blocks, turns * 90f);
@@ -46,6 +68,16 @@ public final class Placement {
     /** The Owner's facing in quarter turns: 0 south, 1 west, 2 north, 3 east. */
     public int turns() {
         return turns;
+    }
+
+    /** The world's block corner x, y, z the cells count from. */
+    public int[] corner() {
+        return new int[] {cornerX, cornerY, cornerZ};
+    }
+
+    /** Where the block corner the cells count from sits in the game's space, x, y, z, each between -1 and 1. */
+    public double[] cellOrigin() {
+        return new double[] {cellOriginX, cellOriginY, cellOriginZ};
     }
 
     /** Turns a game point x, y, z into the world's, in place. */
@@ -96,16 +128,20 @@ public final class Placement {
         box[4] -= originY;
     }
 
-    /**
-     * Turns the world's block x, y, z into the game's cell that covers the same space, its min corner written to {@code cell} from
-     * {@code at}. The origin is a block corner, so blocks map onto whole cells.
-     */
-    public void blockToGame(int x, int y, int z, int[] cell, int at) {
+    /** Turns a box of whole cells, min x, y, z then max x, y, z, into the world's blocks it covers, in place. */
+    public void cellsToWorld(double[] box) {
+        turn(box, 0, 0, 0, -sin, cornerX, cornerZ);
+        box[1] += cornerY;
+        box[4] += cornerY;
+    }
+
+    /** Turns the world's block x, y, z into the cell that covers the same space, its min corner written to {@code cell} from {@code at}. */
+    public void blockToCell(int x, int y, int z, int[] cell, int at) {
         // Block centres, doubled to stay whole, turn onto cell centres.
-        int dx = 2 * (x - (int) originX) + 1;
-        int dz = 2 * (z - (int) originZ) + 1;
+        int dx = 2 * (x - cornerX) + 1;
+        int dz = 2 * (z - cornerZ) + 1;
         cell[at] = Math.floorDiv(cos * dx - sin * dz, 2);
-        cell[at + 1] = y - (int) originY;
+        cell[at + 1] = y - cornerY;
         cell[at + 2] = Math.floorDiv(sin * dx + cos * dz, 2);
     }
 

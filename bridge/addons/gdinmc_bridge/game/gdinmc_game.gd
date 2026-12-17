@@ -72,6 +72,11 @@ func _on_message(message: Dictionary) -> void:
 				# node's _process, so they run on while the game pauses its own tree.
 				get_tree().process_frame.connect(world.step)
 				get_tree().physics_frame.connect(world.step_physics)
+		GameProtocol.MessageType.PLACEMENT:
+			# Both read where the game sits: the blocks for their cells, the world for Minecraft's coordinates.
+			if Minecraft._world != null:
+				Minecraft._world.take(message)
+				_blocks.take(message)
 		GameProtocol.MessageType.STRINGS, GameProtocol.MessageType.WORLD, GameProtocol.MessageType.ENTITIES, \
 				GameProtocol.MessageType.ANSWER:
 			if Minecraft._world != null:

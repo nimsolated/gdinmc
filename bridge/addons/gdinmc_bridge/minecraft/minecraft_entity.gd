@@ -260,17 +260,19 @@ static func _direction(yaw: float, pitch: float) -> Vector3:
 	return Vector3(c * x - s * z, -sin(p), s * x + c * z)
 
 
-## Minecraft's own coordinates of [param point] in the game's space, through the placement the last WORLD gave.
+## Minecraft's own coordinates of [param point] in the game's space, through the placement Minecraft sent.
 static func _to_minecraft(point: Vector3) -> Vector3:
 	var world := Minecraft._world
 	if world == null:
 		return point
 	var c: int = _COS[world.turns & 3]
 	var s: int = _SIN[world.turns & 3]
-	# In 64-bit floats until the end, so a point far from the world's centre loses only what a Vector3 cannot hold.
-	var x: float = world.origin.x + c * point.x + s * point.z
-	var z: float = world.origin.z - s * point.x + c * point.z
-	return Vector3(x, world.origin.y + point.y, z)
+	# From the whole block corner, in 64-bit floats until the end, so a point far from the world's centre loses only what a
+	# Vector3 cannot hold.
+	var from_corner := point - world.cell_origin
+	var x: float = world.corner.x + c * from_corner.x + s * from_corner.z
+	var z: float = world.corner.z - s * from_corner.x + c * from_corner.z
+	return Vector3(x, world.corner.y + from_corner.y, z)
 
 
 ## The tracked entity with network id [param id], or null.

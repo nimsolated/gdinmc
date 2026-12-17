@@ -179,14 +179,25 @@ func test_world_matches_the_example() -> void:
 		&"type": GameProtocol.MessageType.WORLD,
 		&"tick": 1234,
 		&"flags": 0,
-		&"origin": Vector3i(10, -60, -5),
-		&"turns": 2,
 		&"time_of_day": 6000,
 		&"day": 3,
 		&"rain": 0.5,
 		&"thunder": 0.25,
 		&"dimension": 4,
 	})
+
+
+func test_placement_matches_the_example_and_a_cut_one_is_dropped() -> void:
+	var placement: PackedByteArray = _examples["placement"]
+	assert_dict(GameProtocol.decode(placement)).is_equal({
+		&"type": GameProtocol.MessageType.PLACEMENT,
+		&"corner": Vector3i(10, -59, -5),
+		&"cell_origin": Vector3(-0.25, -0.625, -0.5),
+		&"turns": 2,
+	})
+	var cut := placement.slice(0, placement.size() - 1)
+	cut.encode_u32(0, cut.size() - 4)
+	assert_dict(GameProtocol.decode(cut)).is_empty()
 
 
 func test_entities_match_the_example_and_come_whole_for_the_world_to_read() -> void:

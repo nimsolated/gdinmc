@@ -35,8 +35,6 @@ final class GameWorld implements Queries.Reader {
 
     private final GameLink.Game game;
     private final Placement placement;
-    /** The placement's origin block, so the game can work out Minecraft's own coordinates. */
-    private final int[] origin = new int[3];
     private final StringTable strings = new StringTable();
     /** The game's blocks, whose regions tell which entities are near. */
     private final BlockCells cells;
@@ -55,11 +53,6 @@ final class GameWorld implements Queries.Reader {
         this.placement = placement;
         this.cells = cells;
         entities = new EntityStates(placement);
-        double[] corner = new double[3];
-        placement.toWorld(corner);
-        for (int i = 0; i < 3; i++) {
-            origin[i] = (int) corner[i];
-        }
     }
 
     void tick(ClientLevel level) {
@@ -85,9 +78,8 @@ final class GameWorld implements Queries.Reader {
         }
         long dayTime = level.getDayTime();
         int flags = ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0;
-        worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, origin, placement.turns(),
-                (int) Math.floorMod(dayTime, TICKS_PER_DAY), (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1),
-                level.getThunderLevel(1), dimension);
+        worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, (int) Math.floorMod(dayTime, TICKS_PER_DAY),
+                (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1), level.getThunderLevel(1), dimension);
         game.send(worldMessage);
     }
 

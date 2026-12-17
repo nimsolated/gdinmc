@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 4
+const GAME_PROTOCOL_VERSION := 5
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
@@ -31,7 +31,10 @@ const SAVED_DATA_QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 4
 ## The deepest value tree, counting the root and every array and dictionary in it as a level, as the mod's ValueTree.
 const MAX_TREE_DEPTH := 64
 ## Every WORLD has this size.
-const WORLD_MESSAGE_BYTES := HEADER_BYTES + 38
+const WORLD_MESSAGE_BYTES := HEADER_BYTES + 25
+## Every PLACEMENT has this size: the block corner the cells count from as i32, that corner in the game's space as
+## f32, and the quarter turns.
+const PLACEMENT_MESSAGE_BYTES := HEADER_BYTES + 3 * 4 + 3 * 4 + 1
 ## ENTITIES' SPAWN: uuid, kind, body class and type.
 const SPAWN_BYTES := 16 + 1 + 1 + 4
 ## ENTITIES' MOVE: position, velocity, yaw, pitch and head yaw.
@@ -79,6 +82,7 @@ enum MessageType {
 	WORLD = 106,
 	ENTITIES = 107,
 	ANSWER = 108,
+	PLACEMENT = 109,
 }
 
 ## ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order, and GONE comes alone.
@@ -420,7 +424,9 @@ static func write_saved_data_query(bytes: PackedByteArray, request: int, id: int
 ## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
 ## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes. STRINGS has [code]&"first"[/code], the index of
-## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. ENTITIES has
+## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. PLACEMENT has
+## [code]&"corner"[/code], the block corner the cells count from in Minecraft's coordinates, [code]&"cell_origin"[/code],
+## where that corner sits in the game's space, and [code]&"turns"[/code], the Owner's facing. ENTITIES has
 ## [code]&"bytes"[/code], the whole message, checked here and read in place by the Minecraft world. ANSWER has
 ## [code]&"request"[/code], [code]&"kind"[/code] and [code]&"found"[/code], and when found a block's [code]&"id"[/code]
 ## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], [code]&"block"[/code]
@@ -456,13 +462,20 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				&"type": type,
 				&"tick": message.decode_u32(5),
 				&"flags": message[9],
-				&"origin": Vector3i(message.decode_s32(10), message.decode_s32(14), message.decode_s32(18)),
-				&"turns": message[22],
-				&"time_of_day": message.decode_s32(23),
-				&"day": message.decode_s32(27),
-				&"rain": message.decode_float(31),
-				&"thunder": message.decode_float(35),
-				&"dimension": message.decode_u32(39),
+				&"time_of_day": message.decode_s32(10),
+				&"day": message.decode_s32(14),
+				&"rain": message.decode_float(18),
+				&"thunder": message.decode_float(22),
+				&"dimension": message.decode_u32(26),
+			}
+		MessageType.PLACEMENT:
+			if message.size() != PLACEMENT_MESSAGE_BYTES:
+				return {}
+			return {
+				&"type": type,
+				&"corner": Vector3i(message.decode_s32(5), message.decode_s32(9), message.decode_s32(13)),
+				&"cell_origin": Vector3(message.decode_float(17), message.decode_float(21), message.decode_float(25)),
+				&"turns": message[29],
 			}
 		MessageType.ENTITIES:
 			return _decode_entities(message)

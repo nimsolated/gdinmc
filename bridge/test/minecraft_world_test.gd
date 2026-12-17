@@ -268,15 +268,15 @@ func test_a_jump_past_eight_blocks_snaps() -> void:
 
 
 func test_directions_and_minecraft_s_coordinates_follow_the_placement_for_each_facing() -> void:
-	# The example's origin block is (10, -60, -5).
-	_feed("world")
+	# The example's cells count from the block corner (10, -59, -5), which sits at (-0.25, -0.625, -0.5) in the game.
+	_feed("placement")
 	# By the Owner's facing at the start: south, west, north, east. The game's -Z is that facing and its +X the Owner's
 	# right. Minecraft's yaw 0 looks south, +Z, and 90 looks west, -X.
 	var south: Array[Vector3] = [Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)]
 	var west: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1)]
-	# The game's (1, 2, -3): one block right of the origin and three ahead.
-	var in_minecraft: Array[Vector3] = [Vector3(9, -58, -2), Vector3(7, -58, -6), Vector3(11, -58, -8),
-			Vector3(13, -58, -4)]
+	# The game's (1, 2, -3), which is (1.25, 2.625, -2.5) from that corner, turned and added to it.
+	var in_minecraft: Array[Vector3] = [Vector3(8.75, -56.375, -2.5), Vector3(7.5, -56.375, -6.25),
+			Vector3(11.25, -56.375, -7.5), Vector3(12.5, -56.375, -3.75)]
 	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3(1, 2, -3), Vector3.ZERO,
 			Vector3(0, 0, 90)))])
 	var pig := Minecraft.get_entity(_uuid(1))

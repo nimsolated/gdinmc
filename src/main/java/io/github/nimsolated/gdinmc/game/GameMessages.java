@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 4;
+    public static final int GAME_PROTOCOL_VERSION = 5;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -43,6 +43,7 @@ public final class GameMessages {
     public static final byte WORLD = 106;
     public static final byte ENTITIES = 107;
     public static final byte ANSWER = 108;
+    public static final byte PLACEMENT = 109;
 
     // ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order. GONE comes alone.
     public static final int SPAWN = 1;
@@ -126,7 +127,8 @@ public final class GameMessages {
     private static final int QUERY_BYTES = 4 + 1 + 3 * Float.BYTES;
     private static final int SAVED_DATA_QUERY_BYTES = 4 + 1 + 4;
     private static final int[] NO_VALUES = {};
-    private static final int WORLD_BYTES = 4 + 1 + 3 * 4 + 1 + 4 + 4 + 4 + 4 + 4;
+    private static final int WORLD_BYTES = 4 + 1 + 4 + 4 + 4 + 4 + 4;
+    private static final int PLACEMENT_BYTES = 3 * 4 + 3 * Float.BYTES + 1;
 
     /** A region is min x, y, z then max x, y, z in whole cells, the max past the last cell. */
     public static final int REGION_INTS = 6;
@@ -479,14 +481,23 @@ public final class GameMessages {
         return Arrays.copyOf(utf8, end);
     }
 
+    /** A WORLD message, written into {@code reuse} when it is big enough. The dimension is a string index. */
+    public static ByteBuffer encodeWorld(ByteBuffer reuse, int tick, int flags, int timeOfDay, int day, float rain, float thunder,
+            int dimension) {
+        return message(reuse, WORLD, WORLD_BYTES).putInt(tick).put((byte) flags).putInt(timeOfDay).putInt(day).putFloat(rain)
+                .putFloat(thunder).putInt(dimension).flip();
+    }
+
     /**
-     * A WORLD message, written into {@code reuse} when it is big enough. The origin is the placement's block x, y, z and the turns
-     * its quarter turns; the dimension is a string index.
+     * A PLACEMENT message, which the game gets before any block: the world's block corner x, y, z its cells count from, where that
+     * corner sits in the game's space, and the Owner's facing in quarter turns.
      */
-    public static ByteBuffer encodeWorld(ByteBuffer reuse, int tick, int flags, int[] origin, int turns, int timeOfDay, int day,
-            float rain, float thunder, int dimension) {
-        return message(reuse, WORLD, WORLD_BYTES).putInt(tick).put((byte) flags).putInt(origin[0]).putInt(origin[1]).putInt(origin[2])
-                .put((byte) turns).putInt(timeOfDay).putInt(day).putFloat(rain).putFloat(thunder).putInt(dimension).flip();
+    public static ByteBuffer encodePlacement(int[] corner, double[] cellOrigin, int turns) {
+        ByteBuffer message = message(PLACEMENT, PLACEMENT_BYTES).putInt(corner[0]).putInt(corner[1]).putInt(corner[2]);
+        for (double value : cellOrigin) {
+            message.putFloat((float) value);
+        }
+        return message.put((byte) turns).flip();
     }
 
     /**

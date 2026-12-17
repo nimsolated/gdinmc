@@ -3,7 +3,9 @@ extends StaticBody3D
 ## Minecraft's blocks in the game, and the Owner's body (ADR 0006). This sends the regions round the
 ## game's moving bodies and soft bodies and along its rays, shape casts, spring arms and the paths scripts ask for,
 ## Minecraft sends the blocks in them as cells, and each cell becomes a static body
-## made through the PhysicsServer3D on layer 32. A ray or a slide that hits a block reports this node,
+## made through the PhysicsServer3D on layer 32. The cells count from the block corner that PLACEMENT, which comes
+## before any block, puts in the game's space, so they line up with Minecraft's blocks wherever the game's origin is.
+## A ray or a slide that hits a block reports this node,
 ## and one that hits the Owner reports its child, so get_collider() is never null. The child is the Owner's
 ## handle's body, and Minecraft.get_entity_from leads from it to the handle. Owns every RID it
 ## makes and frees them all when it leaves the tree. Starts after WELCOME.
@@ -25,6 +27,8 @@ const PATH_KEPT_USEC := 1000000
 
 var _connection: GameConnection
 var _space: RID
+## Where the cells' corner sits in the game's space: cell (0, 0, 0) spans from it to it plus one.
+var _cell_origin := Vector3.ZERO
 ## Per shape id from Minecraft, its boxes: a box shape shared by size, then the box's place in the cell.
 var _shapes: Dictionary[int, Array] = {}
 var _box_shapes: Dictionary[Vector3, RID] = {}
@@ -100,9 +104,11 @@ func _exit_tree() -> void:
 	_owner_present = false
 
 
-## Takes a message Minecraft sent about blocks or the Owner.
+## Takes a message Minecraft sent about the placement, blocks or the Owner.
 func take(message: Dictionary) -> void:
 	match message[&"type"]:
+		GameProtocol.MessageType.PLACEMENT:
+			_cell_origin = message[&"cell_origin"]
 		GameProtocol.MessageType.BLOCK_SHAPES:
 			var shapes: Dictionary[int, PackedFloat32Array] = message[&"shapes"]
 			for id in shapes:
@@ -123,9 +129,10 @@ func tie_owner(handle: MinecraftEntity) -> void:
 ## Wakes the rigid bodies and soft bodies asleep in a region that touches [param box], round a Minecraft Entity's body
 ## that came, moved, changed size or goes.
 func wake_round(box: AABB) -> void:
+	var in_cells := _in_cells(box)
 	for r in _sent_region_count:
 		var sleeper := _sleeper(r)
-		if sleeper != null and _sent_region(r).intersects(box):
+		if sleeper != null and _sent_region(r).intersects(in_cells):
 			_wake_up(sleeper)
 
 
@@ -194,7 +201,7 @@ func _poll() -> void:
 		if (node is RigidBody3D or node is CharacterBody3D) and (node as CollisionObject3D).collision_mask != 0:
 			var velocity: Vector3 = (node as RigidBody3D).linear_velocity if node is RigidBody3D \
 					else (node as CharacterBody3D).velocity
-			var region := BlockRegions.region(_bounds(node as CollisionObject3D), velocity.length())
+			var region := BlockRegions.region(_in_cells(_bounds(node as CollisionObject3D)), velocity.length())
 			_write_region(count, region, node.get_instance_id())
 			count += 1
 		elif node is SoftBody3D and (node as SoftBody3D).collision_mask != 0 and _simulates(node as SoftBody3D):
@@ -205,7 +212,7 @@ func _poll() -> void:
 			var last: Vector3 = _soft_centres.get(id, centre)
 			_soft_centres[id] = centre
 			var speed := centre.distance_to(last) * SceneTracker.STATE_POLLS_PER_SECOND
-			_write_region(count, BlockRegions.region(bounds, speed), id)
+			_write_region(count, BlockRegions.region(_in_cells(bounds), speed), id)
 			count += 1
 	# After every body's, so past the cell cap a ray loses its blocks before a body does.
 	for id in _masked:
@@ -260,6 +267,8 @@ func _write_region(index: int, region: AABB, node_id: int) -> void:
 
 ## Writes the regions along a path from region [param count] on, and returns the count after them.
 func _write_path(count: int, from: Vector3, to: Vector3, radius: float, node_id: int) -> int:
+	from -= _cell_origin
+	to -= _cell_origin
 	for piece in BlockRegions.pieces(from, to):
 		_write_region(count, BlockRegions.along(from, to, radius, piece), node_id)
 		count += 1
@@ -345,7 +354,8 @@ func _set_cell(cell: Vector3i, shape_id: int) -> void:
 	else:
 		body = _pool.pop_back() if not _pool.is_empty() else _new_body(PhysicsServer3D.BODY_MODE_STATIC, self)
 		_cells[cell] = body
-		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis.IDENTITY, Vector3(cell)))
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM,
+				Transform3D(Basis.IDENTITY, Vector3(cell) + _cell_origin))
 		PhysicsServer3D.body_set_space(body, _space)
 	for at in range(0, parts.size(), 2):
 		PhysicsServer3D.body_add_shape(body, parts[at], parts[at + 1])
@@ -381,6 +391,11 @@ static func _wake_up(sleeper: Node) -> void:
 	else:
 		# Any impulse wakes a Jolt soft body, whose sleep the script API does not reach. GodotPhysics3D's never sleep.
 		(sleeper as SoftBody3D).apply_central_impulse(Vector3.ZERO)
+
+
+## [param box] in the game's space moved into cells, as the regions are.
+func _in_cells(box: AABB) -> AABB:
+	return AABB(box.position - _cell_origin, box.size)
 
 
 ## Region [param r] of the last BLOCK_REGIONS sent, in cells.

@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 
 class QueriesTest {
 
-    /** Facing north, the game's axes are the world's, from the origin block (10, -60, -5). */
+    /** Facing north, the game's axes are the world's, from the origin (10.5, -60, -4.2). */
     private static final Placement PLACEMENT = new Placement(10.5, -60, -4.2, 180f);
     /** A "not found" ANSWER: header, request, kind and the found byte. */
     private static final int NOT_FOUND_BYTES = 5 + 4 + 1 + 1;
@@ -31,7 +31,8 @@ class QueriesTest {
             values[2] = 3;
             return 3;
         }, PLACEMENT, ByteBuffer.allocate(0));
-        assertEquals(List.of("1 at 11, -62, -5"), reads);
+        // The point is the world's (12, -62, -3.95).
+        assertEquals(List.of("1 at 12, -62, -4"), reads);
         assertArrayEquals(answer(7, GameMessages.QUERY_BLOCK, new int[] {1, 2, 3}, 3), bytes(answers.flip()));
         assertEquals(0, queries.answer((kind, x, y, z, values) -> 1, PLACEMENT, ByteBuffer.allocate(0)).position(),
                 "nothing waits once answered");

@@ -4,6 +4,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
@@ -218,10 +219,11 @@ public final class GamePlay {
             playingOn = session;
             LocalPlayer player = minecraft.player;
             dimension = player.level().dimension();
-            // Fixed at Play, so the game's objects stay put while the Owner walks among them. Under where the monitor floats, or would
-            // float if it were out, so the scene starts where its editor was.
+            // Fixed at Play, so the game's objects stay put while the Owner walks among them. At the centre of the monitor's panel at
+            // rest, or where it would float if it were out, so the scene starts where its editor was.
             double yaw = EditorMonitor.isOut() ? EditorMonitor.anchorYaw() : player.getYRot();
-            placement = Placement.ahead(player.getX(), player.getY(), player.getZ(), yaw, ClientConfig.MONITOR_DISTANCE.get());
+            Vec3 eyes = player.getEyePosition();
+            placement = Placement.ahead(eyes.x, eyes.y, eyes.z, yaw, ClientConfig.MONITOR_DISTANCE.get());
             paused = false;
             hidesMonitor = EditorMonitor.isOut();
             // Also Focus, whose screen is an EditorScreen.
@@ -234,6 +236,8 @@ public final class GamePlay {
             session.gameSuspend(true);
         }
         Placement at = placement.movedRight(GAME_SPACING * slot);
+        // First of all, so the game knows where its cells sit before any block comes.
+        game.send(GameMessages.encodePlacement(at.corner(), at.cellOrigin(), at.turns()));
         GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
         GAMES[slot] = new GameBlocks(game, at, objects);
         WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
