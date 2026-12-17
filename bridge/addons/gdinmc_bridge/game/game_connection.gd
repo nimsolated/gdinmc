@@ -105,6 +105,11 @@ func backlogged() -> bool:
 	return _queued_bytes > BACKLOG_BYTES
 
 
+## Whether the link has ended, lost or closed.
+func is_lost() -> bool:
+	return _lost
+
+
 func close() -> void:
 	_lost = true
 	_outgoing.clear()

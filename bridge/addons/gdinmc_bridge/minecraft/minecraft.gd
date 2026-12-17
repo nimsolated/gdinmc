@@ -12,6 +12,7 @@ extends Object
 ## game run from plain Godot or in an exported game, a function that gives an object gives null, a function that gives
 ## a list gives a new empty one, the world's values are 0 or empty, and the signals never fire. Nothing logs an error.
 
+const _GameProtocol := preload("../game/game_protocol.gd")
 const _MinecraftWorld := preload("../game/minecraft_world.gd")
 
 
@@ -81,49 +82,55 @@ static func get_entity_from(collider: Object) -> MinecraftEntity:
 
 ## The time of day in ticks, from 0 to 23999. 0 is sunrise and 6000 noon.
 static func get_time_of_day() -> int:
-	return 0
+	return _world.time_of_day if _world != null else 0
 
 
 ## The day, counted from 0.
 static func get_day() -> int:
-	return 0
+	return _world.day if _world != null else 0
 
 
 ## How hard it rains, from 0 to 1.
 static func get_rain() -> float:
-	return 0.0
+	return _world.rain if _world != null else 0.0
 
 
 ## How hard it thunders, from 0 to 1.
 static func get_thunder() -> float:
-	return 0.0
+	return _world.thunder if _world != null else 0.0
 
 
 ## The Owner's dimension, such as [code]&"minecraft:overworld"[/code].
 static func get_dimension() -> StringName:
-	return &""
+	return _world.dimension if _world != null else &""
 
 
 ## The block at [param point] in the game's world, one tick later, so call it with [code]await[/code]. Gives
 ## [code]{id, state}[/code]: the block's id, such as [code]&"minecraft:oak_stairs"[/code], and a Dictionary of its state's
-## properties, such as [code]{&"facing": &"east"}[/code]. Null where no chunk is loaded.
-@warning_ignore("unused_parameter")
+## properties, such as [code]{&"facing": &"east"}[/code]. Null where no chunk is loaded, above and below the world, and
+## when the game stops first.
 static func get_block(point: Vector3) -> Variant:
-	return null
+	if _world == null:
+		return null
+	return await _world.ask(_GameProtocol.QueryKind.BLOCK, point)
 
 
 ## The id of the biome at [param point] in the game's world, such as [code]&"minecraft:plains"[/code], one tick later,
-## so call it with [code]await[/code]. Null where no chunk is loaded.
-@warning_ignore("unused_parameter")
+## so call it with [code]await[/code]. Null where no chunk is loaded, above and below the world, and when the game
+## stops first.
 static func get_biome(point: Vector3) -> Variant:
-	return null
+	if _world == null:
+		return null
+	return await _world.ask(_GameProtocol.QueryKind.BIOME, point)
 
 
 ## The light at [param point] in the game's world, one tick later, so call it with [code]await[/code]. Gives
-## [code]{block, sky}[/code], block light and sky light from 0 to 15. Null where no chunk is loaded.
-@warning_ignore("unused_parameter")
+## [code]{block, sky}[/code], block light and sky light from 0 to 15. Null where no chunk is loaded, above and below
+## the world, and when the game stops first.
 static func get_light(point: Vector3) -> Variant:
-	return null
+	if _world == null:
+		return null
+	return await _world.ask(_GameProtocol.QueryKind.LIGHT, point)
 
 
 ## Makes Minecraft's blocks solid along the path from [param from] to [param to] in the game's world, for a second after

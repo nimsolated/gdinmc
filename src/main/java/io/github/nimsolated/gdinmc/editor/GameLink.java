@@ -4,6 +4,7 @@ import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.io.EOFException;
@@ -228,6 +229,7 @@ public final class GameLink implements AutoCloseable {
         ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         // Grows to the largest message and stays, so the game's every-frame TRANSFORMS read into it without allocating.
         ByteBuffer payload = ByteBuffer.allocate(0);
+        boolean refusedQueries = false;
         String reason;
         try {
             while (true) {
@@ -248,6 +250,16 @@ public final class GameLink implements AutoCloseable {
                     started.inbox.addPoints(payload);
                 } else if (type == GameMessages.BLOCK_REGIONS) {
                     started.regions.add(payload);
+                } else if (type == GameMessages.QUERY) {
+                    ByteBuffer refusal = started.queries.add(payload);
+                    if (refusal != null) {
+                        started.send(refusal);
+                        if (!refusedQueries) {
+                            refusedQueries = true;
+                            LOGGER.warn("The game asked more than {} queries in one tick, so those past them are answered null",
+                                    Queries.MAX_WAITING);
+                        }
+                    }
                 } else {
                     started.inbox.add(GameMessages.decode(type, payload));
                 }
@@ -278,6 +290,7 @@ public final class GameLink implements AutoCloseable {
         private final SocketChannel channel;
         private final GameObjects.Inbox inbox = new GameObjects.Inbox();
         private final BlockCells.Regions regions = new BlockCells.Regions();
+        private final Queries queries = new Queries();
         /** What {@link #send} queued since the writer last took it, in order. It and the writer's buffer swap, so neither is made anew. */
         private ByteBuffer pending = ByteBuffer.allocate(1 << 16);
         private final AtomicLong waiting = new AtomicLong();
@@ -294,6 +307,11 @@ public final class GameLink implements AutoCloseable {
         /** The regions the game asks for blocks in, for the client tick. */
         public BlockCells.Regions regions() {
             return regions;
+        }
+
+        /** The block, biome and light queries the game asked, for the client tick to answer. */
+        public Queries queries() {
+            return queries;
         }
 
         /**

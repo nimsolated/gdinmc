@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 3
+const GAME_PROTOCOL_VERSION := 4
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
@@ -24,6 +24,10 @@ const CELL_BYTES := 4 * 4
 const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 9 * 4
 ## BODY's flag for a RigidBody3D that is not frozen: the Owner's body leads into it, so the Owner pushes it.
 const MOVING_RIGID_BODY := 1
+## Every QUERY about a point has this size: its request, its kind, then x, y, z as f32.
+const QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 3 * 4
+## Every WORLD has this size.
+const WORLD_MESSAGE_BYTES := HEADER_BYTES + 38
 
 enum MessageType {
 	HELLO = 1,
@@ -38,10 +42,21 @@ enum MessageType {
 	BLOCK_REGIONS = 10,
 	BODY = 11,
 	POINTS = 12,
+	QUERY = 13,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
 	OWNER = 104,
+	STRINGS = 105,
+	WORLD = 106,
+	ANSWER = 108,
+}
+
+## What a QUERY asks about a point in the game's space, and what its ANSWER gives.
+enum QueryKind {
+	BLOCK = 1,
+	BIOME = 2,
+	LIGHT = 3,
 }
 
 ## BODY's shape types. Each carries Godot's own values: a box's size, a sphere's radius, a capsule's and a
@@ -279,10 +294,27 @@ static func finish_block_regions(bytes: PackedByteArray, count: int) -> void:
 	bytes.encode_u32(HEADER_BYTES, count)
 
 
+## Writes a whole QUERY message into [param bytes] in place: request [param request] asks [param kind] about
+## [param point] in the game's space. Allocates nothing once [param bytes] has had this size.
+static func write_query(bytes: PackedByteArray, request: int, kind: QueryKind, point: Vector3) -> void:
+	bytes.resize(QUERY_MESSAGE_BYTES)
+	bytes.encode_u32(0, QUERY_MESSAGE_BYTES - 4)
+	bytes[4] = MessageType.QUERY
+	bytes.encode_u32(5, request)
+	bytes[9] = kind
+	bytes.encode_float(10, point.x)
+	bytes.encode_float(14, point.y)
+	bytes.encode_float(18, point.z)
+
+
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
 ## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
-## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes.
+## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes. STRINGS has [code]&"first"[/code], the index of
+## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. ANSWER has
+## [code]&"request"[/code], [code]&"kind"[/code] and [code]&"found"[/code], and when found a block's [code]&"id"[/code]
+## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], or [code]&"block"[/code]
+## and [code]&"sky"[/code] light.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -305,6 +337,25 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var high := Vector3(message.decode_float(18), message.decode_float(22), message.decode_float(26))
 			var lead := Vector3(message.decode_float(30), message.decode_float(34), message.decode_float(38))
 			return {&"type": type, &"present": message[5] != 0, &"box": AABB(low, high - low), &"lead": lead}
+		MessageType.STRINGS:
+			return _decode_strings(message)
+		MessageType.WORLD:
+			if message.size() != WORLD_MESSAGE_BYTES:
+				return {}
+			return {
+				&"type": type,
+				&"tick": message.decode_u32(5),
+				&"flags": message[9],
+				&"origin": Vector3i(message.decode_s32(10), message.decode_s32(14), message.decode_s32(18)),
+				&"turns": message[22],
+				&"time_of_day": message.decode_s32(23),
+				&"day": message.decode_s32(27),
+				&"rain": message.decode_float(31),
+				&"thunder": message.decode_float(35),
+				&"dimension": message.decode_u32(39),
+			}
+		MessageType.ANSWER:
+			return _decode_answer(message)
 	return {}
 
 
@@ -325,6 +376,51 @@ static func _decode_block_shapes(message: PackedByteArray) -> Dictionary:
 	if at != message.size():
 		return {}
 	return {&"type": MessageType.BLOCK_SHAPES, &"shapes": shapes}
+
+
+static func _decode_strings(message: PackedByteArray) -> Dictionary:
+	if message.size() < HEADER_BYTES + 8:
+		return {}
+	var texts := PackedStringArray()
+	var at := HEADER_BYTES + 8
+	for _i in message.decode_u32(HEADER_BYTES + 4):
+		# Each text is checked before it is read, so a count larger than the message stops at its end.
+		if at + 2 > message.size():
+			return {}
+		var end := at + 2 + message.decode_u16(at)
+		if end > message.size():
+			return {}
+		texts.append(message.slice(at + 2, end).get_string_from_utf8())
+		at = end
+	if at != message.size():
+		return {}
+	return {&"type": MessageType.STRINGS, &"first": message.decode_u32(HEADER_BYTES), &"texts": texts}
+
+
+static func _decode_answer(message: PackedByteArray) -> Dictionary:
+	const AT := HEADER_BYTES + 6
+	if message.size() < AT or message[9] < QueryKind.BLOCK or message[9] > QueryKind.LIGHT:
+		return {}
+	var answer := {&"type": MessageType.ANSWER, &"request": message.decode_u32(5), &"kind": message[9], &"found": message[10] != 0}
+	if not answer[&"found"]:
+		return answer if message.size() == AT else {}
+	match message[9]:
+		QueryKind.BLOCK:
+			# The state's count is read only once the message is known to hold it.
+			if message.size() < AT + 5 or message.size() != AT + 5 + message[AT + 4] * 8:
+				return {}
+			answer[&"id"] = message.decode_u32(AT)
+			answer[&"state"] = message.slice(AT + 5).to_int32_array()
+		QueryKind.BIOME:
+			if message.size() != AT + 4:
+				return {}
+			answer[&"id"] = message.decode_u32(AT)
+		_:
+			if message.size() != AT + 2:
+				return {}
+			answer[&"block"] = message[AT]
+			answer[&"sky"] = message[AT + 1]
+	return answer
 
 
 static func _begin(type: MessageType) -> StreamPeerBuffer:

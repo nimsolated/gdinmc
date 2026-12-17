@@ -185,8 +185,26 @@ day, rain and thunder are 0, and the dimension is empty. `Minecraft.has_server_v
 `Minecraft.entity_entered` and `Minecraft.entity_exited` never fire. Nothing logs an error, so a script that uses the classes
 runs the same everywhere.
 
-For now only `is_in_minecraft()` and `need_blocks_along` work in Minecraft. The entities, the world's values and the queries
-give there what they give outside Minecraft, until GDinMC sends them.
+In Minecraft, the world's values come every tick: `get_time_of_day()` in ticks from 0 to 23999, `get_day()`, `get_rain()` and
+`get_thunder()` from 0 to 1, and `get_dimension()`, such as `&"minecraft:overworld"`. The game waits up to 2 seconds as it
+starts for the first of them, so every `_ready` in your scene reads Minecraft's values. The game starts about a tenth of a second
+later for it.
+
+`get_block(point)`, `get_biome(point)` and `get_light(point)` ask Minecraft about a point in the game's space, and the answer
+comes a tick later, so call them with `await`:
+
+```gdscript
+var block = await Minecraft.get_block(Vector3(0.5, 0.5, -3.5))
+if block != null and block.id == &"minecraft:oak_stairs" and block.state.get(&"facing") == &"east":
+	print("East-facing stairs")
+var light = await Minecraft.get_light($Lamp.global_position)
+```
+
+A block is `{id, state}`, with the state's properties as names, a biome is its id, and light is `{block, sky}`, each from 0 to
+15. Each gives null where Minecraft has no chunk loaded, above and below the world, and when the game stops before the answer
+comes. Outside Minecraft each gives null at once, so the `await` ends in the same frame.
+
+The entities still give what they give outside Minecraft, until GDinMC sends them.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
 resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected

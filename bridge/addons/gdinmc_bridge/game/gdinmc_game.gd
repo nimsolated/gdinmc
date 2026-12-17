@@ -10,11 +10,15 @@ const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
 const MinecraftWorld := preload("minecraft_world.gd")
 const SceneTracker := preload("scene_tracker.gd")
+## [P] How long the game's start waits for Minecraft's first values, in milliseconds.
+const FIRST_VALUES_WAIT_MSEC := 2000
 
 var _connection: GameConnection
 ## Signals hold no reference to it, so this does.
 var _tracker: SceneTracker
 var _blocks: GameBlocks
+## Whether Minecraft's first WORLD came, with the first values the Minecraft classes read.
+var _has_values := false
 
 
 func _ready() -> void:
@@ -31,6 +35,11 @@ func _ready() -> void:
 	_connection.message_received.connect(_on_message)
 	# process_frame comes while Minecraft's pause suspends the tree, so a lost link still ends the game.
 	get_tree().process_frame.connect(_connection.poll)
+	# The scene's nodes get their _ready after this one, so each of them reads Minecraft's values, not the empty ones.
+	var give_up_at := Time.get_ticks_msec() + FIRST_VALUES_WAIT_MSEC
+	while not _has_values and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
+		_connection.poll()
+		OS.delay_msec(1)
 
 
 func _exit_tree() -> void:
@@ -39,19 +48,29 @@ func _exit_tree() -> void:
 		_connection = null
 	_tracker = null
 	_blocks = null
+	var world := Minecraft._world
+	# Out first, so a script whose wait ends here meets a game outside Minecraft and asks nothing more.
 	Minecraft._world = null
+	if world != null:
+		world.end()
 
 
 ## The mod reads game messages only once it has accepted the HELLO, which WELCOME says.
 func _on_message(message: Dictionary) -> void:
-	if message[&"type"] != GameProtocol.MessageType.WELCOME:
-		if _blocks != null:
-			_blocks.take(message)
-	elif _tracker == null:
-		_tracker = SceneTracker.new(get_tree(), _connection, self)
-		_blocks = GameBlocks.new(_connection)
-		add_child(_blocks)
-		Minecraft._world = MinecraftWorld.new(_connection, _blocks)
+	match message[&"type"]:
+		GameProtocol.MessageType.WELCOME:
+			if _tracker == null:
+				_tracker = SceneTracker.new(get_tree(), _connection, self)
+				_blocks = GameBlocks.new(_connection)
+				add_child(_blocks)
+				Minecraft._world = MinecraftWorld.new(_connection, _blocks)
+		GameProtocol.MessageType.STRINGS, GameProtocol.MessageType.WORLD, GameProtocol.MessageType.ANSWER:
+			if Minecraft._world != null:
+				Minecraft._world.take(message)
+				_has_values = _has_values or message[&"type"] == GameProtocol.MessageType.WORLD
+		_:
+			if _blocks != null:
+				_blocks.take(message)
 
 
 ## Nobody can see or stop a headless game but through Minecraft, so without the link it must not run on.

@@ -46,6 +46,8 @@ public final class GamePlay {
 
     /** Per slot, the live game there, or null. */
     private static final GameBlocks[] GAMES = new GameBlocks[GameLink.MAX_GAMES];
+    /** Per slot, what the live game there reads of the world, or null. */
+    private static final GameWorld[] WORLDS = new GameWorld[GameLink.MAX_GAMES];
     /** The session whose editor runs the live games, or null while no game runs. */
     private static @Nullable EditorSession playingOn;
     /** The Owner's dimension at Play. */
@@ -177,9 +179,10 @@ public final class GamePlay {
                 paused = !paused;
                 session.gameSuspend(paused);
             }
-            for (GameBlocks game : GAMES) {
-                if (game != null) {
-                    game.tick(minecraft.level, player);
+            for (int slot = 0; slot < GAMES.length; slot++) {
+                if (GAMES[slot] != null) {
+                    GAMES[slot].tick(minecraft.level, player);
+                    WORLDS[slot].tick(minecraft.level);
                 }
             }
         }
@@ -229,6 +232,7 @@ public final class GamePlay {
         Placement at = placement.movedRight(GAME_SPACING * slot);
         GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
         GAMES[slot] = new GameBlocks(game, at, objects);
+        WORLDS[slot] = new GameWorld(game, at);
         starts++;
     }
 
@@ -249,6 +253,7 @@ public final class GamePlay {
 
     private static void free(int slot) {
         GAMES[slot] = null;
+        WORLDS[slot] = null;
         GameObjectRenderer.end(slot);
     }
 

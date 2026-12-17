@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.Placement;
+import io.github.nimsolated.gdinmc.game.Queries;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.time.Duration;
@@ -96,6 +99,35 @@ class GameLinkTest {
             readBytes(game, 1);
             link.close();
             waitFor(() -> threadsNamed("GDinMC game writer") == 0);
+        }
+    }
+
+    @Test
+    void queriesWaitForTheClientTickAndOnePastTheCapIsAnsweredNotFoundAtOnce() throws Exception {
+        Events events = new Events();
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, 5);
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
+            ByteBuffer queries = ByteBuffer.allocate((Queries.MAX_WAITING + 1) * 22).order(ByteOrder.LITTLE_ENDIAN);
+            for (int request = 0; request <= Queries.MAX_WAITING; request++) {
+                queries.putInt(18).put(GameMessages.QUERY).putInt(request).put((byte) GameMessages.QUERY_BIOME).putFloat(0).putFloat(0)
+                        .putFloat(0);
+            }
+            queries.flip();
+            while (queries.hasRemaining()) {
+                game.write(queries);
+            }
+            // The reader answers the last at once, so every query before it is in by then.
+            byte[] notFound = bytes(GameMessages.appendAnswer(ByteBuffer.allocate(0), Queries.MAX_WAITING, GameMessages.QUERY_BIOME,
+                    new int[0], 0).flip());
+            assertArrayEquals(notFound, readBytes(game, notFound.length));
+            int[] reads = {0};
+            events.game.queries().answer((kind, x, y, z, values) -> {
+                reads[0]++;
+                return 0;
+            }, new Placement(0, 0, 0, 0f), ByteBuffer.allocate(0));
+            assertEquals(Queries.MAX_WAITING, reads[0]);
         }
     }
 

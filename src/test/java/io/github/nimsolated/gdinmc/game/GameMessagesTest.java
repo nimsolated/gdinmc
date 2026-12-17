@@ -52,8 +52,8 @@ class GameMessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(3, "abc123"))));
-        assertEquals(new Hello(3, "abc123"), GameMessages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(4, "abc123"))));
+        assertEquals(new Hello(4, "abc123"), GameMessages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -295,6 +295,52 @@ class GameMessagesTest {
         ByteBuffer transforms = copy("transforms");
         transforms.putInt(0, 3);
         assertThrows(ProtocolException.class, () -> GameMessages.transformCount(transforms));
+    }
+
+    @Test
+    void queryMatchesTheExampleFromTheGivenInt() throws ProtocolException {
+        int[] query = new int[1 + GameMessages.QUERY_INTS];
+        GameMessages.decodeQuery(payload("query"), query, 1);
+        assertArrayEquals(new int[] {0, 7, GameMessages.QUERY_BLOCK, Float.floatToIntBits(1.5f), Float.floatToIntBits(-2),
+            Float.floatToIntBits(0.25f)}, query);
+    }
+
+    @Test
+    void aQueryOfAnotherKindOrSizeIsRefused() {
+        ByteBuffer savedData = copy("query");
+        savedData.put(4, (byte) 4);
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(savedData, new int[GameMessages.QUERY_INTS], 0));
+        ByteBuffer shorter = copy("query");
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(shorter.limit(shorter.limit() - 1),
+                new int[GameMessages.QUERY_INTS], 0));
+    }
+
+    @Test
+    void stringsMatchTheExampleFromTheGivenIndex() {
+        List<String> texts = List.of("", "minecraft:oak_stairs", "facing", "east", "minecraft:overworld", "minecraft:plains");
+        assertArrayEquals(examples.get("strings"), bytes(GameMessages.encodeStrings(texts, 1)));
+    }
+
+    @Test
+    void worldMatchesTheExampleAndReusesABigEnoughBuffer() {
+        ByteBuffer big = ByteBuffer.allocate(64);
+        ByteBuffer world = GameMessages.encodeWorld(big, 1234, 0, new int[] {10, -60, -5}, 2, 6000, 3, 0.5f, 0.25f, 4);
+        assertSame(big, world);
+        assertArrayEquals(examples.get("world"), bytes(world));
+    }
+
+    @Test
+    void answersMatchTheExamplesOneAfterAnotherInAGrowingBuffer() {
+        ByteBuffer answers = ByteBuffer.allocate(4);
+        answers = GameMessages.appendAnswer(answers, 7, GameMessages.QUERY_BLOCK, new int[] {1, 2, 3}, 3);
+        answers = GameMessages.appendAnswer(answers, 8, GameMessages.QUERY_BIOME, new int[] {5}, 1);
+        answers = GameMessages.appendAnswer(answers, 9, GameMessages.QUERY_LIGHT, new int[] {3, 15}, 2);
+        answers = GameMessages.appendAnswer(answers, 10, GameMessages.QUERY_BLOCK, new int[0], 0);
+        ByteBuffer expected = ByteBuffer.allocate(64);
+        for (String name : List.of("answer_block", "answer_biome", "answer_light", "answer_not_found")) {
+            expected.put(examples.get(name));
+        }
+        assertArrayEquals(bytes(expected.flip()), bytes(answers.flip()));
     }
 
     @Test
