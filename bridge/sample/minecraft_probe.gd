@@ -9,8 +9,12 @@ const BLOCK_SPOT := Vector3(-0.5, 0.5, -5.5)
 const LIGHT_SPOT := Vector3(-0.5, 1.5, -5.5)
 ## The pig the run summons, by the uuid its summon command gives as [I;1,2,3,4].
 const PIG_UUID := "00000001-0000-0002-0000-000300000004"
+## The dropped item the run summons, by the uuid its summon command gives as [I;5,6,7,8].
+const ITEM_UUID := "00000005-0000-0006-0000-000700000008"
 ## How far above an entity its marker floats.
 const ABOVE := Vector3(0, 3, 0)
+## Where a ball is held over an entity until the entity's body is there: near enough that the ball's blocks reach it.
+const DROP_FROM := Vector3(0, 2, 0)
 
 ## Rises by 1 once Minecraft.is_in_minecraft() is true, which also shows that the Minecraft classes resolve.
 @onready var _in_minecraft: Node3D = $InMinecraft
@@ -36,9 +40,24 @@ const ABOVE := Vector3(0, 3, 0)
 @onready var _exited: Node3D = $Exited
 ## Rises by 1 while the pig is present again and came back with the handle it had first.
 @onready var _same_handle: Node3D = $SameHandle
+## Held over the pig once the item comes, and dropped once the pig's body is there: it comes to rest on the pig's box.
+@onready var _pig_ball: RigidBody3D = $PigBall
+## Held over the item and dropped once the item's body is there: it falls through the item's area to the floor.
+@onready var _item_ball: RigidBody3D = $ItemBall
+## Casts down onto the item, through the item's ball, and meets areas.
+@onready var _item_ray: RayCast3D = $ItemRay
+## Casts down onto the Owner's head. On layer 32 only, so OverheadBall, which lands on the head in game 0, is not in the way.
+@onready var _owner_ray: RayCast3D = $OwnerRay
+## Rise by 1 while the item ray's hit leads to a MinecraftItemEntity, and the Owner ray's to Minecraft.get_owner().
+@onready var _ray_item: Node3D = $RayItem
+@onready var _ray_owner: Node3D = $RayOwner
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
+var _item_handle: MinecraftEntity
+## Whether each ball is held over its entity and waits for the entity's body.
+var _pig_ball_held := false
+var _item_ball_held := false
 var _came_back_the_same := false
 var _entries := 0
 var _deaths := 0
@@ -49,6 +68,7 @@ func _ready() -> void:
 	_rise(_ready_dimension, 1.0 if Minecraft.get_dimension() == &"minecraft:overworld" else 0.0)
 	Minecraft.entity_entered.connect(_on_entity_entered)
 	Minecraft.entity_exited.connect(_on_entity_exited)
+	_item_ray.add_exception(_item_ball)
 	_read_points()
 
 
@@ -64,7 +84,31 @@ func _process(_delta: float) -> void:
 	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
 
 
+func _physics_process(_delta: float) -> void:
+	if _pig_ball_held and _pig_handle.body != null:
+		_pig_ball_held = false
+		_pig_ball.freeze = false
+	if _item_ball_held and _item_handle.body != null:
+		_item_ball_held = false
+		_item_ball.freeze = false
+	_rise(_ray_item, 1.0 if Minecraft.get_entity_from(_item_ray.get_collider()) is MinecraftItemEntity else 0.0)
+	var owner := Minecraft.get_owner()
+	if owner != null:
+		_owner_ray.global_position = owner.position + ABOVE
+	_rise(_ray_owner, 1.0 if owner != null and Minecraft.get_entity_from(_owner_ray.get_collider()) == owner else 0.0)
+
+
 func _on_entity_entered(entity: MinecraftEntity) -> void:
+	if entity.uuid == ITEM_UUID:
+		_item_handle = entity
+		_item_ball.global_position = entity.position + DROP_FROM
+		_item_ball_held = true
+		_item_ray.global_position = entity.position + DROP_FROM
+		_item_ray.enabled = true
+		if _pig_handle != null and _pig_handle.is_present:
+			_pig_ball.global_position = _pig_handle.position + DROP_FROM
+			_pig_ball_held = true
+		return
 	if entity.uuid != PIG_UUID:
 		return
 	_entries += 1
