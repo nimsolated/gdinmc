@@ -25,6 +25,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -52,9 +53,16 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 46 Game Objects in each. In each game the sample's
+ * as the test project's Run Instances asks, and the run waits for the sample's 52 Game Objects in each. In each game the sample's
  * InMinecraft marker must rise by 1, which it does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007)
- * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. F8 in Focus stops both games
+ * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games.
+ *
+ * <p>Then the world's values, read by the sample's MinecraftProbe in both games. Its ReadyDimension marker must show that the probe's
+ * {@code _ready} already read the overworld, so the game waited for Minecraft's first values. Its Time marker follows
+ * {@code time set 13000} and {@code time set noon}, and its Rain marker {@code weather rain} and {@code weather clear}. Its Biome and
+ * Light markers must show plains and sky light 15. Its Block marker reads oak stairs at one cell of the game's space: the run sets them
+ * facing west, then east, at that cell in game 0's placement, where game 1's marker must not see them, then at the cell 16 blocks
+ * east, where game 1's must. The run takes four pictures and removes the stairs. F8 in Focus stops both games
  * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the
  * editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
  * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
@@ -80,13 +88,23 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 46;
+    private static final int SAMPLE_OBJECTS = 52;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
-    /** The InMinecraft marker's scale in {@code bridge/sample/main.tscn}, which tells it from every other object. */
+    /** The MinecraftProbe's markers' scales in {@code bridge/sample/main.tscn}, which tell each from every other object. */
     private static final float IN_MINECRAFT_SCALE = 0.3f;
-    /** The InMinecraft marker's height in the game where main.tscn puts it, before it rises. */
-    private static final double IN_MINECRAFT_Y = 2;
+    private static final float READY_DIMENSION_SCALE = 0.31f;
+    private static final float TIME_SCALE = 0.32f;
+    private static final float RAIN_SCALE = 0.33f;
+    private static final float BLOCK_SCALE = 0.34f;
+    private static final float BIOME_SCALE = 0.35f;
+    private static final float LIGHT_SCALE = 0.36f;
+    /** The markers' height in the game where main.tscn puts them, before they rise. */
+    private static final double MARKER_Y = 2;
+    /** The probe's BLOCK_SPOT, the centre of the game cell its Block marker reads. */
+    private static final double[] BLOCK_SPOT = {-0.5, 0.5, -5.5};
+    /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
+    private static final int GAME_1_EAST = 16;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -100,11 +118,14 @@ public final class ScreenshotDirector {
     }
 
     private static final View CLASSES_VIEW = views("minecraft_classes").get(0);
+    private static final List<View> WORLD_VIEWS = views("world_values");
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_CLASSES, TAKING_THE_CLASSES_PICTURE,
-        FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        CHECKING_THE_FIRST_VALUES, SETTING_THE_EVENING, SETTING_NOON_AGAIN, MAKING_IT_RAIN, CLEARING_THE_WEATHER,
+        READING_THE_BIOME_AND_LIGHT, PLACING_WEST_STAIRS, TURNING_THE_STAIRS_EAST, PLACING_GAME_1_S_STAIRS, TAKING_THE_WORLD_PICTURES,
+        REMOVING_THE_STAIRS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -116,6 +137,9 @@ public final class ScreenshotDirector {
     private static CameraType camera = CameraType.FIRST_PERSON;
     private static float yaw = START_YAW;
     private static float pitch;
+    private static int view;
+    /** The world's block that holds the probe's BLOCK_SPOT in game 0. */
+    private static BlockPos stairs;
 
     private ScreenshotDirector() {
     }
@@ -221,7 +245,7 @@ public final class ScreenshotDirector {
                 }
             }
             case CHECKING_THE_CLASSES -> {
-                if (waitUntil(gamesWithTheMarkerRisen() == GAMES, "the InMinecraft marker to rise by 1 in both games")) {
+                if (waitUntil(bothShow(IN_MINECRAFT_SCALE, 1), "the InMinecraft marker to rise by 1 in both games")) {
                     LOGGER.info("[screenshots] Minecraft.is_in_minecraft() is true in both games: their InMinecraft markers rose by 1");
                     enter(Phase.TAKING_THE_CLASSES_PICTURE);
                 }
@@ -230,6 +254,94 @@ public final class ScreenshotDirector {
                 camera = CLASSES_VIEW.camera();
                 pitch = CLASSES_VIEW.pitch();
                 if (shotSaved(CLASSES_VIEW.shot())) {
+                    enter(Phase.CHECKING_THE_FIRST_VALUES);
+                }
+            }
+            case CHECKING_THE_FIRST_VALUES -> {
+                if (waitUntil(bothShow(READY_DIMENSION_SCALE, 1) && bothShow(TIME_SCALE, 1),
+                        "the probe's _ready to have read the overworld, and the time to be noon, in both games")) {
+                    LOGGER.info("[screenshots] Both games' _ready read Minecraft's values, and both read noon");
+                    enter(Phase.SETTING_THE_EVENING);
+                }
+            }
+            case SETTING_THE_EVENING -> {
+                if (afterCommands(minecraft, bothShow(TIME_SCALE, 13000 / 6000.0), "both games to read the time 13000", "time set 13000")) {
+                    LOGGER.info("[screenshots] Both games read the time 13000");
+                    enter(Phase.SETTING_NOON_AGAIN);
+                }
+            }
+            case SETTING_NOON_AGAIN -> {
+                if (afterCommands(minecraft, bothShow(TIME_SCALE, 1), "both games to read noon again", "time set noon")) {
+                    LOGGER.info("[screenshots] Both games read noon again");
+                    enter(Phase.MAKING_IT_RAIN);
+                }
+            }
+            case MAKING_IT_RAIN -> {
+                if (afterCommands(minecraft, markerHeight(0, RAIN_SCALE) > 1e-4 && markerHeight(1, RAIN_SCALE) > 1e-4,
+                        "both games to read rain", "weather rain")) {
+                    LOGGER.info("[screenshots] Both games read rain: {} and {}", markerHeight(0, RAIN_SCALE), markerHeight(1, RAIN_SCALE));
+                    enter(Phase.CLEARING_THE_WEATHER);
+                }
+            }
+            case CLEARING_THE_WEATHER -> {
+                if (afterCommands(minecraft, bothShow(RAIN_SCALE, 0), "both games to read no rain again", "weather clear")) {
+                    LOGGER.info("[screenshots] Both games read no rain again");
+                    enter(Phase.READING_THE_BIOME_AND_LIGHT);
+                }
+            }
+            case READING_THE_BIOME_AND_LIGHT -> {
+                if (waitUntil(bothShow(BIOME_SCALE, 1) && bothShow(LIGHT_SCALE, 1), "both games to read plains and sky light 15")) {
+                    LOGGER.info("[screenshots] Both games read plains and sky light 15");
+                    double[] spot = BLOCK_SPOT.clone();
+                    GamePlay.placement(0).toWorld(spot);
+                    stairs = BlockPos.containing(spot[0], spot[1], spot[2]);
+                    enter(Phase.PLACING_WEST_STAIRS);
+                }
+            }
+            case PLACING_WEST_STAIRS -> {
+                // Game 1's block first, should a failed run have left stairs there.
+                if (afterCommands(minecraft, shows(0, BLOCK_SCALE, 1) && shows(1, BLOCK_SCALE, 0),
+                        "game 0 alone to read oak stairs facing west at " + stairs, setBlock(stairs.east(GAME_1_EAST), "air"),
+                        setBlock(stairs, "oak_stairs[facing=west]"))) {
+                    LOGGER.info("[screenshots] Game 0 reads oak stairs not facing east at {}, and game 1 reads no stairs", stairs);
+                    enter(Phase.TURNING_THE_STAIRS_EAST);
+                }
+            }
+            case TURNING_THE_STAIRS_EAST -> {
+                if (afterCommands(minecraft, shows(0, BLOCK_SCALE, 2) && shows(1, BLOCK_SCALE, 0),
+                        "game 0 alone to read oak stairs facing east", setBlock(stairs, "oak_stairs[facing=east]"))) {
+                    LOGGER.info("[screenshots] Game 0 reads oak stairs facing east, and game 1 reads no stairs");
+                    enter(Phase.PLACING_GAME_1_S_STAIRS);
+                }
+            }
+            case PLACING_GAME_1_S_STAIRS -> {
+                if (afterCommands(minecraft, shows(1, BLOCK_SCALE, 2), "game 1 to read oak stairs facing east 16 blocks east",
+                        setBlock(stairs.east(GAME_1_EAST), "oak_stairs[facing=east]"))) {
+                    LOGGER.info("[screenshots] Game 1 reads oak stairs facing east at {}, {} blocks east of game 0's",
+                            stairs.east(GAME_1_EAST), GAME_1_EAST);
+                    view = 0;
+                    enter(Phase.TAKING_THE_WORLD_PICTURES);
+                }
+            }
+            case TAKING_THE_WORLD_PICTURES -> {
+                camera = WORLD_VIEWS.get(view).camera();
+                pitch = WORLD_VIEWS.get(view).pitch();
+                if (!shotSaved(WORLD_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < WORLD_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_WORLD_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0;
+                enter(Phase.REMOVING_THE_STAIRS);
+            }
+            case REMOVING_THE_STAIRS -> {
+                // The shots world is kept, so the run leaves it as it found it.
+                if (afterCommands(minecraft, bothShow(BLOCK_SCALE, 0), "both games to read the stairs gone", setBlock(stairs, "air"),
+                        setBlock(stairs.east(GAME_1_EAST), "air"))) {
+                    LOGGER.info("[screenshots] Both games read the stairs gone");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -337,15 +449,32 @@ public final class ScreenshotDirector {
         return games;
     }
 
-    /** How many games show their InMinecraft marker 1 above where main.tscn puts it. */
-    private static int gamesWithTheMarkerRisen() {
-        int games = 0;
-        for (int slot = 0; slot < GAMES; slot++) {
-            GameObjects objects = GameObjectRenderer.objects(slot);
-            int marker = objects == null ? -1 : marker(objects, IN_MINECRAFT_SCALE);
-            games += marker >= 0 && Math.abs(objects.transform(marker, 10) - (IN_MINECRAFT_Y + 1)) < 1e-4 ? 1 : 0;
+    /** How far the marker with {@code scale} stands above where main.tscn puts it in the game in {@code slot}, or NaN without it. */
+    private static double markerHeight(int slot, float scale) {
+        GameObjects objects = GameObjectRenderer.objects(slot);
+        int marker = objects == null ? -1 : marker(objects, scale);
+        return marker < 0 ? Double.NaN : objects.transform(marker, 10) - MARKER_Y;
+    }
+
+    /** Whether the marker with {@code scale} stands {@code height} above its place in the game in {@code slot}. */
+    private static boolean shows(int slot, float scale, double height) {
+        return Math.abs(markerHeight(slot, scale) - height) < 1e-4;
+    }
+
+    private static boolean bothShow(float scale, double height) {
+        return shows(0, scale, height) && shows(1, scale, height);
+    }
+
+    /** Runs {@code commands} on the phase's first tick, then tells whether {@code shown} holds yet, failing the run once Godot has had its time. */
+    private static boolean afterCommands(Minecraft minecraft, boolean shown, String what, String... commands) {
+        if (ticksInPhase == 1) {
+            runCommands(minecraft, List.of(commands));
         }
-        return games;
+        return waitUntil(shown, what);
+    }
+
+    private static String setBlock(BlockPos pos, String block) {
+        return "setblock %d %d %d minecraft:%s".formatted(pos.getX(), pos.getY(), pos.getZ(), block);
     }
 
     /** Presses a key into the open Editor Screen, which hands it to Godot. */
@@ -434,13 +563,18 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
+        runCommands(minecraft, SETUP_COMMANDS);
+    }
+
+    /** Runs {@code commands} on the integrated server, in order and without output. */
+    private static void runCommands(Minecraft minecraft, List<String> commands) {
         IntegratedServer server = minecraft.getSingleplayerServer();
         if (server == null) {
-            throw failed("There is no integrated server to set the scene on");
+            throw failed("There is no integrated server to run commands on");
         }
         server.execute(() -> {
             CommandSourceStack source = server.createCommandSourceStack().withSuppressedOutput();
-            for (String command : SETUP_COMMANDS) {
+            for (String command : commands) {
                 server.getCommands().performPrefixedCommand(source, command);
             }
         });
