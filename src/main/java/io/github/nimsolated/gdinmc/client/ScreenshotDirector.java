@@ -69,12 +69,12 @@ import org.slf4j.Logger;
  * falls in: the run sets them facing west, then east, in that block in game 0's placement, where game 1's marker must not see them,
  * then in the block 16 blocks east, where game 1's must. The run takes four pictures and removes the stairs.
  *
- * <p>Then the entities' handles, in both games. The run starts by killing every entity but players, should a failed run have left
- * one. The game's y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor under its spot in game 0's
- * space. The probe's Owner marker must float 3 blocks above the Owner, through each game's placement. The run summons a pig with no AI
- * and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2 blocks east,
- * the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises the Died
- * and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
+ * <p>Then the entities' handles, in both games. The run starts by killing every entity but players, should a failed run have left one.
+ * The game's y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor, at the centre of the block under its
+ * spot in game 0's space. The probe's Owner marker must float 3 blocks above the Owner, through each game's placement. The run summons
+ * a pig with no AI and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2
+ * blocks east, the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises
+ * the Died and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
  * handle back. The run takes four pictures.
  *
  * <p>Then the entities' bodies. The run summons a dropped item that never despawns and cannot be picked up. In each game the probe
@@ -164,11 +164,14 @@ public final class ScreenshotDirector {
     private static final double ABOVE = 3;
     /** The probe's PIG_UUID, which the summon command gives as {@code [I;1,2,3,4]}. */
     private static final String PIG = "00000001-0000-0002-0000-000300000004";
-    /** Where the run summons the pig in game 0's space, x and z on the floor: ahead on the left, in the first-person picture. */
-    private static final double[] PIG_SPOT = {-3.5, 0, -4.5};
+    /**
+     * Where the run summons the pig in game 0's space, {@link #onTheFloor}: ahead on the left, in the first-person picture. The sample
+     * floats over the floor, and no body of it hangs here in the way of the ball the probe drops on the pig.
+     */
+    private static final double[] PIG_SPOT = {-3, 0, -6};
     private static final int PIG_TELEPORT_EAST = 2;
-    /** Where the run summons the dropped item in game 0's space, x and z on the floor: left of the pig, clear of the sample. */
-    private static final double[] ITEM_SPOT = {-6.5, 0, -5.5};
+    /** Where the run summons the dropped item in game 0's space, {@link #onTheFloor}: left of the pig, clear of the sample. */
+    private static final double[] ITEM_SPOT = {-7, 0, -5};
     /** The radius of the probe's balls, and a pig's height, which the pig's ball rests on. */
     private static final double BALL_RADIUS = 0.4;
     private static final double PIG_HEIGHT = 0.9;
@@ -182,7 +185,7 @@ public final class ScreenshotDirector {
     private static final String APPLES_UUID = "[I;1,2,3,6]";
     /** The hurt pig's uuid as the effect command takes it. */
     private static final String HURT_PIG_UUID_TEXT = "00000001-0000-0002-0000-000300000005";
-    /** Where the run drops the apples in game 0's space, x and z on the floor: ahead on the right, in the first-person picture. */
+    /** Where the run drops the apples in game 0's space, {@link #onTheFloor}: ahead on the right, in the first-person picture. */
     private static final double[] APPLES_SPOT = {2.5, 0, -3.5};
     /** The markers' height in the game where main.tscn puts them, before they rise. */
     private static final double MARKER_Y = 2;
@@ -239,6 +242,8 @@ public final class ScreenshotDirector {
     /** PIG_SPOT and ITEM_SPOT in the world. */
     private static double[] pigSpot;
     private static double[] itemSpot;
+    /** pigSpot in game 0's space. */
+    private static double[] pigInGame0;
     /** The ticks in a row both games' balls stood at rest. */
     private static int ticksAtRest;
     /** The frames in which game 0's Pig marker stood between the pig's two places while it was teleported. */
@@ -464,6 +469,8 @@ public final class ScreenshotDirector {
                     LOGGER.info("[screenshots] Both games' Owner markers float {} blocks above the Owner", ABOVE);
                     pigSpot = onTheFloor(PIG_SPOT);
                     itemSpot = onTheFloor(ITEM_SPOT);
+                    pigInGame0 = pigSpot.clone();
+                    GamePlay.placement(0).toGame(pigInGame0);
                     enter(Phase.SUMMONING_THE_PIG);
                 }
             }
@@ -693,7 +700,7 @@ public final class ScreenshotDirector {
     public static void onRenderFrame(RenderFrameEvent.Post event) {
         if (ENABLED && phase == Phase.TELEPORTING_THE_PIG) {
             double[] place = markerPlace(0, PIG_SCALE);
-            double[] from = PIG_SPOT;
+            double[] from = pigInGame0;
             if (place != null && place[0] > from[0] + 1e-3 && place[0] < from[0] + PIG_TELEPORT_EAST - 1e-3) {
                 framesInBetween++;
             }
@@ -803,11 +810,16 @@ public final class ScreenshotDirector {
         return at(world[0], world[1], world[2]);
     }
 
-    /** The world's point under {@code spot} of game 0's space, on the Owner's floor. */
+    /**
+     * The centre of the block under {@code spot} of game 0's space, on the Owner's floor. A ball dropped on an entity there lands
+     * inside one floor cell. On the seam between two cells, their inner edges push it aside and it rolls off.
+     */
     private static double[] onTheFloor(double[] spot) {
         double[] world = spot.clone();
         GamePlay.placement(0).toWorld(world);
+        world[0] = Math.floor(world[0]) + 0.5;
         world[1] = Minecraft.getInstance().player.getY();
+        world[2] = Math.floor(world[2]) + 0.5;
         return world;
     }
 

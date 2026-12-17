@@ -342,7 +342,7 @@ mesh = SubResource("SphereMesh_ball")
 surface_material_override/0 = SubResource("StandardMaterial3D_ball")
 
 [node name="OverheadBall" type="RigidBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 8, 2.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 2)
 
 [node name="Shape" type="CollisionShape3D" parent="OverheadBall"]
 shape = SubResource("SphereShape3D_ball")
