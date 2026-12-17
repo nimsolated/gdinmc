@@ -38,6 +38,16 @@ const STATE_BYTES := 2 + 4 + 4 + 4 + 4
 const LIVING_BYTES := 4 + 4 + 4 + 4 + 1
 ## ENTITIES' PLAYER after the player's name: game mode, known, hunger, saturation, XP level and progress, and slot.
 const PLAYER_BYTES := 4 + 1 + 4 + 4 + 4 + 4 + 1
+## ENTITIES' EQUIPMENT slots, each by its bit: main hand, off hand, head, chest, legs and feet.
+const EQUIPMENT_SLOTS := 6
+## ENTITIES' INVENTORY slots, the hotbar's nine first.
+const INVENTORY_SLOTS := 36
+## An attribute in ATTRIBUTES: its id and its value.
+const ATTRIBUTE_BYTES := 4 + 8
+## An item's enchantment: its id and level.
+const ENCHANTMENT_BYTES := 4 + 4
+## An item's attribute modifier: its attribute, amount, operation and slot group.
+const MODIFIER_BYTES := 4 + 8 + 4 + 4
 
 enum MessageType {
 	HELLO = 1,
@@ -72,7 +82,11 @@ enum EntityGroup {
 	LINKS = 16,
 	NAME = 32,
 	LIVING = 64,
+	EQUIPMENT = 128,
+	ATTRIBUTES = 256,
 	PLAYER = 512,
+	INVENTORY = 1024,
+	STACK = 2048,
 }
 
 ## SPAWN's kinds: the nearest of the handle classes that the entity's class matches.
@@ -458,7 +472,8 @@ static func _decode_entities(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES + 4:
 		return {}
 	var known_groups := EntityGroup.SPAWN | EntityGroup.GONE | EntityGroup.MOVE | EntityGroup.STATE | EntityGroup.LINKS \
-			| EntityGroup.NAME | EntityGroup.LIVING | EntityGroup.PLAYER
+			| EntityGroup.NAME | EntityGroup.LIVING | EntityGroup.EQUIPMENT | EntityGroup.ATTRIBUTES | EntityGroup.PLAYER \
+			| EntityGroup.INVENTORY | EntityGroup.STACK
 	var at := HEADER_BYTES + 4
 	for _i in message.decode_u32(HEADER_BYTES):
 		# Each entry is checked before it is read, so a count larger than the message stops at its end.
@@ -500,11 +515,60 @@ static func _entry_end(message: PackedByteArray, at: int, mask: int) -> int:
 			return -1
 	if mask & EntityGroup.LIVING:
 		at += LIVING_BYTES
+	# One check for both, so an entry without items walks no further than before.
+	if mask & (EntityGroup.EQUIPMENT | EntityGroup.ATTRIBUTES):
+		if mask & EntityGroup.EQUIPMENT:
+			if at >= message.size() or message[at] >> EQUIPMENT_SLOTS:
+				return -1
+			var slots := message[at]
+			at += 1
+			for slot in EQUIPMENT_SLOTS:
+				if slots & 1 << slot:
+					at = _item_end(message, at)
+					if at < 0:
+						return -1
+		if mask & EntityGroup.ATTRIBUTES:
+			if at + 2 > message.size():
+				return -1
+			at += 2 + message.decode_u16(at) * ATTRIBUTE_BYTES
 	if mask & EntityGroup.PLAYER:
 		at = _text_end(message, at)
 		if at < 0:
 			return -1
 		at += PLAYER_BYTES
+	if mask & (EntityGroup.INVENTORY | EntityGroup.STACK):
+		if mask & EntityGroup.INVENTORY:
+			if at >= message.size():
+				return -1
+			var count := message[at]
+			at += 1
+			for _i in count:
+				# The slot's number, which the world uses as an index.
+				if at >= message.size() or message[at] >= INVENTORY_SLOTS:
+					return -1
+				at = _item_end(message, at + 1)
+				if at < 0:
+					return -1
+		if mask & EntityGroup.STACK:
+			at = _item_end(message, at)
+	return at if at <= message.size() else -1
+
+
+## Where the item at [param at] ends, an empty slot's one byte or a whole item, or -1 when it runs past the message.
+static func _item_end(message: PackedByteArray, at: int) -> int:
+	if at >= message.size():
+		return -1
+	if message[at] == 0:
+		return at + 1
+	# Its present byte, id and count, then its name.
+	at = _text_end(message, at + 9)
+	# Its damage, max damage and enchantment count.
+	if at < 0 or at + 9 > message.size():
+		return -1
+	at += 9 + message[at + 8] * ENCHANTMENT_BYTES
+	if at >= message.size():
+		return -1
+	at += 1 + message[at] * MODIFIER_BYTES
 	return at if at <= message.size() else -1
 
 

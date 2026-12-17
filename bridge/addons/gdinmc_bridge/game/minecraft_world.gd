@@ -54,6 +54,8 @@ var _lists_stale := true
 ## are emitted on the frame, so the first tick's reach the scene's scripts once each _ready has connected them, and a
 ## handler meets every entity of its tick.
 var _events: Array[Array] = []
+## Where the item _item read last ends.
+var _item_end := 0
 
 
 ## One query's wait for its answer.
@@ -209,6 +211,9 @@ func _take_entities(bytes: PackedByteArray) -> void:
 				if drop > 0.0:
 					_events.append([living.hurt, drop])
 			at += GameProtocol.LIVING_BYTES
+		# One check for both, so an entry without items costs no more than before.
+		if mask & (GameProtocol.EntityGroup.EQUIPMENT | GameProtocol.EntityGroup.ATTRIBUTES):
+			at = _take_equipment(entity as MinecraftLivingEntity, bytes, at, mask)
 		if mask & GameProtocol.EntityGroup.PLAYER:
 			var name_end := at + 2 + bytes.decode_u16(at)
 			var player := entity as MinecraftPlayer
@@ -217,9 +222,94 @@ func _take_entities(bytes: PackedByteArray) -> void:
 						bytes[name_end + 4], bytes.decode_s32(name_end + 5), bytes.decode_float(name_end + 9),
 						bytes.decode_s32(name_end + 13), bytes.decode_float(name_end + 17), bytes[name_end + 21])
 			at = name_end + GameProtocol.PLAYER_BYTES
+		if mask & (GameProtocol.EntityGroup.INVENTORY | GameProtocol.EntityGroup.STACK):
+			at = _take_stacks(entity, bytes, at, mask)
 		# After LIVING, so a killing blow's hurt comes before the death.
 		if died:
 			_events.append([entity.died])
+
+
+## Reads EQUIPMENT's and ATTRIBUTES' groups at [param at] into [param living], or past them when it is null, and
+## gives where they end.
+func _take_equipment(living: MinecraftLivingEntity, bytes: PackedByteArray, at: int, mask: int) -> int:
+	if mask & GameProtocol.EntityGroup.EQUIPMENT:
+		var slots := bytes[at]
+		at += 1
+		for slot in GameProtocol.EQUIPMENT_SLOTS:
+			if slots & 1 << slot:
+				var item := _item(bytes, at)
+				at = _item_end
+				if living != null:
+					living._equipment[slot] = item
+	if mask & GameProtocol.EntityGroup.ATTRIBUTES:
+		var attributes: Dictionary[StringName, float] = {}
+		var count := bytes.decode_u16(at)
+		at += 2
+		for _i in count:
+			attributes[_text(bytes.decode_u32(at))] = bytes.decode_double(at + 4)
+			at += GameProtocol.ATTRIBUTE_BYTES
+		if living != null:
+			attributes.make_read_only()
+			living._attributes = attributes
+	return at
+
+
+## Reads INVENTORY's and STACK's groups at [param at] into [param entity], or past them when it is not of their
+## class, and gives where they end.
+func _take_stacks(entity: MinecraftEntity, bytes: PackedByteArray, at: int, mask: int) -> int:
+	if mask & GameProtocol.EntityGroup.INVENTORY:
+		var player := entity as MinecraftPlayer
+		# A new array, since a script may still hold the old one.
+		var inventory: Array[MinecraftItem] = []
+		if player != null and player._inventory != null:
+			inventory.assign(player._inventory)
+		else:
+			inventory.resize(GameProtocol.INVENTORY_SLOTS)
+		var count := bytes[at]
+		at += 1
+		for _i in count:
+			inventory[bytes[at]] = _item(bytes, at + 1)
+			at = _item_end
+		if player != null:
+			inventory.make_read_only()
+			player._inventory = inventory
+	if mask & GameProtocol.EntityGroup.STACK:
+		var item := _item(bytes, at)
+		at = _item_end
+		var dropped := entity as MinecraftItemEntity
+		if dropped != null:
+			dropped._item = item
+	return at
+
+
+## The item at [param at], or null for an empty slot. Leaves where it ends in _item_end.
+func _item(bytes: PackedByteArray, at: int) -> MinecraftItem:
+	if bytes[at] == 0:
+		_item_end = at + 1
+		return null
+	var item := MinecraftItem.new()
+	var name_end := at + 11 + bytes.decode_u16(at + 9)
+	item._id = _text(bytes.decode_u32(at + 1))
+	item._count = bytes.decode_s32(at + 5)
+	item._name = bytes.slice(at + 11, name_end).get_string_from_utf8()
+	item._damage = bytes.decode_s32(name_end)
+	item._max_damage = bytes.decode_s32(name_end + 4)
+	at = name_end + 9
+	for _i in bytes[name_end + 8]:
+		item._enchantments[_text(bytes.decode_u32(at))] = bytes.decode_s32(at + 4)
+		at += GameProtocol.ENCHANTMENT_BYTES
+	var modifiers := bytes[at]
+	at += 1
+	for _i in modifiers:
+		var modifier := {&"attribute": _text(bytes.decode_u32(at)), &"amount": bytes.decode_double(at + 4),
+				&"operation": _text(bytes.decode_u32(at + 12)), &"slot": _text(bytes.decode_u32(at + 16))}
+		modifier.make_read_only()
+		item._attributes.append(modifier)
+		at += GameProtocol.MODIFIER_BYTES
+	item._enchantments.make_read_only()
+	item._attributes.make_read_only()
+	_item_end = at
+	return item
 
 
 ## The handle of the entity a SPAWN at [param at] brings under [param id]: its old one if its uuid was seen before,

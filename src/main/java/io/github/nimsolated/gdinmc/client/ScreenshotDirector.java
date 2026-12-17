@@ -54,7 +54,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 58 Game Objects in each. In each game the sample's
+ * as the test project's Run Instances asks, and the run waits for the sample's 63 Game Objects in each. In each game the sample's
  * InMinecraft marker must rise by 1, which it does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007)
  * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games.
  *
@@ -70,10 +70,16 @@ import org.slf4j.Logger;
  * and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2 blocks east,
  * the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises the Died
  * and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
- * handle back. The run takes four pictures, kills every entity but players again and waits for SameHandle to fall. F8 in Focus
- * stops both games
- * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the
- * editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
+ * handle back. The run takes four pictures, kills every entity but players again and waits for SameHandle to fall.
+ *
+ * <p>Then the items, in both games. The run starts by emptying the Owner's main hand and hotbar slot 4, should a failed run have
+ * filled them. It puts a diamond sword with sharpness 3 in the Owner's main hand: the Held marker must rise by 1 only when the game
+ * reads the sword's id, the enchantment's level and the sword's attack damage modifier, and the Mode marker must read creative. It
+ * puts 7 stone in hotbar slot 4, and the Slot marker must read 7. It drops 3 apples and summons a pig with 5 health, and the Dropped
+ * and Health markers must read 3 on a dropped item's stack and 5. The run takes a picture, then kills every entity but players,
+ * empties both slots again and waits for the markers to fall. F8 in Focus stops both games and leaves no object, buffer or texture
+ * behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the
+ * connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
  * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
  * of this file and come back when that work changes.
  */
@@ -90,14 +96,15 @@ public final class ScreenshotDirector {
     private static final int TICKS_BEFORE_OPENING_THE_WORLD = 40;
     private static final int TICKS_TO_SETTLE_IN_THE_WORLD = 60;
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
-            "gamerule doMobSpawning false", "gamerule doMobLoot false", "time set noon", "weather clear", "kill @e[type=!player]");
+            "gamerule doMobSpawning false", "gamerule doMobLoot false", "time set noon", "weather clear", "kill @e[type=!player]",
+            "item replace entity @p weapon.mainhand with minecraft:air", "item replace entity @p hotbar.4 with minecraft:air");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 58;
+    private static final int SAMPLE_OBJECTS = 63;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
     /** The MinecraftProbe's markers' scales in {@code bridge/sample/main.tscn}, which tell each from every other object. */
@@ -114,6 +121,11 @@ public final class ScreenshotDirector {
     private static final float DIED_SCALE = 0.4f;
     private static final float EXITED_SCALE = 0.41f;
     private static final float SAME_HANDLE_SCALE = 0.42f;
+    private static final float HELD_SCALE = 0.43f;
+    private static final float SLOT_SCALE = 0.44f;
+    private static final float DROPPED_SCALE = 0.45f;
+    private static final float HEALTH_SCALE = 0.46f;
+    private static final float MODE_SCALE = 0.47f;
     /** The probe's ABOVE: how high the Owner and Pig markers float over their entity. */
     private static final double ABOVE = 3;
     /** The probe's PIG_UUID, which the summon command gives as {@code [I;1,2,3,4]}. */
@@ -121,6 +133,13 @@ public final class ScreenshotDirector {
     /** Where the run summons the pig in game 0's space: ahead on the left, in the first-person picture. */
     private static final double[] PIG_SPOT = {-3.5, 0, -4.5};
     private static final int PIG_TELEPORT_EAST = 2;
+    /** A diamond sword with sharpness 3, as a command gives it. */
+    private static final String SHARP_SWORD = "minecraft:diamond_sword[minecraft:enchantments={levels:{\"minecraft:sharpness\":3}}]";
+    /** The probe's HURT_PIG_UUID and APPLES_UUID, as the summon commands give them. */
+    private static final String HURT_PIG_UUID = "[I;1,2,3,5]";
+    private static final String APPLES_UUID = "[I;1,2,3,6]";
+    /** Where the run drops the apples in game 0's space: ahead on the right, in the first-person picture. */
+    private static final double[] APPLES_SPOT = {2.5, 0, -3.5};
     /** The markers' height in the game where main.tscn puts them, before they rise. */
     private static final double MARKER_Y = 2;
     /** The probe's BLOCK_SPOT, the centre of the game cell its Block marker reads. */
@@ -142,6 +161,7 @@ public final class ScreenshotDirector {
     private static final View CLASSES_VIEW = views("minecraft_classes").get(0);
     private static final List<View> WORLD_VIEWS = views("world_values");
     private static final List<View> ENTITY_VIEWS = views("entities");
+    private static final View ITEMS_VIEW = views("items").get(0);
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
@@ -149,7 +169,9 @@ public final class ScreenshotDirector {
         CHECKING_THE_FIRST_VALUES, SETTING_THE_EVENING, SETTING_NOON_AGAIN, MAKING_IT_RAIN, CLEARING_THE_WEATHER,
         READING_THE_BIOME_AND_LIGHT, PLACING_WEST_STAIRS, TURNING_THE_STAIRS_EAST, PLACING_GAME_1_S_STAIRS, TAKING_THE_WORLD_PICTURES,
         REMOVING_THE_STAIRS, CHECKING_THE_OWNER, SUMMONING_THE_PIG, TELEPORTING_THE_PIG, KILLING_THE_PIG, SUMMONING_THE_PIG_AGAIN,
-        TAKING_THE_ENTITY_PICTURES, KILLING_THE_ENTITIES, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        TAKING_THE_ENTITY_PICTURES, KILLING_THE_ENTITIES, HOLDING_THE_SWORD, FILLING_HOTBAR_SLOT_4, DROPPING_THE_APPLES,
+        SUMMONING_THE_HURT_PIG, TAKING_THE_ITEMS_PICTURE, CLEARING_THE_ITEMS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
+        DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -436,6 +458,54 @@ public final class ScreenshotDirector {
                 if (afterCommands(minecraft, bothShow(SAME_HANDLE_SCALE, 0), "both games to see the pig gone",
                         "kill @e[type=!player]")) {
                     LOGGER.info("[screenshots] Both games saw the pig gone");
+                    enter(Phase.HOLDING_THE_SWORD);
+                }
+            }
+            case HOLDING_THE_SWORD -> {
+                if (afterCommands(minecraft, bothShow(HELD_SCALE, 1) && bothShow(MODE_SCALE, 1),
+                        "the Held marker to read the sword and the Mode marker creative, in both games",
+                        "item replace entity @p weapon.mainhand with " + SHARP_SWORD)) {
+                    LOGGER.info("[screenshots] Both games read the Owner's sword, its sharpness 3 and its attack damage, and creative mode");
+                    enter(Phase.FILLING_HOTBAR_SLOT_4);
+                }
+            }
+            case FILLING_HOTBAR_SLOT_4 -> {
+                if (afterCommands(minecraft, bothShow(SLOT_SCALE, 1), "the Slot marker to read 7 in both games",
+                        "item replace entity @p hotbar.4 with minecraft:stone 7")) {
+                    LOGGER.info("[screenshots] Both games read 7 stone in the Owner's inventory slot 4");
+                    enter(Phase.DROPPING_THE_APPLES);
+                }
+            }
+            case DROPPING_THE_APPLES -> {
+                if (afterCommands(minecraft, bothShow(DROPPED_SCALE, 1), "the Dropped marker to read 3 apples in both games",
+                        "summon minecraft:item %s {Item:{id:\"minecraft:apple\",count:3},PickupDelay:32767s,UUID:%s}"
+                                .formatted(inGame0(APPLES_SPOT), APPLES_UUID))) {
+                    LOGGER.info("[screenshots] Both games read 3 apples on the dropped item");
+                    enter(Phase.SUMMONING_THE_HURT_PIG);
+                }
+            }
+            case SUMMONING_THE_HURT_PIG -> {
+                if (afterCommands(minecraft, bothShow(HEALTH_SCALE, 1), "the Health marker to read 5 in both games",
+                        "summon minecraft:pig %s {NoAI:1b,Health:5f,UUID:%s}".formatted(inGame0(PIG_SPOT), HURT_PIG_UUID))) {
+                    LOGGER.info("[screenshots] Both games read the hurt pig's health 5");
+                    enter(Phase.TAKING_THE_ITEMS_PICTURE);
+                }
+            }
+            case TAKING_THE_ITEMS_PICTURE -> {
+                // The stone unlocks recipes, and their toast would be in the picture.
+                minecraft.getToasts().clear();
+                camera = ITEMS_VIEW.camera();
+                pitch = ITEMS_VIEW.pitch();
+                if (shotSaved(ITEMS_VIEW.shot())) {
+                    enter(Phase.CLEARING_THE_ITEMS);
+                }
+            }
+            case CLEARING_THE_ITEMS -> {
+                // The shots world is kept, so the run leaves no item, pig or filled slot in it.
+                if (afterCommands(minecraft, bothShow(HELD_SCALE, 0) && bothShow(SLOT_SCALE, 0) && bothShow(DROPPED_SCALE, 0)
+                        && bothShow(HEALTH_SCALE, 0), "both games to see the items and the pig gone", "kill @e[type=!player]",
+                        "item replace entity @p weapon.mainhand with minecraft:air", "item replace entity @p hotbar.4 with minecraft:air")) {
+                    LOGGER.info("[screenshots] Both games saw the items and the pig gone, and the Owner's slots empty");
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -580,6 +650,13 @@ public final class ScreenshotDirector {
             }
         }
         return true;
+    }
+
+    /** A command's coordinates of {@code spot} in game 0's space. */
+    private static String inGame0(double[] spot) {
+        double[] world = spot.clone();
+        GamePlay.placement(0).toWorld(world);
+        return at(world[0], world[1], world[2]);
     }
 
     private static String summonPig() {

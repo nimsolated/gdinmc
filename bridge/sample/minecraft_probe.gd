@@ -9,6 +9,10 @@ const BLOCK_SPOT := Vector3(-0.5, 0.5, -5.5)
 const LIGHT_SPOT := Vector3(-0.5, 1.5, -5.5)
 ## The pig the run summons, by the uuid its summon command gives as [I;1,2,3,4].
 const PIG_UUID := "00000001-0000-0002-0000-000300000004"
+## The pig the run summons with 5 health, by [I;1,2,3,5].
+const HURT_PIG_UUID := "00000001-0000-0002-0000-000300000005"
+## The apples the run drops, by [I;1,2,3,6].
+const APPLES_UUID := "00000001-0000-0002-0000-000300000006"
 ## How far above an entity its marker floats.
 const ABOVE := Vector3(0, 3, 0)
 
@@ -36,6 +40,16 @@ const ABOVE := Vector3(0, 3, 0)
 @onready var _exited: Node3D = $Exited
 ## Rises by 1 while the pig is present again and came back with the handle it had first.
 @onready var _same_handle: Node3D = $SameHandle
+## Rises by 1 while the Owner holds a diamond sword with sharpness 3 and the sword's attack damage modifier.
+@onready var _held: Node3D = $Held
+## Rises by the count in the Owner's inventory slot 4, the hotbar's fifth, over 7.
+@onready var _slot: Node3D = $Slot
+## Rises by the count of the run's dropped apples over 3.
+@onready var _dropped: Node3D = $Dropped
+## Rises by the hurt pig's health over 5.
+@onready var _health: Node3D = $Health
+## Rises by 1 while the Owner plays in creative mode.
+@onready var _mode: Node3D = $Mode
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -59,6 +73,16 @@ func _process(_delta: float) -> void:
 	var owner := Minecraft.get_owner()
 	if owner != null:
 		_place(_owner, owner.position + ABOVE)
+		_rise(_held, 1.0 if _is_the_run_s_sword(owner.held_item) else 0.0)
+		var inventory: Variant = owner.inventory
+		var slot: MinecraftItem = inventory[4] if inventory != null else null
+		_rise(_slot, slot.count / 7.0 if slot != null else 0.0)
+		_rise(_mode, 1.0 if owner.game_mode == &"creative" else 0.0)
+	var apples := Minecraft.get_entity(APPLES_UUID) as MinecraftItemEntity
+	var present_apples := apples != null and apples.is_present and apples.item != null
+	_rise(_dropped, apples.item.count / 3.0 if present_apples else 0.0)
+	var hurt_pig := Minecraft.get_entity(HURT_PIG_UUID) as MinecraftLivingEntity
+	_rise(_health, hurt_pig.health / 5.0 if hurt_pig != null and hurt_pig.is_present else 0.0)
 	if _pig_handle != null and _pig_handle.is_present:
 		_place(_pig, _pig_handle.position + ABOVE)
 	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
@@ -85,6 +109,16 @@ func _on_entity_exited(entity: MinecraftEntity) -> void:
 func _on_pig_died() -> void:
 	_deaths += 1
 	_rise(_died, _deaths)
+
+
+## Whether [param item] is the run's sword: a diamond sword with sharpness 3 and the sword's own attack damage modifier.
+func _is_the_run_s_sword(item: MinecraftItem) -> bool:
+	if item == null or item.id != &"minecraft:diamond_sword" or item.enchantments.get(&"minecraft:sharpness", 0) != 3:
+		return false
+	for modifier in item.attributes:
+		if modifier[&"attribute"] == &"minecraft:generic.attack_damage":
+			return true
+	return false
 
 
 ## Asks for the block, the biome and the light again as each answer comes, while the game runs in Minecraft.

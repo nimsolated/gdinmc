@@ -29,10 +29,10 @@ var xp_progress: Variant:
 ## The hotbar slot the player holds, an int from 0 to 8, or null while the game cannot know it.
 var selected_slot: Variant:
 	get: return _selected_slot if _known & _GameProtocol.PlayerKnown.SLOT else null
-## The player's inventory, an [code]Array[MinecraftItem][/code] of 36 slots with the hotbar first and null for an empty
-## slot, or null while the game cannot know it.
+## The player's inventory, a read-only [code]Array[MinecraftItem][/code] of 36 slots with the hotbar first and null for
+## an empty slot, or null while the game cannot know it.
 var inventory: Variant:
-	get: return null
+	get: return _inventory
 
 var _player_name := ""
 var _game_mode := &""
@@ -42,6 +42,7 @@ var _saturation := 0.0
 var _xp_level := 0
 var _xp_progress := 0.0
 var _selected_slot := 0
+var _inventory: Variant = null
 
 
 func _set_player(entity_name: String, mode: StringName, known: int, food: int, food_saturation: float, level: int,

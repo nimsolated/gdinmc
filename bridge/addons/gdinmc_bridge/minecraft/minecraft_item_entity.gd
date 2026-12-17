@@ -5,4 +5,6 @@ extends MinecraftEntity
 
 ## The stack that lies there.
 var item: MinecraftItem:
-	get: return null
+	get: return _item
+
+var _item: MinecraftItem

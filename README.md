@@ -233,11 +233,29 @@ A handle's properties are read-only. `position`, `velocity`, `look_direction` an
 blocks and blocks per second, and `minecraft_position` and `minecraft_yaw` are Minecraft's own. The game sees each value one tick
 late, as it sees your own player's body. Positions, velocities and angles glide from one tick to the next, so a node that follows
 an entity in `_process` or `_physics_process` moves smoothly. A jump of more than 8 blocks, such as a teleport, snaps. The other
-values keep Minecraft's units, as health in half hearts.
+values keep Minecraft's units, as health in half hearts. A name, an entity's, a player's or an item's, comes cut to 256 bytes of
+UTF-8 at a whole character. A name from an anvil never reaches that.
 
 Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selected_slot` are known. Another player's are null,
-since the client does not know them. The entities' equipment, effects, attributes, targets and inventory are still empty, until
-GDinMC sends them.
+since the client does not know them.
+
+A living entity's `held_item` and `offhand_item` each give a `MinecraftItem`, or null for an empty slot. Its `armor_items`
+gives four, for the head, chest, legs and feet. A dropped item's `item` gives its stack. Your own player's `inventory` gives 36
+slots, the hotbar's nine first, each a `MinecraftItem` or null. Another player's `inventory` is null, since the client does not
+know it. A `MinecraftItem` has the `id`, `count`, shown `name`, `damage` and `max_damage`, and its `enchantments` as id to
+level. Its `attributes` holds one Dictionary per attribute modifier, the item's defaults included, with the `attribute`,
+`amount`, `operation` and `slot`. A changed stack gives a new `MinecraftItem`, so one you keep stays as it was.
+
+```gdscript
+var owner := Minecraft.get_owner()
+var sword: MinecraftItem = owner.held_item if owner != null else null
+if sword != null and sword.enchantments.get(&"minecraft:sharpness", 0) >= 3:
+	print(sword.name, " is sharp")
+```
+
+A living entity's `attributes` gives each attribute's current value by its id, such as `&"minecraft:generic.movement_speed"`.
+Those are the attributes Minecraft sends its clients, and the game reads a new value at most half a second late. The entities'
+effects and targets are still empty, until GDinMC sends them.
 
 Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
@@ -345,7 +363,7 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 58 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 63 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
@@ -355,8 +373,12 @@ probe must. It takes four pictures and removes the stairs. Then the entities, in
 float 3 blocks above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
 `Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
 between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
-gets the old handle back. It takes four pictures. The run kills every entity but players as it starts and before it stops, so the
-kept world holds no pig. `F8` in Focus stops both games and leaves no object, buffer or
+gets the old handle back. It takes four pictures. Then the items, in both games. The run puts a diamond sword with sharpness 3 in
+the Owner's main hand, and the `Held` marker must rise only when the game reads its id, the enchantment's level and its attack
+damage modifier. The `Mode` marker must read creative. It puts 7 stone in hotbar slot 4, drops 3 apples and summons a pig with 5
+health, and the `Slot`, `Dropped` and `Health` markers must read 7, 3 on a dropped item's stack, and 5. It takes a picture. The
+run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and before it stops, so the
+kept world holds no pig, no item and no filled slot. `F8` in Focus stops both games and leaves no object, buffer or
 texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
 reports a normal close, and closes the game.
 

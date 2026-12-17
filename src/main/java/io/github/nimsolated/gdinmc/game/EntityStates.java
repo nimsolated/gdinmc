@@ -1,6 +1,12 @@
 package io.github.nimsolated.gdinmc.game;
 
+import static io.github.nimsolated.gdinmc.game.GameMessages.ATTRIBUTES;
+import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT;
+import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT_SLOTS;
 import static io.github.nimsolated.gdinmc.game.GameMessages.GONE;
+import static io.github.nimsolated.gdinmc.game.GameMessages.INVENTORY;
+import static io.github.nimsolated.gdinmc.game.GameMessages.INVENTORY_SLOTS;
+import static io.github.nimsolated.gdinmc.game.GameMessages.KIND_ENTITY;
 import static io.github.nimsolated.gdinmc.game.GameMessages.KIND_LIVING;
 import static io.github.nimsolated.gdinmc.game.GameMessages.KIND_PLAYER;
 import static io.github.nimsolated.gdinmc.game.GameMessages.LINKS;
@@ -9,6 +15,7 @@ import static io.github.nimsolated.gdinmc.game.GameMessages.MOVE;
 import static io.github.nimsolated.gdinmc.game.GameMessages.NAME;
 import static io.github.nimsolated.gdinmc.game.GameMessages.PLAYER;
 import static io.github.nimsolated.gdinmc.game.GameMessages.SPAWN;
+import static io.github.nimsolated.gdinmc.game.GameMessages.STACK;
 import static io.github.nimsolated.gdinmc.game.GameMessages.STATE;
 
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -22,16 +29,25 @@ import org.jetbrains.annotations.Nullable;
  * What one game was last sent about each Minecraft Entity the Owner's client tracks (ADR 0007): one row per entity, in parallel
  * arrays that grow and never shrink. Each {@link #scan} reads every entity through a {@link Reader}, compares each group of ENTITIES
  * with its row on the f32 and ints the game would get, and writes only the groups that differ, so an entity that did not change costs
- * no allocation and no bytes. An entity no longer read gets GONE, and its row goes to the next new entity. Names change with no cheap
- * sign, so they are read once every {@link #ROTA_TICKS} scans, each entity on its own turn by its id, and at first sight. A game that
- * starts later has its own rows, so its first scan sends every entity whole. Client thread only.
+ * no allocation and no bytes. Items are compared by the stack's object, count and damage, and only a slot that differs asks the reader
+ * whether its items changed and builds an {@link ItemValue}. An entity no longer read gets GONE, and its row goes to the next new
+ * entity. Names and attributes change with no cheap sign, so they are read once every {@link #ROTA_TICKS} scans, each entity on its
+ * own turn by its id, and at first sight. A game that starts later has its own rows, so its first scan sends every entity whole.
+ * Client thread only.
  */
 public final class EntityStates {
 
-    /** [P] Scans between two reads of an entity's names, so a new name reaches the game at most half a second late. */
+    /** [P] Scans between two reads of an entity's names and attributes, so a new value reaches the game at most half a second late. */
     public static final int ROTA_TICKS = 10;
     /** LINKS counts the passengers in a byte. */
     public static final int MAX_PASSENGERS = 255;
+    /** The most attributes a reader writes for an entity. */
+    public static final int MAX_ATTRIBUTES = 1024;
+
+    // Where the reader writes each stack: EQUIPMENT's slots in their bit order, then INVENTORY's, then a dropped item's STACK.
+    public static final int INVENTORY_SLOT = EQUIPMENT_SLOTS;
+    public static final int STACK_SLOT = INVENTORY_SLOT + INVENTORY_SLOTS;
+    public static final int ITEM_SLOTS = STACK_SLOT + 1;
 
     // Where the reader writes each value in its ints, a float as its bits: STATE's, LINKS' but the passengers, LIVING's and PLAYER's
     // but the name. Only a living entity's LIVING values and a player's PLAYER values are read.
@@ -98,6 +114,22 @@ public final class EntityStates {
 
         /** A player's name. */
         String playerName();
+
+        /**
+         * Writes the stacks the entity holds into {@code stacks} at the slots above, each the object {@link #sameItem} and {@link #item}
+         * take, with its count and damage into {@code counts} and {@code damages}: a living entity's equipment, a player's inventory
+         * when the client knows it, and a dropped item's stack. Returns which of EQUIPMENT, INVENTORY and STACK it wrote.
+         */
+        int items(Object[] stacks, int[] counts, int[] damages);
+
+        /** Whether a slot's new stack holds the same items as the one sent before. Asked only for a new object of the same numbers. */
+        boolean sameItem(Object sent, Object now);
+
+        /** The value of a stack from {@link #items}, or null for an empty one. */
+        @Nullable ItemValue item(Object stack);
+
+        /** Writes a living entity's attributes, ids as string indices, and returns how many, at most {@link #MAX_ATTRIBUTES}. */
+        int attributes(int[] ids, double[] values);
     }
 
     private final Placement placement;
@@ -119,6 +151,12 @@ public final class EntityStates {
     private String[] shownTexts = new String[16];
     private String[] customTexts = new String[16];
     private String[] playerNames = new String[16];
+    /** Per row and item slot, the stack last sent as the reader gave it, and its count and damage then. */
+    private Object[] stacks = new Object[16 * ITEM_SLOTS];
+    private int[] stackCounts = new int[16 * ITEM_SLOTS];
+    private int[] stackDamages = new int[16 * ITEM_SLOTS];
+    private int[][] attributeIds = new int[16][];
+    private double[][] attributeValues = new double[16][];
     private int scans;
 
     // The scan's scratch.
@@ -127,6 +165,14 @@ public final class EntityStates {
     private final int[] moveBits = new int[MOVE_VALUES];
     private final int[] read = new int[VALUES];
     private final int[] riders = new int[MAX_PASSENGERS];
+    private final Object[] readStacks = new Object[ITEM_SLOTS];
+    private final int[] readCounts = new int[ITEM_SLOTS];
+    private final int[] readDamages = new int[ITEM_SLOTS];
+    private final int[] readAttributeIds = new int[MAX_ATTRIBUTES];
+    private final double[] readAttributeValues = new double[MAX_ATTRIBUTES];
+    /** The entity's item slots that changed, by their bit, and their values while its entry is written. */
+    private long changedSlots;
+    private final ItemValue[] changedItems = new ItemValue[ITEM_SLOTS];
     private ByteBuffer out;
     private int messageStart;
     private int entries;
@@ -173,21 +219,28 @@ public final class EntityStates {
             if (changed(values, row * VALUES + VEHICLE, read, VEHICLE, 2) | passengersChanged(row, count) || fresh) {
                 mask |= LINKS;
             }
+            boolean living = kind == KIND_LIVING || kind == KIND_PLAYER;
             if (fresh || Math.floorMod(id - scans, ROTA_TICKS) == 0) {
                 if (namesChanged(reader, row) || fresh) {
                     mask |= NAME;
                 }
+                if (living && (attributesChanged(reader, row) || fresh)) {
+                    mask |= ATTRIBUTES;
+                }
             }
-            if ((kind == KIND_LIVING || kind == KIND_PLAYER)
-                    && (changed(values, row * VALUES + HEALTH, read, HEALTH, ARROWS + 1 - HEALTH) || fresh)) {
+            if (living && (changed(values, row * VALUES + HEALTH, read, HEALTH, ARROWS + 1 - HEALTH) || fresh)) {
                 mask |= LIVING;
+            }
+            changedSlots = 0;
+            if (kind != KIND_ENTITY) {
+                mask |= itemsChanged(reader, row);
             }
             if (kind == KIND_PLAYER && (changed(values, row * VALUES + GAME_MODE, read, GAME_MODE, VALUES - GAME_MODE)
                     | playerNameChanged(reader, row) || fresh)) {
                 mask |= PLAYER;
             }
             if (mask != 0) {
-                write(row, mask, uuidMost, uuidLeast, kind, type);
+                write(reader, row, mask, uuidMost, uuidLeast, kind, type);
             }
         }
         for (int row = 0; row < rowCount; row++) {
@@ -220,6 +273,12 @@ public final class EntityStates {
         shownTexts[row] = null;
         customTexts[row] = null;
         playerNames[row] = null;
+        // Null and 0 differ from every stack, even an empty one, so the new entity's slots all go out.
+        Arrays.fill(stacks, row * ITEM_SLOTS, (row + 1) * ITEM_SLOTS, null);
+        Arrays.fill(stackCounts, row * ITEM_SLOTS, (row + 1) * ITEM_SLOTS, 0);
+        Arrays.fill(stackDamages, row * ITEM_SLOTS, (row + 1) * ITEM_SLOTS, 0);
+        attributeIds[row] = null;
+        attributeValues[row] = null;
         return row;
     }
 
@@ -237,6 +296,11 @@ public final class EntityStates {
         shownTexts = Arrays.copyOf(shownTexts, size);
         customTexts = Arrays.copyOf(customTexts, size);
         playerNames = Arrays.copyOf(playerNames, size);
+        stacks = Arrays.copyOf(stacks, size * ITEM_SLOTS);
+        stackCounts = Arrays.copyOf(stackCounts, size * ITEM_SLOTS);
+        stackDamages = Arrays.copyOf(stackDamages, size * ITEM_SLOTS);
+        attributeIds = Arrays.copyOf(attributeIds, size);
+        attributeValues = Arrays.copyOf(attributeValues, size);
     }
 
     /** Turns what the reader wrote into MOVE's floats in the game's space. */
@@ -297,6 +361,59 @@ public final class EntityStates {
         return changed;
     }
 
+    /** Reads the attributes, and tells whether one came, went or has another value, keeping them if so. */
+    private boolean attributesChanged(Reader reader, int row) {
+        int count = reader.attributes(readAttributeIds, readAttributeValues);
+        int[] ids = attributeIds[row];
+        if (ids != null && Arrays.equals(ids, 0, ids.length, readAttributeIds, 0, count)
+                && Arrays.equals(attributeValues[row], 0, ids.length, readAttributeValues, 0, count)) {
+            return false;
+        }
+        attributeIds[row] = Arrays.copyOf(readAttributeIds, count);
+        attributeValues[row] = Arrays.copyOf(readAttributeValues, count);
+        return true;
+    }
+
+    /** Reads the stacks, and gives which of EQUIPMENT, INVENTORY and STACK have a slot whose items changed, each in changedSlots. */
+    private int itemsChanged(Reader reader, int row) {
+        int groups = reader.items(readStacks, readCounts, readDamages);
+        int changed = 0;
+        if ((groups & EQUIPMENT) != 0 && slotsChanged(reader, row, 0, EQUIPMENT_SLOTS)) {
+            changed |= EQUIPMENT;
+        }
+        if ((groups & INVENTORY) != 0 && slotsChanged(reader, row, INVENTORY_SLOT, INVENTORY_SLOTS)) {
+            changed |= INVENTORY;
+        }
+        if ((groups & STACK) != 0 && slotsChanged(reader, row, STACK_SLOT, 1)) {
+            changed |= STACK;
+        }
+        return changed;
+    }
+
+    /** Whether a slot of {@code count} from {@code first} holds other items than were sent, keeping each slot's stack in the row. */
+    private boolean slotsChanged(Reader reader, int row, int first, int count) {
+        boolean changed = false;
+        for (int slot = first; slot < first + count; slot++) {
+            int at = row * ITEM_SLOTS + slot;
+            Object sent = stacks[at];
+            Object now = readStacks[slot];
+            boolean sameNumbers = readCounts[slot] == stackCounts[at] && readDamages[slot] == stackDamages[at];
+            if (now == sent && sameNumbers) {
+                continue;
+            }
+            // The same object with other numbers changed in place. A new object, as each slot update from the server is, may hold
+            // the same items.
+            if (now == sent || !sameNumbers || sent == null || !reader.sameItem(sent, now)) {
+                changedSlots |= 1L << slot;
+                changed = true;
+            }
+            stacks[at] = now;
+            stackCounts[at] = readCounts[slot];
+            stackDamages[at] = readDamages[slot];
+        }
+        return changed;
+    }
+
     private boolean playerNameChanged(Reader reader, int row) {
         String name = reader.playerName();
         if (name.equals(playerNames[row])) {
@@ -306,15 +423,24 @@ public final class EntityStates {
         return true;
     }
 
-    /** Writes the row's entry with the groups in {@code mask}, from what the row now holds. */
-    private void write(int row, int mask, long uuidMost, long uuidLeast, int kind, int type) {
+    /** Writes the row's entry with the groups in {@code mask}, from what the row now holds and the stacks of changedSlots. */
+    private void write(Reader reader, int row, int mask, long uuidMost, long uuidLeast, int kind, int type) {
         int passengerCount = passengers[row] == null ? 0 : passengers[row].length;
-        byte[] shown = (mask & NAME) != 0 ? GameMessages.textBytes(shownTexts[row]) : NO_TEXT;
-        byte[] custom = (mask & NAME) != 0 && customTexts[row] != null ? GameMessages.textBytes(customTexts[row]) : NO_TEXT;
-        byte[] playerName = (mask & PLAYER) != 0 ? GameMessages.textBytes(playerNames[row]) : NO_TEXT;
+        byte[] shown = (mask & NAME) != 0 ? GameMessages.nameBytes(shownTexts[row]) : NO_TEXT;
+        byte[] custom = (mask & NAME) != 0 && customTexts[row] != null ? GameMessages.nameBytes(customTexts[row]) : NO_TEXT;
+        byte[] playerName = (mask & PLAYER) != 0 ? GameMessages.nameBytes(playerNames[row]) : NO_TEXT;
+        int attributeCount = (mask & ATTRIBUTES) != 0 ? attributeIds[row].length : 0;
         int bytes = 8 + ((mask & SPAWN) != 0 ? 22 : 0) + ((mask & MOVE) != 0 ? 4 * MOVE_VALUES : 0) + ((mask & STATE) != 0 ? 18 : 0)
                 + ((mask & LINKS) != 0 ? 9 + 4 * passengerCount : 0) + ((mask & NAME) != 0 ? 5 + shown.length + custom.length : 0)
-                + ((mask & LIVING) != 0 ? 17 : 0) + ((mask & PLAYER) != 0 ? 24 + playerName.length : 0);
+                + ((mask & LIVING) != 0 ? 17 : 0) + ((mask & EQUIPMENT) != 0 ? 1 : 0)
+                + ((mask & ATTRIBUTES) != 0 ? 2 + 12 * attributeCount : 0) + ((mask & PLAYER) != 0 ? 24 + playerName.length : 0)
+                + ((mask & INVENTORY) != 0 ? 1 : 0);
+        for (long slots = changedSlots; slots != 0; slots &= slots - 1) {
+            int slot = Long.numberOfTrailingZeros(slots);
+            changedItems[slot] = reader.item(stacks[row * ITEM_SLOTS + slot]);
+            // An inventory slot comes with its number.
+            bytes += ItemValue.bytes(changedItems[slot]) + (slot >= INVENTORY_SLOT && slot < STACK_SLOT ? 1 : 0);
+        }
         ensure(bytes);
         out.putInt(ids[row]).putInt(mask);
         int at = row * VALUES;
@@ -345,12 +471,42 @@ public final class EntityStates {
             out.putInt(values[at + HEALTH]).putInt(values[at + MAX_HEALTH]).putInt(values[at + ABSORPTION]).putInt(values[at + ARMOR])
                     .put((byte) Math.min(values[at + ARROWS], 255));
         }
+        if ((mask & EQUIPMENT) != 0) {
+            out.put((byte) (changedSlots & (1 << EQUIPMENT_SLOTS) - 1));
+            writeItems(0, EQUIPMENT_SLOTS, false);
+        }
+        if ((mask & ATTRIBUTES) != 0) {
+            out.putShort((short) attributeCount);
+            for (int i = 0; i < attributeCount; i++) {
+                out.putInt(attributeIds[row][i]).putDouble(attributeValues[row][i]);
+            }
+        }
         if ((mask & PLAYER) != 0) {
             putText(playerName).putInt(values[at + GAME_MODE]).put((byte) values[at + KNOWN]).putInt(values[at + HUNGER])
                     .putInt(values[at + SATURATION]).putInt(values[at + XP_LEVEL]).putInt(values[at + XP_PROGRESS])
                     .put((byte) values[at + SELECTED_SLOT]);
         }
+        if ((mask & INVENTORY) != 0) {
+            out.put((byte) Long.bitCount(changedSlots >>> INVENTORY_SLOT & (1L << INVENTORY_SLOTS) - 1));
+            writeItems(INVENTORY_SLOT, INVENTORY_SLOTS, true);
+        }
+        if ((mask & STACK) != 0) {
+            writeItems(STACK_SLOT, 1, false);
+        }
         entryWritten();
+    }
+
+    /** Writes the changed items among {@code count} slots from {@code first}, each after its number in the group if {@code numbered}. */
+    private void writeItems(int first, int count, boolean numbered) {
+        for (int slot = first; slot < first + count; slot++) {
+            if ((changedSlots & 1L << slot) != 0) {
+                if (numbered) {
+                    out.put((byte) (slot - first));
+                }
+                ItemValue.write(out, changedItems[slot]);
+                changedItems[slot] = null;
+            }
+        }
     }
 
     private void writeGone(int row) {
