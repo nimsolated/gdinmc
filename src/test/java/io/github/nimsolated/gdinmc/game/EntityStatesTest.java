@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
@@ -27,6 +28,8 @@ class EntityStatesTest {
             | GameMessages.NAME;
 
     private final FakeReader reader = new FakeReader();
+    /** The game's regions, none until a test asks for some. */
+    private final BlockCells cells = new BlockCells(NORTH);
     private ByteBuffer out = ByteBuffer.allocate(64);
 
     @Test
@@ -216,6 +219,47 @@ class EntityStatesTest {
         }
     }
 
+    @Test
+    void theNearFlagFollowsTheHitboxAcrossARegionsEdgeWithOneStateEachWay() throws ProtocolException {
+        EntityStates states = new EntityStates(NORTH);
+        regions(0, 0, 0, 4, 4, 4);
+        FakeEntity pig = entity(1, GameMessages.KIND_LIVING);
+        pig.values[EntityStates.WIDTH] = Float.floatToRawIntBits(0.9f);
+        pig.values[EntityStates.HEIGHT] = Float.floatToRawIntBits(0.9f);
+        // From x 4.55 to 5.45, beside the region.
+        pig.move = new double[] {5, 0, 2, 0, 0, 0, 0, 0, 0};
+        reader.entities.add(pig);
+        assertEquals(0, entries(scan(states)).getFirst().flags() & GameMessages.FLAG_NEAR);
+        pig.move[0] = 4.3;
+        List<Entry> crossed = entries(scan(states));
+        assertEquals(List.of(List.of(1, GameMessages.MOVE | GameMessages.STATE)), masks(out));
+        assertEquals(GameMessages.FLAG_NEAR, crossed.getFirst().flags());
+        pig.move[0] = 4.4;
+        assertEquals(List.of(List.of(1, GameMessages.MOVE)), masks(scan(states)));
+        pig.move[0] = 5;
+        List<Entry> left = entries(scan(states));
+        assertEquals(List.of(List.of(1, GameMessages.MOVE | GameMessages.STATE)), masks(out));
+        assertEquals(0, left.getFirst().flags());
+    }
+
+    @Test
+    void anEntityOfNoSizeIsNeverNearAndSpawnCarriesTheBodyClass() throws ProtocolException {
+        EntityStates states = new EntityStates(NORTH);
+        regions(-4, -4, -4, 4, 4, 4);
+        FakeEntity marker = entity(1, GameMessages.KIND_ENTITY);
+        marker.body = EntityStates.BODY_DETECTED;
+        FakeEntity pig = entity(2, GameMessages.KIND_LIVING);
+        pig.body = EntityStates.BODY_SOLID;
+        pig.values[EntityStates.WIDTH] = Float.floatToRawIntBits(0.9f);
+        pig.values[EntityStates.HEIGHT] = Float.floatToRawIntBits(0.9f);
+        reader.entities.add(marker);
+        reader.entities.add(pig);
+        List<Entry> spawned = entries(scan(states));
+        assertEquals(List.of(EntityStates.BODY_DETECTED, EntityStates.BODY_SOLID), spawned.stream().map(Entry::body).toList());
+        assertEquals(0, spawned.get(0).flags() & GameMessages.FLAG_NEAR);
+        assertEquals(GameMessages.FLAG_NEAR, spawned.get(1).flags() & GameMessages.FLAG_NEAR);
+    }
+
     /** Logs how long a scan of 2000 entities takes, for the PR's notes, and checks that a still entity costs no allocation. */
     @Test
     void twoThousandStillEntitiesAllocateNothing() {
@@ -262,7 +306,7 @@ class EntityStatesTest {
 
     private ByteBuffer scan(EntityStates states) {
         reader.at = -1;
-        out = states.scan(reader, out.clear());
+        out = states.scan(reader, cells, out.clear());
         return out.flip();
     }
 
@@ -274,7 +318,19 @@ class EntityStatesTest {
         return entity;
     }
 
-    private record Entry(int id, int mask, float[] move, String name) {
+    /** An entry's id, mask, MOVE, shown name, STATE's flags and SPAWN's body class; null or 0 for a group it lacks. */
+    private record Entry(int id, int mask, float[] move, String name, int flags, int body) {
+    }
+
+    private void regions(int... boxes) throws ProtocolException {
+        ByteBuffer payload = ByteBuffer.allocate(4 + boxes.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        payload.putInt(boxes.length / GameMessages.REGION_INTS);
+        for (int value : boxes) {
+            payload.putInt(value);
+        }
+        BlockCells.Regions latest = new BlockCells.Regions();
+        latest.add(payload.flip());
+        cells.take(latest);
     }
 
     private static List<List<Integer>> masks(ByteBuffer messages) {
@@ -298,13 +354,21 @@ class EntityStatesTest {
                 int mask = in.getInt();
                 float[] move = null;
                 String name = null;
-                skip(in, mask, GameMessages.SPAWN, 22);
+                int flags = 0;
+                int body = 0;
+                if ((mask & GameMessages.SPAWN) != 0) {
+                    body = in.get(in.position() + 17);
+                    in.position(in.position() + 22);
+                }
                 if ((mask & GameMessages.MOVE) != 0) {
                     move = new float[9];
                     in.asFloatBuffer().get(move);
                     in.position(in.position() + 36);
                 }
-                skip(in, mask, GameMessages.STATE, 18);
+                if ((mask & GameMessages.STATE) != 0) {
+                    flags = Short.toUnsignedInt(in.getShort(in.position()));
+                    in.position(in.position() + 18);
+                }
                 if ((mask & GameMessages.LINKS) != 0) {
                     in.position(in.position() + 8);
                     in.position(in.position() + 1 + 4 * Byte.toUnsignedInt(in.get(in.position())));
@@ -319,7 +383,7 @@ class EntityStatesTest {
                     text(in);
                     in.position(in.position() + 22);
                 }
-                entries.add(new Entry(id, mask, move, name));
+                entries.add(new Entry(id, mask, move, name, flags, body));
             }
             assertEquals(end, in.position());
         }
@@ -360,6 +424,7 @@ class EntityStatesTest {
         long uuidMost;
         long uuidLeast;
         int type;
+        int body;
         double[] move = new double[9];
         int[] values = new int[EntityStates.VALUES];
         int[] passengers = new int[0];
@@ -405,6 +470,11 @@ class EntityStatesTest {
         @Override
         public int type() {
             return entity().type;
+        }
+
+        @Override
+        public int body() {
+            return entity().body;
         }
 
         @Override

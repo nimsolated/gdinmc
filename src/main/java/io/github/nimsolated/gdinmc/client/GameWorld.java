@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.EntityStates;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.Placement;
@@ -23,9 +24,9 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * One running game's reading of the world (ADR 0007). Each client tick it answers the block, biome and light queries the game asked
- * since the last one, sends in ENTITIES what changed of the entities the client tracks, then sends the world's values in WORLD, which
- * closes the tick. A text goes out in STRINGS before the first message that names it. One for each live game, in that game's
- * placement. Main thread only.
+ * since the last one, sends in ENTITIES what changed of the entities the client tracks, each near when it touches the regions the
+ * game's blocks were last read for, then sends the world's values in WORLD, which closes the tick. A text goes out in STRINGS before
+ * the first message that names it. One for each live game, in that game's placement. Main thread only.
  */
 final class GameWorld implements Queries.Reader {
 
@@ -36,6 +37,8 @@ final class GameWorld implements Queries.Reader {
     /** The placement's origin block, so the game can work out Minecraft's own coordinates. */
     private final int[] origin = new int[3];
     private final StringTable strings = new StringTable();
+    /** The game's blocks, whose regions tell which entities are near. */
+    private final BlockCells cells;
     private final EntityStates entities;
     private final GameEntities reader = new GameEntities(strings);
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -46,9 +49,10 @@ final class GameWorld implements Queries.Reader {
     private ByteBuffer worldMessage = ByteBuffer.allocate(0);
     private ByteBuffer entityMessages = ByteBuffer.allocate(256);
 
-    GameWorld(GameLink.Game game, Placement placement) {
+    GameWorld(GameLink.Game game, Placement placement, BlockCells cells) {
         this.game = game;
         this.placement = placement;
+        this.cells = cells;
         entities = new EntityStates(placement);
         double[] corner = new double[3];
         placement.toWorld(corner);
@@ -67,7 +71,7 @@ final class GameWorld implements Queries.Reader {
         answers = game.queries().answer(this, placement, answers.clear());
         this.level = null;
         int dimension = strings.index(level.dimension(), GameWorld::keyText);
-        entityMessages = entities.scan(reader.start(level), entityMessages.clear());
+        entityMessages = entities.scan(reader.start(level), cells, entityMessages.clear());
         // Before the entities, the answers and WORLD, which name the new texts.
         if (strings.hasUnsent()) {
             game.send(strings.takeUnsent());

@@ -4,7 +4,8 @@ extends StaticBody3D
 ## game's moving bodies and soft bodies and along its rays, shape casts, spring arms and the paths scripts ask for,
 ## Minecraft sends the blocks in them as cells, and each cell becomes a static body
 ## made through the PhysicsServer3D on layer 32. A ray or a slide that hits a block reports this node,
-## and one that hits the Owner reports its child, so get_collider() is never null. Owns every RID it
+## and one that hits the Owner reports its child, so get_collider() is never null. The child is the Owner's
+## handle's body, and Minecraft.get_entity_from leads from it to the handle. Owns every RID it
 ## makes and frees them all when it leaves the tree. Starts after WELCOME.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
@@ -110,6 +111,22 @@ func take(message: Dictionary) -> void:
 			_set_cells(message[&"cells"])
 		GameProtocol.MessageType.OWNER:
 			_move_owner(message[&"present"], message[&"box"], message[&"lead"])
+
+
+## Ties the Owner's node and the Owner's [param handle] both ways: the handle's body is the node, and a hit on the node
+## leads to the handle.
+func tie_owner(handle: MinecraftEntity) -> void:
+	handle._body = _owner
+	_owner.set_meta(MinecraftEntity._BODY_META, handle)
+
+
+## Wakes the rigid bodies and soft bodies asleep in a region that touches [param box], round a Minecraft Entity's body
+## that came, moved, changed size or goes.
+func wake_round(box: AABB) -> void:
+	for r in _sent_region_count:
+		var sleeper := _sleeper(r)
+		if sleeper != null and _sent_region(r).intersects(box):
+			_wake_up(sleeper)
 
 
 ## Keeps the blocks along the path from [param from] to [param to] for PATH_KEPT_USEC from now. A path within PATH_MARGIN
@@ -338,24 +355,40 @@ func _set_cell(cell: Vector3i, shape_id: int) -> void:
 ## Jolt, so a changed cell wakes the rigid bodies and soft bodies whose region holds it.
 func _wake(cells: PackedInt32Array) -> void:
 	for r in _sent_region_count:
-		var node := instance_from_id(_sent_region_bodies[r])
-		var body := node as RigidBody3D
-		var soft := node as SoftBody3D
-		if not (body != null and body.sleeping or soft != null and _simulates(soft)):
+		var sleeper := _sleeper(r)
+		if sleeper == null:
 			continue
-		var at := GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES
-		var low := Vector3(_sent_regions.decode_s32(at), _sent_regions.decode_s32(at + 4), _sent_regions.decode_s32(at + 8))
-		var high := Vector3(_sent_regions.decode_s32(at + 12), _sent_regions.decode_s32(at + 16), _sent_regions.decode_s32(at + 20))
-		var region := AABB(low, high - low)
+		var region := _sent_region(r)
 		for c in range(0, cells.size(), 4):
 			# The cell's centre, so a cell that only touches the region is not in it.
 			if region.has_point(Vector3(cells[c] + 0.5, cells[c + 1] + 0.5, cells[c + 2] + 0.5)):
-				if body != null:
-					body.sleeping = false
-				else:
-					# Any impulse wakes a Jolt soft body, whose sleep the script API does not reach. GodotPhysics3D's never sleep.
-					soft.apply_central_impulse(Vector3.ZERO)
+				_wake_up(sleeper)
 				break
+
+
+## The rigid body asleep or the soft body that region [param r] was last sent for, or null.
+func _sleeper(r: int) -> Node:
+	var node := instance_from_id(_sent_region_bodies[r])
+	if node is RigidBody3D and (node as RigidBody3D).sleeping or node is SoftBody3D and _simulates(node as SoftBody3D):
+		return node
+	return null
+
+
+## Wakes a node _sleeper gave.
+static func _wake_up(sleeper: Node) -> void:
+	if sleeper is RigidBody3D:
+		(sleeper as RigidBody3D).sleeping = false
+	else:
+		# Any impulse wakes a Jolt soft body, whose sleep the script API does not reach. GodotPhysics3D's never sleep.
+		(sleeper as SoftBody3D).apply_central_impulse(Vector3.ZERO)
+
+
+## Region [param r] of the last BLOCK_REGIONS sent, in cells.
+func _sent_region(r: int) -> AABB:
+	var at := GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES
+	var low := Vector3(_sent_regions.decode_s32(at), _sent_regions.decode_s32(at + 4), _sent_regions.decode_s32(at + 8))
+	var high := Vector3(_sent_regions.decode_s32(at + 12), _sent_regions.decode_s32(at + 16), _sent_regions.decode_s32(at + 20))
+	return AABB(low, high - low)
 
 
 ## The box gives the body's size and [param lead] its place: the box's centre, but ahead of it while the Owner

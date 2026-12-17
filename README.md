@@ -239,6 +239,27 @@ Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selecte
 since the client does not know them. The entities' equipment, effects, attributes, targets and inventory are still empty, until
 GDinMC sends them.
 
+An entity near the game's physics has a body in the game's world, on collision layer 32 with a collision mask of 0. Near means
+its hitbox touches the blocks Minecraft sends for the game's bodies, rays, shape casts and paths. Living entities, boats and
+minecarts get a solid body, an AnimatableBody3D of their hitbox's size, so the game's bodies rest on them and bump into them as
+they do on blocks. Dropped items, experience orbs, projectiles, item frames, paintings and every other entity get an Area3D,
+which nothing collides with. A ray or a shape cast meets it only with `collide_with_areas` on, and an Area3D of yours notices it
+only with layer 32 in its mask. A player in spectator mode and an entity with no size get no body.
+
+`entity.body` gives an entity's body, or null while it has none. The Owner's is the `MinecraftOwner` node.
+`Minecraft.get_entity_from(collider)` leads from what a ray, a cast, a slide or an area met back to the entity's handle, and gives
+null for a block or a node of your own:
+
+```gdscript
+func _physics_process(_delta: float) -> void:
+	var entity := Minecraft.get_entity_from($Ray.get_collider())
+	if entity is MinecraftLivingEntity:
+		print("The ray meets ", entity.name)
+```
+
+A body follows its entity's `position`, moved before your scripts' `_physics_process`. The Bridge reuses body nodes, so one node
+may belong to another entity later: keep the handle, not the node.
+
 Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all

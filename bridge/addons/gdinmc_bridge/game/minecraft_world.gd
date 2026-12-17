@@ -6,6 +6,7 @@ extends RefCounted
 ## handle back, so a player who respawns and a mob that comes back into range keep theirs.
 ## No class_name: only the Minecraft classes add global names to players' projects.
 
+const EntityBodies := preload("entity_bodies.gd")
 const GameBlocks := preload("game_blocks.gd")
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
@@ -14,6 +15,8 @@ const GameProtocol := preload("game_protocol.gd")
 var connection: GameConnection
 ## Minecraft's blocks in the game, which Minecraft.need_blocks_along asks for paths.
 var blocks: GameBlocks
+## The entities' bodies in the game.
+var bodies: EntityBodies
 ## The world's values from the last WORLD, the end of Minecraft's last tick. Until the first, those outside Minecraft.
 var time_of_day := 0
 var day := 0
@@ -61,9 +64,10 @@ class _Waiter:
 	signal answered(value: Variant)
 
 
-func _init(game_connection: GameConnection, game_blocks: GameBlocks) -> void:
+func _init(game_connection: GameConnection, game_blocks: GameBlocks, entity_bodies: EntityBodies = null) -> void:
 	connection = game_connection
 	blocks = game_blocks
+	bodies = entity_bodies
 	if connection != null:
 		connection.connection_lost.connect(end)
 
@@ -164,6 +168,8 @@ func _take_entities(bytes: PackedByteArray) -> void:
 			var moved: MinecraftEntity = _by_id.get(id)
 			if moved != null:
 				moved._move(bytes, at, process_clock, physics_clock)
+				if moved._body != null and bodies != null:
+					bodies.update(moved)
 			at += GameProtocol.MOVE_BYTES
 			continue
 		if mask == GameProtocol.EntityGroup.GONE:
@@ -186,8 +192,10 @@ func _take_entities(bytes: PackedByteArray) -> void:
 				var width := bytes.decode_float(at + 6)
 				died = entity._set_state(entity_flags, _text(bytes.decode_u32(at + 2)),
 						Vector3(width, bytes.decode_float(at + 10), width), bytes.decode_s32(at + 14))
-				if entity_flags & GameProtocol.EntityFlag.OWNER and entity is MinecraftPlayer:
+				if entity_flags & GameProtocol.EntityFlag.OWNER and entity is MinecraftPlayer and entity != owner:
 					owner = entity
+					if blocks != null:
+						blocks.tie_owner(owner)
 			at += GameProtocol.STATE_BYTES
 		if mask & GameProtocol.EntityGroup.LINKS:
 			var links_end := at + 9 + bytes[at + 8] * 4
@@ -220,6 +228,9 @@ func _take_entities(bytes: PackedByteArray) -> void:
 		# After LIVING, so a killing blow's hurt comes before the death.
 		if died:
 			_events.append([entity.died])
+		if entity != null and bodies != null and (mask & (GameProtocol.EntityGroup.SPAWN | GameProtocol.EntityGroup.STATE) \
+				or entity._body != null and mask & GameProtocol.EntityGroup.MOVE):
+			bodies.update(entity)
 
 
 ## The handle of the entity a SPAWN at [param at] brings under [param id]: its old one if its uuid was seen before,
@@ -244,6 +255,7 @@ func _enter(id: int, bytes: PackedByteArray, at: int) -> MinecraftEntity:
 		_by_id.erase(entity._id)
 		_events.append([Minecraft.entity_exited, entity])
 	entity._enter(id, uuid, _text(bytes.decode_u32(at + 18)))
+	entity._body_class = bytes[at + 17]
 	_by_id[id] = entity
 	_lists_stale = true
 	_events.append([Minecraft.entity_entered, entity])
@@ -258,6 +270,8 @@ func _leave(id: int) -> void:
 	entity._present = false
 	_lists_stale = true
 	_events.append([Minecraft.entity_exited, entity])
+	if bodies != null:
+		bodies.update(entity)
 
 
 func _refresh_lists() -> void:

@@ -18,6 +18,8 @@ const _GameProtocol := preload("../game/game_protocol.gd")
 const _TICK_SECONDS := 0.05
 ## A longer jump, as a teleport, snaps rather than glides.
 const _TELEPORT_BLOCKS := 8.0
+## The meta that leads a body in the game back to its entity's handle.
+const _BODY_META := &"_minecraft_entity"
 ## By the placement's quarter turns, the cos and sin of the game's turn from Minecraft's axes, as in Placement.java.
 const _COS := [-1, 0, 1, 0]
 const _SIN := [0, 1, 0, -1]
@@ -108,10 +110,14 @@ var minecraft_position: Vector3:
 ## Minecraft's own yaw of the entity, in degrees: 0 faces south and 90 west.
 var minecraft_yaw: float:
 	get: return _angles(_progress()).x
-## The entity's body in the game, near the game's bodies, or null. A hit on it leads back here through
-## [method Minecraft.get_entity_from].
+## The entity's body in the game, a box of its hitbox on layer 32, or null. A living entity, a boat or a minecart has
+## an [AnimatableBody3D], and any other entity an [Area3D], which a ray or shape cast meets only with
+## [code]collide_with_areas[/code] on. It is there while the entity is near the game's moving bodies, rays, shape casts
+## and paths, where Minecraft's blocks are solid too. The Owner's is the body the Owner always has in the game. A hit on
+## it leads back here through [method Minecraft.get_entity_from].
 var body: CollisionObject3D:
-	get: return null
+	# The game's nodes go when it stops, while a script may still hold the handle.
+	get: return _body if is_instance_valid(_body) else null
 
 var _id := -1
 var _uuid := ""
@@ -127,6 +133,9 @@ var _vehicle := -1
 var _leash_holder := -1
 var _passengers := PackedInt32Array()
 var _dead := false
+## SPAWN's body class, and the body the game gives the entity now.
+var _body_class := 0
+var _body: CollisionObject3D
 ## The place, velocity and angles (yaw, pitch and head yaw in degrees) the entity glides from and to across a tick, and
 ## when the last MOVE came on each of the world's clocks. Nothing runs per frame: a getter works out where it is.
 var _moved := false

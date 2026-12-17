@@ -264,6 +264,18 @@ class BlockCellsTest {
         assertArrayEquals(new int[] {0, -1, -3, 0}, Arrays.copyOf(turned.changes(), turned.changeCount() * 4));
     }
 
+    @Test
+    void aBoxTouchesARegionItIsInOrMeetsAndNotOneBesideIt() throws ProtocolException {
+        assertFalse(cells.touches(new double[] {0, 0, 0, 1, 1, 1}));
+        regions(0, 0, 0, 4, 4, 4, 10, 0, 0, 12, 2, 2);
+        assertTrue(cells.touches(new double[] {1.2, 0, 1.2, 2.1, 0.9, 2.1}));
+        assertTrue(cells.touches(new double[] {4, 1, 1, 5, 2, 2}));
+        assertTrue(cells.touches(new double[] {10.5, 1, 1, 10.7, 3, 1.5}));
+        assertFalse(cells.touches(new double[] {4.01, 1, 1, 5, 2, 2}));
+        assertFalse(cells.touches(new double[] {1, 4.5, 1, 2, 6, 2}));
+        assertFalse(cells.touches(new double[] {6, 0, 0, 9.9, 1, 1}));
+    }
+
     private void regions(int... boxes) throws ProtocolException {
         latest.add(payload(boxes));
         cells.take(latest);

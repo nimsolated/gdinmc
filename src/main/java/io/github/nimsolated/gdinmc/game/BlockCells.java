@@ -195,6 +195,22 @@ public final class BlockCells {
         return cells;
     }
 
+    /**
+     * Whether {@code box}, min x, y, z then max x, y, z in the game's space, touches a region the game last asked for, so a Minecraft
+     * Entity there gets a body where blocks are solid. Faces that meet count.
+     */
+    public boolean touches(double[] box) {
+        // shortcut: the regions as asked, not cut to MAX_BLOCK_CELLS, so past the cap a body can stand where no block is solid; test
+        // the cut boxes if a game hits the cap.
+        for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
+            if (box[0] <= regions[at + 3] && regions[at] <= box[3] && box[1] <= regions[at + 4] && regions[at + 1] <= box[4]
+                    && box[2] <= regions[at + 5] && regions[at + 2] <= box[5]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Turns the taken regions into the world's boxes, keeping those of the last scan to tell which cells are new. */
     private void cutRegions() {
         int[] spare = oldBoxes;

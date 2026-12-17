@@ -232,7 +232,7 @@ public final class GamePlay {
         Placement at = placement.movedRight(GAME_SPACING * slot);
         GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
         GAMES[slot] = new GameBlocks(game, at, objects);
-        WORLDS[slot] = new GameWorld(game, at);
+        WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
         starts++;
     }
 
