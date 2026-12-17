@@ -54,6 +54,30 @@ class QueriesTest {
     }
 
     @Test
+    void aSavedDataQueryGoesToTheReaderToAskAndOneItCannotAskIsAnsweredNotFound() throws ProtocolException {
+        Queries queries = new Queries();
+        for (int request = 5; request <= 6; request++) {
+            queries.add(ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).putInt(request).put((byte) GameMessages.QUERY_SAVED_DATA)
+                    .putInt(40 + request).flip());
+        }
+        List<String> asked = new ArrayList<>();
+        ByteBuffer answers = queries.answer(new Queries.Reader() {
+            @Override
+            public int read(int kind, int x, int y, int z, int[] values) {
+                throw new AssertionError("a saved-data query is about no point");
+            }
+
+            @Override
+            public boolean savedData(int request, int entity) {
+                asked.add(request + " about " + entity);
+                return request == 5;
+            }
+        }, PLACEMENT, ByteBuffer.allocate(0));
+        assertEquals(List.of("5 about 45", "6 about 46"), asked);
+        assertArrayEquals(answer(6, GameMessages.QUERY_SAVED_DATA, new int[0], 0), bytes(answers.flip()), "only 6 is answered now");
+    }
+
+    @Test
     void pastTheCapAQueryIsAnsweredNotFoundAtOnceAndTheOthersStillWait() throws ProtocolException {
         Queries queries = new Queries();
         for (int i = 0; i < Queries.MAX_WAITING; i++) {

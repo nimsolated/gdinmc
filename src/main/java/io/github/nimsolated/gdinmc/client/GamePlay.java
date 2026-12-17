@@ -179,6 +179,9 @@ public final class GamePlay {
                 paused = !paused;
                 session.gameSuspend(paused);
             }
+            if (!paused) {
+                ServerValues.tick();
+            }
             for (int slot = 0; slot < GAMES.length; slot++) {
                 if (GAMES[slot] != null) {
                     GAMES[slot].tick(minecraft.level, player);

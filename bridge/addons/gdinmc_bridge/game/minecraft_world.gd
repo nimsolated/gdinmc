@@ -104,12 +104,15 @@ func take(message: Dictionary) -> void:
 ## Asks Minecraft about [param point] in the game's space and returns the answer once it comes, a tick later: what
 ## Minecraft.get_block, get_biome or get_light give for [param kind]. Null when the link ends first.
 func ask(kind: GameProtocol.QueryKind, point: Vector3) -> Variant:
-	var waiter := _Waiter.new()
-	_waiters[_next_request] = waiter
 	GameProtocol.write_query(_query, _next_request, kind, point)
-	_next_request = (_next_request + 1) & 0xFFFFFFFF
-	connection.send(_query)
-	return await waiter.answered
+	return await _send_query()
+
+
+## Asks the server for the saved data of the entity with network id [param id] and returns it once it comes, as
+## MinecraftEntity.get_saved_data gives it. Null when the link ends first.
+func ask_saved_data(id: int) -> Variant:
+	GameProtocol.write_saved_data_query(_query, _next_request, id)
+	return await _send_query()
 
 
 ## Every tracked entity's handle. The array is read-only.
@@ -145,6 +148,15 @@ func step() -> void:
 ## Steps the clock the handles read in physics frames by one physics tick. GDinMC's game autoload calls it on each.
 func step_physics() -> void:
 	physics_clock += 1.0 / Engine.physics_ticks_per_second
+
+
+## Sends the query in _query, which names the next request, and returns its answer once it comes.
+func _send_query() -> Variant:
+	var waiter := _Waiter.new()
+	_waiters[_next_request] = waiter
+	_next_request = (_next_request + 1) & 0xFFFFFFFF
+	connection.send(_query)
+	return await waiter.answered
 
 
 ## Ends every query still waiting with null, as when the link ends or the game stops, and drops the signals not yet
@@ -412,6 +424,8 @@ func _answer_value(message: Dictionary) -> Variant:
 			return {&"id": _text(message[&"id"]), &"state": state}
 		GameProtocol.QueryKind.BIOME:
 			return _text(message[&"id"])
+		GameProtocol.QueryKind.SAVED_DATA:
+			return message[&"value"]
 	return {&"block": message[&"block"], &"sky": message[&"sky"]}
 
 

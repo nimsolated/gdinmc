@@ -24,9 +24,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * One running game's reading of the world (ADR 0007). Each client tick it answers the block, biome and light queries the game asked
- * since the last one, sends in ENTITIES what changed of the entities the client tracks, each near when it touches the regions the
- * game's blocks were last read for, then sends the world's values in WORLD, which closes the tick. A text goes out in STRINGS before
- * the first message that names it. One for each live game, in that game's placement. Main thread only.
+ * since the last one and hands its saved-data queries to {@link ServerValues}, sends in ENTITIES what changed of the entities the
+ * client tracks, each near when it touches the regions the game's blocks were last read for, then sends the world's values in WORLD,
+ * which closes the tick. A text goes out in STRINGS before the first message that names it. One for each live game, in that game's
+ * placement. Main thread only.
  */
 final class GameWorld implements Queries.Reader {
 
@@ -122,6 +123,11 @@ final class GameWorld implements Queries.Reader {
                 return 2;
             }
         }
+    }
+
+    @Override
+    public boolean savedData(int request, int entity) {
+        return ServerValues.askSavedData(game, request, entity);
     }
 
     private static String keyText(ResourceKey<?> key) {

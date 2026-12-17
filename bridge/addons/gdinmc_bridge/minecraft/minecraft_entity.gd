@@ -149,10 +149,20 @@ var _process_arrival := 0.0
 var _physics_arrival := 0.0
 
 
-## The entity's whole saved data from the server, as a Dictionary, so call it with [code]await[/code]. Null without
-## GDinMC on the server and past the server's limits.
+## The entity's whole saved data, as the server saves it, a tick or two later, so call it with [code]await[/code]. Gives
+## a Dictionary with text keys, such as [code]data["Health"][/code]. Whole numbers come as int and decimals as float,
+## texts as String, lists as Array and compounds as Dictionary, and byte, int and long arrays as PackedByteArray,
+## PackedInt32Array and PackedInt64Array, such as the 4 ints of [code]data["UUID"][/code].
+## [br][br]
+## Null without GDinMC on the server or with its [code]serverValues[/code] config off, for another player unless its
+## [code]readOtherPlayers[/code] config is on, past 4 requests a second or 8 at once from all of the Owner's games, past
+## 512 KiB of saved data or a tree too big or deeper than 64 levels for the game, when the server does not answer within
+## 5 seconds, while the entity is not present, and when the game stops first. Outside Minecraft it gives null in the
+## same frame.
 func get_saved_data() -> Variant:
-	return null
+	if Minecraft._world == null or not _present:
+		return null
+	return await Minecraft._world.ask_saved_data(_id)
 
 
 ## Comes into the world under [param id], new or back. Its first MOVE snaps, and its first health starts afresh.
