@@ -24,6 +24,10 @@ _Avoid_: running game, game window, F5 game, play mode
 One visible 3D object of the Game Process, drawn in the Minecraft world where the Game Process puts it.
 _Avoid_: entity, game entity, model, prop
 
+**Minecraft Entity**:
+Any entity of the Minecraft world, such as a player, a mob or a dropped item, as opposed to a Game Object. The Game Process can read it but never changes it.
+_Avoid_: entity on its own, mob, actor
+
 ### Views in Minecraft
 
 **Editor Screen**:
