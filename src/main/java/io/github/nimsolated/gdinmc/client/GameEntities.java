@@ -4,7 +4,11 @@ import static io.github.nimsolated.gdinmc.game.EntityStates.*;
 import static io.github.nimsolated.gdinmc.game.GameMessages.*;
 
 import io.github.nimsolated.gdinmc.game.EntityStates;
+import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.game.ItemValue;
 import io.github.nimsolated.gdinmc.game.StringTable;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
@@ -13,16 +17,26 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.core.Holder;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.GameType;
 import org.jetbrains.annotations.Nullable;
 
@@ -31,6 +45,13 @@ import org.jetbrains.annotations.Nullable;
  * entity with plain getters, so it builds nothing for an entity. Main thread only.
  */
 final class GameEntities implements EntityStates.Reader {
+
+    /** EQUIPMENT's slots in their bit order, kept since {@code values()} copies its array on each call. */
+    private static final EquipmentSlot[] EQUIPMENT_ORDER = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.HEAD,
+            EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+    /** The attributes the server sends a client, the only ones whose values a client knows. Built once. */
+    private static final List<Holder.Reference<Attribute>> SYNCED_ATTRIBUTES = BuiltInRegistries.ATTRIBUTE.holders()
+            .filter(attribute -> attribute.value().isClientSyncable()).toList();
 
     private final StringTable strings;
     private Iterator<Entity> entities = Collections.emptyIterator();
@@ -181,12 +202,86 @@ final class GameEntities implements EntityStates.Reader {
         return ((Player) entity).getGameProfile().getName();
     }
 
+    @Override
+    public int items(Object[] stacks, int[] counts, int[] damages) {
+        if (entity instanceof ItemEntity item) {
+            put(stacks, counts, damages, STACK_SLOT, item.getItem());
+            return STACK;
+        }
+        LivingEntity living = (LivingEntity) entity;
+        for (int slot = 0; slot < EQUIPMENT_SLOTS; slot++) {
+            put(stacks, counts, damages, slot, living.getItemBySlot(EQUIPMENT_ORDER[slot]));
+        }
+        // The client knows the Owner's inventory only.
+        if (living != owner) {
+            return EQUIPMENT;
+        }
+        NonNullList<ItemStack> inventory = owner.getInventory().items;
+        for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
+            put(stacks, counts, damages, INVENTORY_SLOT + slot, inventory.get(slot));
+        }
+        return EQUIPMENT | INVENTORY;
+    }
+
+    private static void put(Object[] stacks, int[] counts, int[] damages, int slot, ItemStack stack) {
+        stacks[slot] = stack;
+        counts[slot] = stack.getCount();
+        // Most of a mob's slots are empty, and an empty stack's damage would look up its components for nothing.
+        damages[slot] = stack.isEmpty() ? 0 : stack.getDamageValue();
+    }
+
+    @Override
+    public boolean sameItem(Object sent, Object now) {
+        return ItemStack.matches((ItemStack) sent, (ItemStack) now);
+    }
+
+    /** The stack's value, with its attribute modifiers as NeoForge works them out: the stack's own, else the item's defaults. */
+    @Override
+    public @Nullable ItemValue item(Object held) {
+        ItemStack stack = (ItemStack) held;
+        if (stack.isEmpty()) {
+            return null;
+        }
+        List<ItemValue.Enchantment> enchantments = new ArrayList<>();
+        for (Object2IntMap.Entry<Holder<Enchantment>> entry : stack.getTagEnchantments().entrySet()) {
+            enchantments.add(new ItemValue.Enchantment(strings.index(entry.getKey(), Holder::getRegisteredName), entry.getIntValue()));
+        }
+        List<ItemValue.Modifier> modifiers = new ArrayList<>();
+        for (ItemAttributeModifiers.Entry entry : stack.getAttributeModifiers().modifiers()) {
+            AttributeModifier modifier = entry.modifier();
+            modifiers.add(new ItemValue.Modifier(strings.index(entry.attribute(), Holder::getRegisteredName), modifier.amount(),
+                    strings.index(modifier.operation(), AttributeModifier.Operation::getSerializedName),
+                    strings.index(entry.slot(), EquipmentSlotGroup::getSerializedName)));
+        }
+        return new ItemValue(strings.index(stack.getItem(), GameEntities::itemText), stack.getCount(),
+                GameMessages.textBytes(stack.getHoverName().getString()), stack.getDamageValue(), stack.getMaxDamage(), enchantments,
+                modifiers);
+    }
+
+    @Override
+    public int attributes(int[] ids, double[] values) {
+        AttributeMap attributes = ((LivingEntity) entity).getAttributes();
+        int count = 0;
+        for (int i = 0; i < SYNCED_ATTRIBUTES.size() && count < ids.length; i++) {
+            Holder<Attribute> attribute = SYNCED_ATTRIBUTES.get(i);
+            if (attributes.hasAttribute(attribute)) {
+                ids[count] = strings.index(attribute, Holder::getRegisteredName);
+                values[count++] = attributes.getValue(attribute);
+            }
+        }
+        return count;
+    }
+
     private static int idOf(@Nullable Entity other) {
         return other == null ? -1 : other.getId();
     }
 
     private static String typeText(EntityType<?> type) {
         return BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
+    }
+
+    private static String itemText(Item item) {
+        return BuiltInRegistries.ITEM.getKey(item).toString();
     }
 
     private static String poseText(Pose pose) {

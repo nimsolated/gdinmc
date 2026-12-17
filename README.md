@@ -236,8 +236,25 @@ an entity in `_process` or `_physics_process` moves smoothly. A jump of more tha
 values keep Minecraft's units, as health in half hearts.
 
 Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selected_slot` are known. Another player's are null,
-since the client does not know them. The entities' equipment, effects, attributes, targets and inventory are still empty, until
-GDinMC sends them.
+since the client does not know them.
+
+A living entity's `held_item` and `offhand_item` each give a `MinecraftItem`, or null for an empty slot. Its `armor_items`
+gives four, for the head, chest, legs and feet. A dropped item's `item` gives its stack. Your own player's `inventory` gives 36
+slots, the hotbar's nine first, each a `MinecraftItem` or null. Another player's `inventory` is null, since the client does not
+know it. A `MinecraftItem` has the `id`, `count`, shown `name`, `damage` and `max_damage`, and its `enchantments` as id to
+level. Its `attributes` holds one Dictionary per attribute modifier, the item's defaults included, with the `attribute`,
+`amount`, `operation` and `slot`. A changed stack gives a new `MinecraftItem`, so one you keep stays as it was.
+
+```gdscript
+var owner := Minecraft.get_owner()
+var sword: MinecraftItem = owner.held_item if owner != null else null
+if sword != null and sword.enchantments.get(&"minecraft:sharpness", 0) >= 3:
+	print(sword.name, " is sharp")
+```
+
+A living entity's `attributes` gives each attribute's current value by its id, such as `&"minecraft:generic.movement_speed"`.
+Those are the attributes Minecraft sends its clients, and the game reads a new value at most half a second late. The entities'
+effects and targets are still empty, until GDinMC sends them.
 
 Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 

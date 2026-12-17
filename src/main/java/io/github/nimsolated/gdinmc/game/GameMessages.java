@@ -52,7 +52,16 @@ public final class GameMessages {
     public static final int LINKS = 1 << 4;
     public static final int NAME = 1 << 5;
     public static final int LIVING = 1 << 6;
+    public static final int EQUIPMENT = 1 << 7;
+    public static final int ATTRIBUTES = 1 << 8;
     public static final int PLAYER = 1 << 9;
+    public static final int INVENTORY = 1 << 10;
+    public static final int STACK = 1 << 11;
+
+    /** EQUIPMENT's slots, each by its bit: main hand, off hand, head, chest, legs and feet. */
+    public static final int EQUIPMENT_SLOTS = 6;
+    /** INVENTORY's slots, the hotbar's nine first. */
+    public static final int INVENTORY_SLOTS = 36;
 
     // SPAWN's kinds, the nearest of these classes the entity extends.
     public static final int KIND_ENTITY = 0;
