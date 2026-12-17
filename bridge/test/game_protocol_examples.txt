@@ -2,8 +2,8 @@
 # Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, game protocol 3, token "abc123"
-hello = 0d00000001030000000600616263313233
+# HELLO, game protocol 4, token "abc123"
+hello = 0d00000001040000000600616263313233
 # WELCOME
 welcome = 0100000065
 # MESH, id 2, two surfaces. The first is one triangle: positions (0,0,0) (1,0,0) (0,1,0), normals all (0,0,1), UVs (0,0) (1,0) (0,1),
@@ -39,3 +39,18 @@ block_shapes = 5900000066020000000000000001000000000000000000000000000000803f000
 block_cells = 25000000670200000001000000fffffffffdffffff00000000feffffff0500000007000000ffffffff
 # OWNER: in the game, its box from (0.2, 0, 0.2) to (0.8, 1.8, 0.8), and its body led to the box's centre (0.5, 0.9, 0.5)
 owner = 260000006801cdcc4c3e00000000cdcc4c3ecdcc4c3f6666e63fcdcc4c3f0000003f6666663f0000003f
+# QUERY, request 7: the block at (1.5, -2, 0.25) in the game's space
+query = 120000000d07000000010000c03f000000c00000803e
+# STRINGS from index 1: "minecraft:oak_stairs", "facing", "east", "minecraft:overworld" and "minecraft:plains"
+strings = 5400000069010000000500000014006d696e6563726166743a6f616b5f7374616972730600666163696e6704006561737413006d696e6563726166743a6f766572776f726c6410006d696e6563726166743a706c61696e73
+# WORLD: tick 1234, no flags, the placement's origin at block (10, -60, -5) turned 2 quarter turns, time of day 6000 on day 3,
+# rain 0.5, thunder 0.25, in dimension string 4
+world = 270000006ad2040000000a000000c4fffffffbffffff0270170000030000000000003f0000803e04000000
+# ANSWER to request 7, a block: string 1 with one state property, string 2 set to string 3
+answer_block = 140000006c07000000010101000000010200000003000000
+# ANSWER to request 8, a biome: string 5
+answer_biome = 0b0000006c08000000020105000000
+# ANSWER to request 9, light: block light 3, sky light 15
+answer_light = 090000006c090000000301030f
+# ANSWER to request 10, a block, not found: no chunk is loaded there
+answer_not_found = 070000006c0a0000000100

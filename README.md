@@ -185,8 +185,26 @@ day, rain and thunder are 0, and the dimension is empty. `Minecraft.has_server_v
 `Minecraft.entity_entered` and `Minecraft.entity_exited` never fire. Nothing logs an error, so a script that uses the classes
 runs the same everywhere.
 
-For now only `is_in_minecraft()` and `need_blocks_along` work in Minecraft. The entities, the world's values and the queries
-give there what they give outside Minecraft, until GDinMC sends them.
+In Minecraft, the world's values come every tick: `get_time_of_day()` in ticks from 0 to 23999, `get_day()`, `get_rain()` and
+`get_thunder()` from 0 to 1, and `get_dimension()`, such as `&"minecraft:overworld"`. The game waits up to 2 seconds as it
+starts for the first of them, so every `_ready` in your scene reads Minecraft's values. The game starts about a tenth of a second
+later for it.
+
+`get_block(point)`, `get_biome(point)` and `get_light(point)` ask Minecraft about a point in the game's space, and the answer
+comes a tick later, so call them with `await`:
+
+```gdscript
+var block = await Minecraft.get_block(Vector3(0.5, 0.5, -3.5))
+if block != null and block.id == &"minecraft:oak_stairs" and block.state.get(&"facing") == &"east":
+	print("East-facing stairs")
+var light = await Minecraft.get_light($Lamp.global_position)
+```
+
+A block is `{id, state}`, with the state's properties as names, a biome is its id, and light is `{block, sky}`, each from 0 to
+15. Each gives null where Minecraft has no chunk loaded, above and below the world, and when the game stops before the answer
+comes. Outside Minecraft each gives null at once, so the `await` ends in the same frame.
+
+The entities still give what they give outside Minecraft, until GDinMC sends them.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
 resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected
@@ -292,11 +310,15 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 46 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 52 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
-classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. `F8` in Focus stops
-both games and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks
-the editor to quit, checks that the screen reports a normal close, and closes the game.
+classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
+`MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
+13000`, `time set noon`, `weather rain` and `weather clear`, and read plains and sky light 15. The run sets oak stairs facing west,
+then east, at one cell of game 0's space, where only game 0's probe may see them, then at the cell 16 blocks east, where game 1's
+probe must. It takes four pictures and removes the stairs. `F8` in Focus stops both games and leaves no object, buffer or
+texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
+reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

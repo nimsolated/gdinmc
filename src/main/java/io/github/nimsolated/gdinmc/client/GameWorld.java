@@ -1,0 +1,123 @@
+package io.github.nimsolated.gdinmc.client;
+
+import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.game.Placement;
+import io.github.nimsolated.gdinmc.game.Queries;
+import io.github.nimsolated.gdinmc.game.StringTable;
+import java.nio.ByteBuffer;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * One running game's reading of the world (ADR 0007). Each client tick it answers the block, biome and light queries the game asked
+ * since the last one, then sends the world's values in WORLD, which closes the tick. A text goes out in STRINGS before the first
+ * message that names it. One for each live game, in that game's placement. Main thread only.
+ */
+final class GameWorld implements Queries.Reader {
+
+    private static final long TICKS_PER_DAY = 24000;
+
+    private final GameLink.Game game;
+    private final Placement placement;
+    /** The placement's origin block, so the game can work out Minecraft's own coordinates. */
+    private final int[] origin = new int[3];
+    private final StringTable strings = new StringTable();
+    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+    /** The level the queries read, held only while the tick answers them. */
+    private @Nullable ClientLevel level;
+    /** Reused every tick, so a tick allocates nothing once they have grown. A send copies them. */
+    private ByteBuffer answers = ByteBuffer.allocate(256);
+    private ByteBuffer worldMessage = ByteBuffer.allocate(0);
+
+    GameWorld(GameLink.Game game, Placement placement) {
+        this.game = game;
+        this.placement = placement;
+        double[] corner = new double[3];
+        placement.toWorld(corner);
+        for (int i = 0; i < 3; i++) {
+            origin[i] = (int) corner[i];
+        }
+    }
+
+    void tick(ClientLevel level) {
+        // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the queries wait, and the next WORLD comes.
+        if (game.backlogged()) {
+            return;
+        }
+        this.level = level;
+        answers = game.queries().answer(this, placement, answers.clear());
+        this.level = null;
+        int dimension = strings.index(level.dimension(), GameWorld::keyText);
+        // Before the answers and WORLD, which name the new texts.
+        if (strings.hasUnsent()) {
+            game.send(strings.takeUnsent());
+        }
+        if (answers.position() > 0) {
+            game.send(answers.flip());
+        }
+        long dayTime = level.getDayTime();
+        worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), 0, origin, placement.turns(),
+                (int) Math.floorMod(dayTime, TICKS_PER_DAY), (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1),
+                level.getThunderLevel(1), dimension);
+        game.send(worldMessage);
+    }
+
+    @Override
+    public int read(int kind, int x, int y, int z, int[] values) {
+        // The client has no chunk there, also above and below the world.
+        LevelChunk chunk = level.getChunkSource().getChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z), false);
+        if (chunk == null || level.isOutsideBuildHeight(y)) {
+            return 0;
+        }
+        pos.set(x, y, z);
+        switch (kind) {
+            case GameMessages.QUERY_BLOCK -> {
+                BlockState state = chunk.getBlockState(pos);
+                values[0] = strings.index(state.getBlock(), GameWorld::blockText);
+                int count = 1;
+                for (Property<?> property : state.getProperties()) {
+                    if (count == values.length) {
+                        break;
+                    }
+                    values[count++] = strings.index(property.getName());
+                    values[count++] = strings.index(state.getValue(property), GameWorld::valueText);
+                }
+                return count;
+            }
+            case GameMessages.QUERY_BIOME -> {
+                values[0] = strings.index(level.getBiome(pos), Holder::getRegisteredName);
+                return 1;
+            }
+            default -> {
+                values[0] = level.getBrightness(LightLayer.BLOCK, pos);
+                values[1] = level.getBrightness(LightLayer.SKY, pos);
+                return 2;
+            }
+        }
+    }
+
+    private static String keyText(ResourceKey<?> key) {
+        return key.location().toString();
+    }
+
+    private static String blockText(Block block) {
+        return BuiltInRegistries.BLOCK.getKey(block).toString();
+    }
+
+    /** What the value's property names it: Minecraft's enum, integer and boolean properties all name a value this way. */
+    private static String valueText(Comparable<?> value) {
+        return value instanceof StringRepresentable named ? named.getSerializedName() : value.toString();
+    }
+}

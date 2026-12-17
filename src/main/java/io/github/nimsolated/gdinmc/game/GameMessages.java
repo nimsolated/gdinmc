@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 3;
+    public static final int GAME_PROTOCOL_VERSION = 4;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -31,12 +31,25 @@ public final class GameMessages {
     public static final byte BLOCK_REGIONS = 10;
     public static final byte BODY = 11;
     public static final byte POINTS = 12;
+    public static final byte QUERY = 13;
 
     // Mod to game.
     public static final byte WELCOME = 101;
     public static final byte BLOCK_SHAPES = 102;
     public static final byte BLOCK_CELLS = 103;
     public static final byte OWNER = 104;
+    public static final byte STRINGS = 105;
+    public static final byte WORLD = 106;
+    public static final byte ANSWER = 108;
+
+    // QUERY and ANSWER kinds: what the game asks about a point in its space.
+    public static final int QUERY_BLOCK = 1;
+    public static final int QUERY_BIOME = 2;
+    public static final int QUERY_LIGHT = 3;
+    /** {@link #decodeQuery} writes a query as its request, its kind, then x, y and z as float bits. */
+    public static final int QUERY_INTS = 5;
+    private static final int QUERY_BYTES = 4 + 1 + 3 * Float.BYTES;
+    private static final int WORLD_BYTES = 4 + 1 + 3 * 4 + 1 + 4 + 4 + 4 + 4 + 4;
 
     /** A region is min x, y, z then max x, y, z in whole cells, the max past the last cell. */
     public static final int REGION_INTS = 6;
@@ -332,6 +345,83 @@ public final class GameMessages {
             message.putFloat((float) value);
         }
         return message.flip();
+    }
+
+    /**
+     * Reads a QUERY payload of a block, a biome or a light into {@code into} from {@code at}, {@link #QUERY_INTS} ints, allocating
+     * nothing. Any other kind ends the link.
+     */
+    public static void decodeQuery(ByteBuffer payload, int[] into, int at) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() != QUERY_BYTES) {
+            throw new ProtocolException("The game's QUERY is %d bytes, not %d".formatted(payload.remaining(), QUERY_BYTES));
+        }
+        into[at] = payload.getInt();
+        into[at + 1] = Byte.toUnsignedInt(payload.get());
+        if (into[at + 1] < QUERY_BLOCK || into[at + 1] > QUERY_LIGHT) {
+            throw new ProtocolException("The game asked a query of kind %d".formatted(into[at + 1]));
+        }
+        for (int i = 2; i < QUERY_INTS; i++) {
+            into[at + i] = payload.getInt();
+        }
+    }
+
+    /** A STRINGS message of {@code texts} from index {@code from} on, each as a u16 byte count and UTF-8. */
+    public static ByteBuffer encodeStrings(List<String> texts, int from) {
+        byte[][] utf8 = new byte[texts.size() - from][];
+        int bytes = 8;
+        for (int i = 0; i < utf8.length; i++) {
+            utf8[i] = texts.get(from + i).getBytes(StandardCharsets.UTF_8);
+            bytes += 2 + utf8[i].length;
+        }
+        ByteBuffer message = message(STRINGS, bytes).putInt(from).putInt(utf8.length);
+        for (byte[] text : utf8) {
+            message.putShort((short) text.length).put(text);
+        }
+        return message.flip();
+    }
+
+    /**
+     * A WORLD message, written into {@code reuse} when it is big enough. The origin is the placement's block x, y, z and the turns
+     * its quarter turns; the dimension is a string index.
+     */
+    public static ByteBuffer encodeWorld(ByteBuffer reuse, int tick, int flags, int[] origin, int turns, int timeOfDay, int day,
+            float rain, float thunder, int dimension) {
+        return message(reuse, WORLD, WORLD_BYTES).putInt(tick).put((byte) flags).putInt(origin[0]).putInt(origin[1]).putInt(origin[2])
+                .put((byte) turns).putInt(timeOfDay).putInt(day).putFloat(rain).putFloat(thunder).putInt(dimension).flip();
+    }
+
+    /**
+     * Appends an ANSWER to request {@code request} of {@code kind} to the messages in {@code into}, which is in write mode, and returns
+     * {@code into}, or a bigger copy when it had no room. {@code values} holds the first {@code count} values: none for not found;
+     * for a block its id, then key and value per state property; for a biome its id; for light block light, then sky light.
+     */
+    public static ByteBuffer appendAnswer(ByteBuffer into, int request, int kind, int[] values, int count) {
+        int found = count == 0 ? 0 : switch (kind) {
+            case QUERY_BLOCK -> 4 + 1 + (count - 1) * 4;
+            case QUERY_BIOME -> 4;
+            default -> 2;
+        };
+        int bytes = Messages.HEADER_BYTES + 4 + 1 + 1 + found;
+        if (into.remaining() < bytes) {
+            into = ByteBuffer.allocate(Math.max(into.capacity() * 2, into.position() + bytes)).put(into.flip());
+        }
+        into.order(ByteOrder.LITTLE_ENDIAN).putInt(bytes - Messages.LENGTH_BYTES).put(ANSWER).putInt(request).put((byte) kind)
+                .put((byte) (count == 0 ? 0 : 1));
+        if (count == 0) {
+            return into;
+        }
+        switch (kind) {
+            case QUERY_BLOCK -> {
+                into.putInt(values[0]).put((byte) ((count - 1) / 2));
+                for (int i = 1; i < count; i++) {
+                    into.putInt(values[i]);
+                }
+            }
+            case QUERY_BIOME -> into.putInt(values[0]);
+            default -> into.put((byte) values[0]).put((byte) values[1]);
+        }
+        return into;
     }
 
     private static Mesh decodeMesh(ByteBuffer payload) throws ProtocolException {

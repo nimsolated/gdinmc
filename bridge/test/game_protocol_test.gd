@@ -147,3 +147,56 @@ func test_body_matches_the_example() -> void:
 		[GameProtocol.ShapeType.SPHERE, Transform3D.IDENTITY, PackedFloat32Array([0.5])],
 	]
 	assert_array(GameProtocol.encode_body(4, 0x80000001, GameProtocol.MOVING_RIGID_BODY, shapes)).is_equal(_examples["body"])
+
+func test_query_matches_the_example() -> void:
+	var bytes := PackedByteArray()
+	GameProtocol.write_query(bytes, 7, GameProtocol.QueryKind.BLOCK, Vector3(1.5, -2, 0.25))
+	assert_array(bytes).is_equal(_examples["query"])
+
+
+func test_strings_match_the_example() -> void:
+	var message := GameProtocol.decode(_examples["strings"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.STRINGS)
+	assert_int(message[&"first"]).is_equal(1)
+	assert_array(message[&"texts"]).is_equal(PackedStringArray(["minecraft:oak_stairs", "facing", "east",
+			"minecraft:overworld", "minecraft:plains"]))
+
+
+func test_strings_whose_count_runs_past_the_message_are_refused() -> void:
+	var bytes := _examples["strings"].duplicate()
+	bytes.encode_u32(GameProtocol.HEADER_BYTES + 4, 6)
+	assert_dict(GameProtocol.decode(bytes)).is_empty()
+
+
+func test_world_matches_the_example() -> void:
+	assert_dict(GameProtocol.decode(_examples["world"])).is_equal({
+		&"type": GameProtocol.MessageType.WORLD,
+		&"tick": 1234,
+		&"flags": 0,
+		&"origin": Vector3i(10, -60, -5),
+		&"turns": 2,
+		&"time_of_day": 6000,
+		&"day": 3,
+		&"rain": 0.5,
+		&"thunder": 0.25,
+		&"dimension": 4,
+	})
+
+
+func test_answers_match_the_examples() -> void:
+	var answer := GameProtocol.MessageType.ANSWER
+	assert_dict(GameProtocol.decode(_examples["answer_block"])).is_equal({&"type": answer, &"request": 7,
+			&"kind": GameProtocol.QueryKind.BLOCK, &"found": true, &"id": 1, &"state": PackedInt32Array([2, 3])})
+	assert_dict(GameProtocol.decode(_examples["answer_biome"])).is_equal({&"type": answer, &"request": 8,
+			&"kind": GameProtocol.QueryKind.BIOME, &"found": true, &"id": 5})
+	assert_dict(GameProtocol.decode(_examples["answer_light"])).is_equal({&"type": answer, &"request": 9,
+			&"kind": GameProtocol.QueryKind.LIGHT, &"found": true, &"block": 3, &"sky": 15})
+	assert_dict(GameProtocol.decode(_examples["answer_not_found"])).is_equal({&"type": answer, &"request": 10,
+			&"kind": GameProtocol.QueryKind.BLOCK, &"found": false})
+
+
+func test_an_answer_whose_state_runs_past_the_message_is_refused() -> void:
+	var bytes := _examples["answer_block"].duplicate()
+	# The state's property count, after the request, the kind, the found byte and the id.
+	bytes[GameProtocol.HEADER_BYTES + 10] = 2
+	assert_dict(GameProtocol.decode(bytes)).is_empty()
