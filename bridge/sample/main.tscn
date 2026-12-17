@@ -587,6 +587,14 @@ mesh = SubResource("BoxMesh_box")
 transform = Transform3D(0.52, 0, 0, 0, 0.52, 0, 0, 0, 0.52, 11, 0, 0)
 mesh = SubResource("BoxMesh_box")
 
+[node name="Saved" type="MeshInstance3D" parent="MinecraftProbe"]
+transform = Transform3D(0.53, 0, 0, 0, 0.53, 0, 0, 0, 0.53, 11.5, 0, 0)
+mesh = SubResource("BoxMesh_box")
+
+[node name="SavedBurst" type="MeshInstance3D" parent="MinecraftProbe"]
+transform = Transform3D(0.54, 0, 0, 0, 0.54, 0, 0, 0, 0.54, 12, 0, 0)
+mesh = SubResource("BoxMesh_box")
+
 [node name="PigBall" type="RigidBody3D" parent="MinecraftProbe"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
 freeze = true
