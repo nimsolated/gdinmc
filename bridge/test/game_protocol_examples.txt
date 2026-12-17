@@ -41,6 +41,8 @@ block_cells = 25000000670200000001000000fffffffffdffffff00000000feffffff05000000
 owner = 260000006801cdcc4c3e00000000cdcc4c3ecdcc4c3f6666e63fcdcc4c3f0000003f6666663f0000003f
 # QUERY, request 7: the block at (1.5, -2, 0.25) in the game's space
 query = 120000000d07000000010000c03f000000c00000803e
+# QUERY, request 11: the saved data of entity 42
+query_saved_data = 0a0000000d0b000000042a000000
 # STRINGS from index 1: "minecraft:oak_stairs", "facing", "east", "minecraft:overworld" and "minecraft:plains"
 strings = 5400000069010000000500000014006d696e6563726166743a6f616b5f7374616972730600666163696e6704006561737413006d696e6563726166743a6f766572776f726c6410006d696e6563726166743a706c61696e73
 # WORLD: tick 1234, no flags, the placement's origin at block (10, -60, -5) turned 2 quarter turns, time of day 6000 on day 3,
@@ -68,3 +70,9 @@ answer_biome = 0b0000006c08000000020105000000
 answer_light = 090000006c090000000301030f
 # ANSWER to request 10, a block, not found: no chunk is loaded there
 answer_not_found = 070000006c0a0000000100
+# ANSWER to request 11, saved data: a value tree with every tag. A dictionary of 11: "OnGround" the integer 1, "Fire" -1,
+# "Air" 300 and "Time" 2^40, "Health" the float 5, "Pos" an array of the floats 1.5 and -2, "Data" the bytes 1 and 2, "Name" the
+# text "Pig", "Brain" a dictionary whose "memories" is an empty dictionary, "UUID" the i32 array 1, 2, 3, 4, and "Seeds" the i64
+# array -1. Made from NBT of a byte, a short, an int, a long, a float, a list of doubles, a byte array, a string, a compound, an
+# int array and a long array.
+answer_saved_data = db0000006c0b0000000401050b00000008004f6e47726f756e6401010000000000000004004669726501ffffffffffffffff0300416972012c01000000000000040054696d6501000000000001000006004865616c74680200000000000014400300506f73040200000002000000000000f83f0200000000000000c00400446174610602000000010204004e616d650303005069670500427261696e050100000008006d656d6f726965730500000000040055554944070400000001000000020000000300000004000000050053656564730801000000ffffffffffffffff

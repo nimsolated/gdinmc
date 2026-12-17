@@ -18,6 +18,8 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Surface;
 import io.github.nimsolated.gdinmc.game.GameMessages.Texture;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -306,13 +308,26 @@ class GameMessagesTest {
     }
 
     @Test
+    void aSavedDataQueryMatchesTheExampleWithItsEntityId() throws ProtocolException {
+        int[] query = new int[GameMessages.QUERY_INTS];
+        GameMessages.decodeQuery(payload("query_saved_data"), query, 0);
+        assertArrayEquals(new int[] {11, GameMessages.QUERY_SAVED_DATA, 42, 0, 0}, query);
+    }
+
+    @Test
     void aQueryOfAnotherKindOrSizeIsRefused() {
-        ByteBuffer savedData = copy("query");
-        savedData.put(4, (byte) 4);
-        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(savedData, new int[GameMessages.QUERY_INTS], 0));
-        ByteBuffer shorter = copy("query");
-        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(shorter.limit(shorter.limit() - 1),
-                new int[GameMessages.QUERY_INTS], 0));
+        ByteBuffer unknown = copy("query");
+        unknown.put(4, (byte) 5);
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(unknown, new int[GameMessages.QUERY_INTS], 0));
+        ByteBuffer savedDataOfAPointsSize = copy("query");
+        savedDataOfAPointsSize.put(4, (byte) GameMessages.QUERY_SAVED_DATA);
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(savedDataOfAPointsSize, new int[GameMessages.QUERY_INTS],
+                0));
+        for (String name : List.of("query", "query_saved_data")) {
+            ByteBuffer shorter = copy(name);
+            assertThrows(ProtocolException.class, () -> GameMessages.decodeQuery(shorter.limit(shorter.limit() - 1),
+                    new int[GameMessages.QUERY_INTS], 0));
+        }
     }
 
     @Test
@@ -343,10 +358,47 @@ class GameMessagesTest {
         assertArrayEquals(bytes(expected.flip()), bytes(answers.flip()));
     }
 
+    /** NBT of every type, written as CompoundTag.write writes it, makes the example's value tree. */
+    @Test
+    void savedDataMatchesTheExample() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream nbt = new DataOutputStream(bytes);
+        named(nbt, 1, "OnGround").writeByte(1);
+        named(nbt, 2, "Fire").writeShort(-1);
+        named(nbt, 3, "Air").writeInt(300);
+        named(nbt, 4, "Time").writeLong(1L << 40);
+        named(nbt, 5, "Health").writeFloat(5);
+        named(nbt, 9, "Pos").writeByte(6);
+        nbt.writeInt(2);
+        nbt.writeDouble(1.5);
+        nbt.writeDouble(-2);
+        named(nbt, 7, "Data").writeInt(2);
+        nbt.write(new byte[] {1, 2});
+        named(nbt, 8, "Name").writeUTF("Pig");
+        named(nbt, 10, "Brain");
+        named(nbt, 10, "memories").writeByte(0);
+        nbt.writeByte(0);
+        named(nbt, 11, "UUID").writeInt(4);
+        for (int part = 1; part <= 4; part++) {
+            nbt.writeInt(part);
+        }
+        named(nbt, 12, "Seeds").writeInt(1);
+        nbt.writeLong(-1);
+        nbt.writeByte(0);
+        assertArrayEquals(examples.get("answer_saved_data"),
+                bytes(GameMessages.appendSavedData(ByteBuffer.allocate(4), 11, bytes.toByteArray()).flip()));
+    }
+
     @Test
     void anUnknownTypeAndASecondHelloAreRefused() {
         assertThrows(ProtocolException.class, () -> GameMessages.decode((byte) 99, copy("free")));
         assertThrows(ProtocolException.class, () -> GameMessages.decode(GameMessages.HELLO, payload("hello")));
+    }
+
+    private static DataOutputStream named(DataOutputStream nbt, int type, String name) throws IOException {
+        nbt.writeByte(type);
+        nbt.writeUTF(name);
+        return nbt;
     }
 
     private static GameMessages.Message decode(String name) throws ProtocolException {
