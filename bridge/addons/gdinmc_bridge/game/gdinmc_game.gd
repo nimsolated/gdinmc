@@ -5,6 +5,7 @@ extends Node
 ## game headless: then it connects to Minecraft, and the game quits when the link fails.
 ## Not @tool: the editor must never run it.
 
+const EntityBodies := preload("entity_bodies.gd")
 const GameBlocks := preload("game_blocks.gd")
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
@@ -63,7 +64,9 @@ func _on_message(message: Dictionary) -> void:
 				_tracker = SceneTracker.new(get_tree(), _connection, self)
 				_blocks = GameBlocks.new(_connection)
 				add_child(_blocks)
-				var world := MinecraftWorld.new(_connection, _blocks)
+				var bodies := EntityBodies.new(_blocks)
+				add_child(bodies)
+				var world := MinecraftWorld.new(_connection, _blocks, bodies)
 				Minecraft._world = world
 				# After the link's poll, so a frame's clock and signals come once its messages are in. Signals, not this
 				# node's _process, so they run on while the game pauses its own tree.

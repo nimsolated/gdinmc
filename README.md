@@ -257,6 +257,27 @@ A living entity's `attributes` gives each attribute's current value by its id, s
 Those are the attributes Minecraft sends its clients, and the game reads a new value at most half a second late. The entities'
 effects and targets are still empty, until GDinMC sends them.
 
+An entity near the game's physics has a body in the game's world, on collision layer 32 with a collision mask of 0. Near means
+its hitbox touches the blocks Minecraft sends for the game's bodies, rays, shape casts and paths. Living entities, boats and
+minecarts get a solid body, an AnimatableBody3D of their hitbox's size, so the game's bodies rest on them and bump into them as
+they do on blocks. Dropped items, experience orbs, projectiles, item frames, paintings and every other entity get an Area3D,
+which nothing collides with. A ray or a shape cast meets it only with `collide_with_areas` on, and an Area3D of yours notices it
+only with layer 32 in its mask. A player in spectator mode and an entity with no size get no body.
+
+`entity.body` gives an entity's body, or null while it has none. The Owner's is the `MinecraftOwner` node.
+`Minecraft.get_entity_from(collider)` leads from what a ray, a cast, a slide or an area met back to the entity's handle, and gives
+null for a block or a node of your own:
+
+```gdscript
+func _physics_process(_delta: float) -> void:
+	var entity := Minecraft.get_entity_from($Ray.get_collider())
+	if entity is MinecraftLivingEntity:
+		print("The ray meets ", entity.name)
+```
+
+A body follows its entity's `position`, moved before your scripts' `_physics_process`. The Bridge reuses body nodes, so one node
+may belong to another entity later: keep the handle, not the node.
+
 Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
@@ -363,7 +384,7 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 63 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 69 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
@@ -373,12 +394,15 @@ probe must. It takes four pictures and removes the stairs. Then the entities, in
 float 3 blocks above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
 `Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
 between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
-gets the old handle back. It takes four pictures. Then the items, in both games. The run puts a diamond sword with sharpness 3 in
-the Owner's main hand, and the `Held` marker must rise only when the game reads its id, the enchantment's level and its attack
-damage modifier. The `Mode` marker must read creative. It puts 7 stone in hotbar slot 4, drops 3 apples and summons a pig with 5
-health, and the `Slot`, `Dropped` and `Health` markers must read 7, 3 on a dropped item's stack, and 5. It takes a picture. The
-run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and before it stops, so the
-kept world holds no pig, no item and no filled slot. `F8` in Focus stops both games and leaves no object, buffer or
+gets the old handle back. It takes four pictures. Then the entities' bodies. The run summons a dropped item that never despawns.
+In each game the probe drops one ball onto the pig, where it rests on the pig's solid body, and one through the item's area to
+the floor. A ray that meets areas must lead to the item's handle and one onto the Owner to the Owner's, and each game must hold
+no more Game Objects than the sample's. It takes four pictures. Then the items, in both games. The run puts a diamond sword with
+sharpness 3 in the Owner's main hand, and the `Held` marker must rise only when the game reads its id, the enchantment's level and
+its attack damage modifier. The `Mode` marker must read creative. It puts 7 stone in hotbar slot 4, drops 3 apples and summons a
+pig with 5 health, and the `Slot`, `Dropped` and `Health` markers must read 7, 3 on a dropped item's stack, and 5. It takes a
+picture. The run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and before it
+stops, so the kept world holds no pig, no item and no filled slot. `F8` in Focus stops both games and leaves no object, buffer or
 texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
 reports a normal close, and closes the game.
 

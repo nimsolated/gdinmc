@@ -33,6 +33,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
@@ -110,6 +111,19 @@ final class GameEntities implements EntityStates.Reader {
     @Override
     public int type() {
         return strings.index(entity.getType(), GameEntities::typeText);
+    }
+
+    /**
+     * Living entities, boats and minecarts are solid, and every other entity is only detected. The Owner has its own body there, and a
+     * spectator has none. shortcut: read once, so a player who turns spectator while tracked keeps a body; the server stops tracking
+     * one for an Owner who is no spectator, so only a spectating Owner can see it.
+     */
+    @Override
+    public int body() {
+        if (entity == owner || entity.isSpectator()) {
+            return BODY_NONE;
+        }
+        return entity instanceof LivingEntity || entity instanceof VehicleEntity ? BODY_SOLID : BODY_DETECTED;
     }
 
     @Override

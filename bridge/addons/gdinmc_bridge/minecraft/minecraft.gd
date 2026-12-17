@@ -86,10 +86,13 @@ static func get_entity(uuid: String) -> MinecraftEntity:
 	return _world._by_uuid.get(uuid.to_lower()) if _world != null else null
 
 
-## The handle of the entity whose body is [param collider], such as what a ray hit. Null for anything else.
-@warning_ignore("unused_parameter")
+## The handle of the entity whose body is [param collider], such as what a ray hit, and the Owner's for the Owner's
+## body. Null for anything else, such as a block or the game's own nodes.
 static func get_entity_from(collider: Object) -> MinecraftEntity:
-	return null
+	# has_meta first, since get_meta logs an error for a missing key when its default is null.
+	if _world == null or not is_instance_valid(collider) or not collider.has_meta(MinecraftEntity._BODY_META):
+		return null
+	return collider.get_meta(MinecraftEntity._BODY_META) as MinecraftEntity
 
 
 ## The time of day in ticks, from 0 to 23999. 0 is sunrise and 6000 noon.

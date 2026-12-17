@@ -70,6 +70,11 @@ final class GameBlocks {
         return placement;
     }
 
+    /** The game's blocks, which the same game's entities are near or not. */
+    BlockCells cells() {
+        return cells;
+    }
+
     /** How many cells the game's regions over its column x, z cover, for the client run. */
     long cellsOver(int x, int z) {
         return cells.cellsOver(x, z);

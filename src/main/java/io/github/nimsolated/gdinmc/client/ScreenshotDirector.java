@@ -54,7 +54,7 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 63 Game Objects in each. In each game the sample's
+ * as the test project's Run Instances asks, and the run waits for the sample's 69 Game Objects in each. In each game the sample's
  * InMinecraft marker must rise by 1, which it does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007)
  * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games.
  *
@@ -70,7 +70,15 @@ import org.slf4j.Logger;
  * and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2 blocks east,
  * the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises the Died
  * and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
- * handle back. The run takes four pictures, kills every entity but players again and waits for SameHandle to fall.
+ * handle back. The run takes four pictures.
+ *
+ * <p>Then the entities' bodies. The run summons a dropped item that never despawns and cannot be picked up. In each game the probe
+ * holds one ball over the pig and one over the item, and drops each once its entity has a body: the pig's is solid, so its ball
+ * comes to rest on the pig's box, and the item's is detected only, so its ball falls through to the floor. A ray that meets areas
+ * leads through {@code Minecraft.get_entity_from} to the item's handle and raises RayItem by 1, and a ray onto the Owner leads to
+ * the Owner's handle and raises RayOwner by 1. Each game still holds the sample's Game Objects and no more, as the bodies are the
+ * Bridge's own nodes. The run takes four pictures, kills every entity but players again and waits for SameHandle and RayItem to
+ * fall.
  *
  * <p>Then the items, in both games. The run starts by emptying the Owner's main hand and hotbar slot 4, should a failed run have
  * filled them. It puts a diamond sword with sharpness 3 in the Owner's main hand: the Held marker must rise by 1 only when the game
@@ -104,7 +112,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 63;
+    private static final int SAMPLE_OBJECTS = 69;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
     /** The MinecraftProbe's markers' scales in {@code bridge/sample/main.tscn}, which tell each from every other object. */
@@ -126,6 +134,8 @@ public final class ScreenshotDirector {
     private static final float DROPPED_SCALE = 0.45f;
     private static final float HEALTH_SCALE = 0.46f;
     private static final float MODE_SCALE = 0.47f;
+    private static final float RAY_ITEM_SCALE = 0.48f;
+    private static final float RAY_OWNER_SCALE = 0.49f;
     /** The probe's ABOVE: how high the Owner and Pig markers float over their entity. */
     private static final double ABOVE = 3;
     /** The probe's PIG_UUID, which the summon command gives as {@code [I;1,2,3,4]}. */
@@ -133,6 +143,14 @@ public final class ScreenshotDirector {
     /** Where the run summons the pig in game 0's space: ahead on the left, in the first-person picture. */
     private static final double[] PIG_SPOT = {-3.5, 0, -4.5};
     private static final int PIG_TELEPORT_EAST = 2;
+    /** Where the run summons the dropped item in game 0's space: left of the pig, clear of the sample's objects. */
+    private static final double[] ITEM_SPOT = {-6.5, 0, -5.5};
+    /** The radius of the probe's balls, and a pig's height, which the pig's ball rests on. */
+    private static final double BALL_RADIUS = 0.4;
+    private static final double PIG_HEIGHT = 0.9;
+    /** How near its resting place a ball must stand, and for how many ticks: Jolt and GodotPhysics3D rest it a hundredth apart. */
+    private static final double AT_REST = 0.05;
+    private static final int TICKS_TO_HOLD_STILL = 20;
     /** A diamond sword with sharpness 3, as a command gives it. */
     private static final String SHARP_SWORD = "minecraft:diamond_sword[minecraft:enchantments={levels:{\"minecraft:sharpness\":3}}]";
     /** The probe's HURT_PIG_UUID and APPLES_UUID, as the summon commands give them. */
@@ -161,6 +179,7 @@ public final class ScreenshotDirector {
     private static final View CLASSES_VIEW = views("minecraft_classes").get(0);
     private static final List<View> WORLD_VIEWS = views("world_values");
     private static final List<View> ENTITY_VIEWS = views("entities");
+    private static final List<View> BODY_VIEWS = views("entity_bodies");
     private static final View ITEMS_VIEW = views("items").get(0);
 
     private enum Phase {
@@ -169,9 +188,9 @@ public final class ScreenshotDirector {
         CHECKING_THE_FIRST_VALUES, SETTING_THE_EVENING, SETTING_NOON_AGAIN, MAKING_IT_RAIN, CLEARING_THE_WEATHER,
         READING_THE_BIOME_AND_LIGHT, PLACING_WEST_STAIRS, TURNING_THE_STAIRS_EAST, PLACING_GAME_1_S_STAIRS, TAKING_THE_WORLD_PICTURES,
         REMOVING_THE_STAIRS, CHECKING_THE_OWNER, SUMMONING_THE_PIG, TELEPORTING_THE_PIG, KILLING_THE_PIG, SUMMONING_THE_PIG_AGAIN,
-        TAKING_THE_ENTITY_PICTURES, KILLING_THE_ENTITIES, HOLDING_THE_SWORD, FILLING_HOTBAR_SLOT_4, DROPPING_THE_APPLES,
-        SUMMONING_THE_HURT_PIG, TAKING_THE_ITEMS_PICTURE, CLEARING_THE_ITEMS, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING,
-        DONE
+        TAKING_THE_ENTITY_PICTURES, SUMMONING_THE_ITEM, TAKING_THE_BODY_PICTURES, KILLING_THE_ENTITIES, HOLDING_THE_SWORD,
+        FILLING_HOTBAR_SLOT_4, DROPPING_THE_APPLES, SUMMONING_THE_HURT_PIG, TAKING_THE_ITEMS_PICTURE, CLEARING_THE_ITEMS, FOCUS_TO_STOP,
+        STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -186,8 +205,11 @@ public final class ScreenshotDirector {
     private static int view;
     /** The world's block that holds the probe's BLOCK_SPOT in game 0. */
     private static BlockPos stairs;
-    /** PIG_SPOT in the world. */
+    /** PIG_SPOT and ITEM_SPOT in the world. */
     private static double[] pigSpot;
+    private static double[] itemSpot;
+    /** The ticks in a row both games' balls stood at rest. */
+    private static int ticksAtRest;
     /** The frames in which game 0's Pig marker stood between the pig's two places while it was teleported. */
     private static int framesInBetween;
 
@@ -402,6 +424,8 @@ public final class ScreenshotDirector {
                     LOGGER.info("[screenshots] Both games' Owner markers float {} blocks above the Owner", ABOVE);
                     pigSpot = PIG_SPOT.clone();
                     GamePlay.placement(0).toWorld(pigSpot);
+                    itemSpot = ITEM_SPOT.clone();
+                    GamePlay.placement(0).toWorld(itemSpot);
                     enter(Phase.SUMMONING_THE_PIG);
                 }
             }
@@ -451,13 +475,41 @@ public final class ScreenshotDirector {
                 }
                 camera = CameraType.FIRST_PERSON;
                 pitch = 0;
+                ticksAtRest = 0;
+                enter(Phase.SUMMONING_THE_ITEM);
+            }
+            case SUMMONING_THE_ITEM -> {
+                // ballsRest first, since it counts the ticks and must run on every one.
+                if (afterCommands(minecraft, ballsRest() && bothShow(RAY_ITEM_SCALE, 1) && bothShow(RAY_OWNER_SCALE, 1)
+                        && gamesWithTheSample() == GAMES, "a ball to rest on the pig and one to fall through the item, the RayItem and "
+                        + "RayOwner markers to rise by 1, and no more Game Objects than the sample's, in both games",
+                        "summon minecraft:item %s {UUID:[I;5,6,7,8],Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767,Age:-32768}"
+                                .formatted(at(itemSpot[0], itemSpot[1], itemSpot[2])))) {
+                    LOGGER.info("[screenshots] Both games' balls rest on the pig's solid body and through the item's detected one, and "
+                            + "their rays lead to the item's and the Owner's handles");
+                    view = 0;
+                    enter(Phase.TAKING_THE_BODY_PICTURES);
+                }
+            }
+            case TAKING_THE_BODY_PICTURES -> {
+                camera = BODY_VIEWS.get(view).camera();
+                pitch = BODY_VIEWS.get(view).pitch();
+                if (!shotSaved(BODY_VIEWS.get(view).shot())) {
+                    return;
+                }
+                if (++view < BODY_VIEWS.size()) {
+                    enter(Phase.TAKING_THE_BODY_PICTURES);
+                    return;
+                }
+                camera = CameraType.FIRST_PERSON;
+                pitch = 0;
                 enter(Phase.KILLING_THE_ENTITIES);
             }
             case KILLING_THE_ENTITIES -> {
-                // The shots world is kept, so the run leaves no pig in it.
-                if (afterCommands(minecraft, bothShow(SAME_HANDLE_SCALE, 0), "both games to see the pig gone",
-                        "kill @e[type=!player]")) {
-                    LOGGER.info("[screenshots] Both games saw the pig gone");
+                // The shots world is kept, so the run leaves no pig or item in it.
+                if (afterCommands(minecraft, bothShow(SAME_HANDLE_SCALE, 0) && bothShow(RAY_ITEM_SCALE, 0),
+                        "both games to see the pig and the item gone", "kill @e[type=!player]")) {
+                    LOGGER.info("[screenshots] Both games saw the pig and the item gone");
                     enter(Phase.HOLDING_THE_SWORD);
                 }
             }
@@ -650,6 +702,30 @@ public final class ScreenshotDirector {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether, in both games, one of the probe's balls has rested on the pig's box and one on the floor through the item for
+     * TICKS_TO_HOLD_STILL ticks in a row, through each game's placement.
+     */
+    private static boolean ballsRest() {
+        boolean rest = true;
+        for (int slot = 0; slot < GAMES && rest; slot++) {
+            rest = objectAt(slot, pigSpot, PIG_HEIGHT + BALL_RADIUS) && objectAt(slot, itemSpot, BALL_RADIUS);
+        }
+        ticksAtRest = rest ? ticksAtRest + 1 : 0;
+        return ticksAtRest >= TICKS_TO_HOLD_STILL;
+    }
+
+    /** Whether a live object stands within AT_REST of {@code height} above the world's {@code spot} in the game in {@code slot}. */
+    private static boolean objectAt(int slot, double[] spot, double height) {
+        GameObjects objects = GameObjectRenderer.objects(slot);
+        double[] point = spot.clone();
+        GamePlay.placement(slot).toGame(point);
+        point[1] += height;
+        return objects != null && firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < AT_REST
+                && Math.abs(objects.transform(id, 10) - point[1]) < AT_REST
+                && Math.abs(objects.transform(id, 11) - point[2]) < AT_REST) >= 0;
     }
 
     /** A command's coordinates of {@code spot} in game 0's space. */

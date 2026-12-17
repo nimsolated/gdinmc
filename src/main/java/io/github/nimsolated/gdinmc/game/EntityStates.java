@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.game;
 import static io.github.nimsolated.gdinmc.game.GameMessages.ATTRIBUTES;
 import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT;
 import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT_SLOTS;
+import static io.github.nimsolated.gdinmc.game.GameMessages.FLAG_NEAR;
 import static io.github.nimsolated.gdinmc.game.GameMessages.GONE;
 import static io.github.nimsolated.gdinmc.game.GameMessages.INVENTORY;
 import static io.github.nimsolated.gdinmc.game.GameMessages.INVENTORY_SLOTS;
@@ -33,7 +34,8 @@ import org.jetbrains.annotations.Nullable;
  * whether its items changed and builds an {@link ItemValue}. An entity no longer read gets GONE, and its row goes to the next new
  * entity. Names and attributes change with no cheap sign, so they are read once every {@link #ROTA_TICKS} scans, each entity on its
  * own turn by its id, and at first sight. A game that starts later has its own rows, so its first scan sends every entity whole.
- * Client thread only.
+ * STATE's near flag is on while the entity's hitbox touches a region the game asked blocks for, so the game gives it a body exactly
+ * where blocks are solid. Client thread only.
  */
 public final class EntityStates {
 
@@ -48,6 +50,11 @@ public final class EntityStates {
     public static final int INVENTORY_SLOT = EQUIPMENT_SLOTS;
     public static final int STACK_SLOT = INVENTORY_SLOT + INVENTORY_SLOTS;
     public static final int ITEM_SLOTS = STACK_SLOT + 1;
+
+    // SPAWN's body classes: what the entity's body in the game is while it is near.
+    public static final int BODY_NONE = 0;
+    public static final int BODY_SOLID = 1;
+    public static final int BODY_DETECTED = 2;
 
     // Where the reader writes each value in its ints, a float as its bits: STATE's, LINKS' but the passengers, LIVING's and PLAYER's
     // but the name. Only a living entity's LIVING values and a player's PLAYER values are read.
@@ -95,6 +102,9 @@ public final class EntityStates {
 
         /** The entity's type id as a string index. Read once per entity. */
         int type();
+
+        /** The entity's {@code BODY_} class. Read once per entity. */
+        int body();
 
         /**
          * Writes the entity's x, y, z, its movement this tick x, y, z, its yaw, pitch and head yaw into {@code move}, its values into
@@ -165,6 +175,8 @@ public final class EntityStates {
     private final int[] moveBits = new int[MOVE_VALUES];
     private final int[] read = new int[VALUES];
     private final int[] riders = new int[MAX_PASSENGERS];
+    /** The hitbox in the game's space, min x, y, z then max x, y, z. */
+    private final double[] box = new double[6];
     private final Object[] readStacks = new Object[ITEM_SLOTS];
     private final int[] readCounts = new int[ITEM_SLOTS];
     private final int[] readDamages = new int[ITEM_SLOTS];
@@ -184,10 +196,11 @@ public final class EntityStates {
 
     /**
      * Reads every entity through {@code reader} and appends ENTITIES messages of what changed since the last scan to {@code into},
-     * which is in write mode, each message ending past {@link GameMessages#ENTITIES_SPLIT_BYTES}. Returns {@code into}, or a bigger
-     * copy when it had no room; nothing is appended when nothing changed.
+     * which is in write mode, each message ending past {@link GameMessages#ENTITIES_SPLIT_BYTES}. An entity is near when its hitbox
+     * touches one of the {@code cells}' regions. Returns {@code into}, or a bigger copy when it had no room; nothing is appended when
+     * nothing changed.
      */
-    public ByteBuffer scan(Reader reader, ByteBuffer into) {
+    public ByteBuffer scan(Reader reader, BlockCells cells, ByteBuffer into) {
         scans++;
         out = into.order(ByteOrder.LITTLE_ENDIAN);
         begin();
@@ -198,15 +211,20 @@ public final class EntityStates {
             long uuidMost = 0;
             long uuidLeast = 0;
             int type = 0;
+            int body = BODY_NONE;
             if (fresh) {
                 row = newRow(id, reader.kind());
                 uuidMost = reader.uuidMost();
                 uuidLeast = reader.uuidLeast();
                 type = reader.type();
+                body = reader.body();
             }
             seen[row] = scans;
             int count = reader.read(move, read, riders);
             toGame();
+            if (near(cells)) {
+                read[FLAGS] |= FLAG_NEAR;
+            }
             int kind = kinds[row];
             int mask = fresh ? SPAWN : 0;
             // Each comparison copies what differs into the row, so it runs before fresh is asked.
@@ -240,7 +258,7 @@ public final class EntityStates {
                 mask |= PLAYER;
             }
             if (mask != 0) {
-                write(reader, row, mask, uuidMost, uuidLeast, kind, type);
+                write(reader, row, mask, uuidMost, uuidLeast, kind, body, type);
             }
         }
         for (int row = 0; row < rowCount; row++) {
@@ -315,6 +333,25 @@ public final class EntityStates {
             moveBits[3 + i] = Float.floatToRawIntBits((float) (velocity[i] * TICKS_PER_SECOND));
             moveBits[6 + i] = Float.floatToRawIntBits((float) move[6 + i]);
         }
+    }
+
+    /**
+     * Whether the hitbox the reader wrote touches a region of {@code cells}. A quarter turn keeps it upright and square, so it is the
+     * same box in the game's space. One of no size has no body, so it is never near.
+     */
+    private boolean near(BlockCells cells) {
+        float width = Float.intBitsToFloat(read[WIDTH]);
+        float height = Float.intBitsToFloat(read[HEIGHT]);
+        if (!(width > 0 && height > 0)) {
+            return false;
+        }
+        box[0] = move[0] - width / 2;
+        box[1] = move[1];
+        box[2] = move[2] - width / 2;
+        box[3] = move[0] + width / 2;
+        box[4] = move[1] + height;
+        box[5] = move[2] + width / 2;
+        return cells.touches(box);
     }
 
     /** Whether {@code count} values of {@code now} from {@code from} differ from {@code row}'s from {@code at}, copying them if so. */
@@ -424,7 +461,7 @@ public final class EntityStates {
     }
 
     /** Writes the row's entry with the groups in {@code mask}, from what the row now holds and the stacks of changedSlots. */
-    private void write(Reader reader, int row, int mask, long uuidMost, long uuidLeast, int kind, int type) {
+    private void write(Reader reader, int row, int mask, long uuidMost, long uuidLeast, int kind, int body, int type) {
         int passengerCount = passengers[row] == null ? 0 : passengers[row].length;
         byte[] shown = (mask & NAME) != 0 ? GameMessages.nameBytes(shownTexts[row]) : NO_TEXT;
         byte[] custom = (mask & NAME) != 0 && customTexts[row] != null ? GameMessages.nameBytes(customTexts[row]) : NO_TEXT;
@@ -445,8 +482,8 @@ public final class EntityStates {
         out.putInt(ids[row]).putInt(mask);
         int at = row * VALUES;
         if ((mask & SPAWN) != 0) {
-            // Big-endian, so the bytes read as the uuid's text does. The body class comes with the entities' bodies.
-            out.putLong(Long.reverseBytes(uuidMost)).putLong(Long.reverseBytes(uuidLeast)).put((byte) kind).put((byte) 0).putInt(type);
+            // Big-endian, so the bytes read as the uuid's text does.
+            out.putLong(Long.reverseBytes(uuidMost)).putLong(Long.reverseBytes(uuidLeast)).put((byte) kind).put((byte) body).putInt(type);
         }
         if ((mask & MOVE) != 0) {
             for (int i = 0; i < MOVE_VALUES; i++) {
