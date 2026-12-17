@@ -32,7 +32,7 @@ var selected_slot: Variant:
 ## The player's inventory, a read-only [code]Array[MinecraftItem][/code] of 36 slots with the hotbar first and null for
 ## an empty slot, or null while the game cannot know it.
 var inventory: Variant:
-	get: return _inventory
+	get: return _inventory if _known & _GameProtocol.PlayerKnown.STATS else null
 
 var _player_name := ""
 var _game_mode := &""
@@ -55,3 +55,9 @@ func _set_player(entity_name: String, mode: StringName, known: int, food: int, f
 	_xp_level = level
 	_xp_progress = progress
 	_selected_slot = slot
+
+
+## A player's effects are known as their hunger is: always the Owner's, and another's when the server lets players read
+## each other.
+func _effects_known() -> bool:
+	return (_known & _GameProtocol.PlayerKnown.STATS) != 0

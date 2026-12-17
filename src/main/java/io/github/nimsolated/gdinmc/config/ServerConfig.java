@@ -5,8 +5,9 @@ import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * Watching's numbers, set by the server owner in {@code config/gdinmc-server.toml}; a copy in a world's {@code serverconfig} folder
- * wins for that world. NeoForge reloads the file when it changes, and the relay reads it every tick.
+ * Watching's numbers and what a player's game may read from the server, set by the server owner in {@code config/gdinmc-server.toml};
+ * a copy in a world's {@code serverconfig} folder wins for that world. NeoForge reloads the file when it changes, and the relays read
+ * it every tick.
  */
 public final class ServerConfig {
 
@@ -16,6 +17,8 @@ public final class ServerConfig {
     public static final ModConfigSpec.IntValue MAX_PICTURE_HEIGHT;
     public static final ModConfigSpec.IntValue MAX_PICTURE_KILOBYTES;
     public static final ModConfigSpec.IntValue TICKS_BETWEEN_PICTURES;
+    public static final ModConfigSpec.BooleanValue SERVER_VALUES;
+    public static final ModConfigSpec.BooleanValue READ_OTHER_PLAYERS;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -34,6 +37,12 @@ public final class ServerConfig {
         TICKS_BETWEEN_PICTURES = builder.comment("The fewest ticks between two pictures of one editor. 4 is five pictures a second.")
                 .defineInRange("ticksBetweenPictures", standard.ticksBetweenPictures(), floor.ticksBetweenPictures(),
                         ceiling.ticksBetweenPictures());
+        SERVER_VALUES = builder.comment("Whether the server sends a player's game what only the server knows: effects, every attribute and",
+                        "a mob's target, about the player and the entities near them. Off, a game reads only what the player's client knows.")
+                .define("serverValues", true);
+        READ_OTHER_PLAYERS = builder.comment("Whether a player's game may read other players' hunger, saturation, XP, selected slot,",
+                        "inventory and effects. Needs serverValues.")
+                .define("readOtherPlayers", false);
         SPEC = builder.build();
     }
 

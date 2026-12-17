@@ -83,7 +83,8 @@ final class GameWorld implements Queries.Reader {
             game.send(answers.flip());
         }
         long dayTime = level.getDayTime();
-        worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), 0, origin, placement.turns(),
+        int flags = ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0;
+        worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, origin, placement.turns(),
                 (int) Math.floorMod(dayTime, TICKS_PER_DAY), (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1),
                 level.getThunderLevel(1), dimension);
         game.send(worldMessage);

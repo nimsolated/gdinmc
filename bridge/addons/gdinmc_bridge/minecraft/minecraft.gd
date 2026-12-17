@@ -40,10 +40,11 @@ static func is_in_minecraft() -> bool:
 	return _world != null
 
 
-## Whether GDinMC runs on the server too, which sends the values only the server knows: effects, every attribute, a
-## mob's target, and other players' hunger, saturation, XP and inventory. Without it those are null.
+## Whether GDinMC runs on the server too, with its [code]serverValues[/code] config on, so the server sends the values
+## only it knows: effects, every attribute and a mob's target, and other players' hunger, saturation, XP, selected slot,
+## inventory and effects when its [code]readOtherPlayers[/code] config is on too. Without it those are null.
 static func has_server_values() -> bool:
-	return false
+	return _world != null and (_world.flags & _GameProtocol.WorldFlag.SERVER_VALUES) != 0
 
 
 ## The Owner, the player whose Minecraft runs this game.

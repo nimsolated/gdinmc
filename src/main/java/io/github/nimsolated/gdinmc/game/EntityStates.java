@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.game;
 
 import static io.github.nimsolated.gdinmc.game.GameMessages.ATTRIBUTES;
+import static io.github.nimsolated.gdinmc.game.GameMessages.EFFECTS;
 import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT;
 import static io.github.nimsolated.gdinmc.game.GameMessages.EQUIPMENT_SLOTS;
 import static io.github.nimsolated.gdinmc.game.GameMessages.FLAG_NEAR;
@@ -18,6 +19,7 @@ import static io.github.nimsolated.gdinmc.game.GameMessages.PLAYER;
 import static io.github.nimsolated.gdinmc.game.GameMessages.SPAWN;
 import static io.github.nimsolated.gdinmc.game.GameMessages.STACK;
 import static io.github.nimsolated.gdinmc.game.GameMessages.STATE;
+import static io.github.nimsolated.gdinmc.game.GameMessages.TARGET;
 
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.nio.ByteBuffer;
@@ -35,7 +37,8 @@ import org.jetbrains.annotations.Nullable;
  * entity. Names and attributes change with no cheap sign, so they are read once every {@link #ROTA_TICKS} scans, each entity on its
  * own turn by its id, and at first sight. A game that starts later has its own rows, so its first scan sends every entity whole.
  * STATE's near flag is on while the entity's hitbox touches a region the game asked blocks for, so the game gives it a body exactly
- * where blocks are solid. Client thread only.
+ * where blocks are solid. A living entity's effects and a mob's target come from the server's values through the reader, and only
+ * once the server sent them. Client thread only.
  */
 public final class EntityStates {
 
@@ -45,6 +48,8 @@ public final class EntityStates {
     public static final int MAX_PASSENGERS = 255;
     /** The most attributes a reader writes for an entity. */
     public static final int MAX_ATTRIBUTES = 1024;
+    /** [P] The most effects a reader writes for an entity. Minecraft has fewer than 40, and a large pack a few hundred. */
+    public static final int MAX_EFFECTS = 1024;
 
     // Where the reader writes each stack: EQUIPMENT's slots in their bit order, then INVENTORY's, then a dropped item's STACK.
     public static final int INVENTORY_SLOT = EQUIPMENT_SLOTS;
@@ -56,8 +61,8 @@ public final class EntityStates {
     public static final int BODY_SOLID = 1;
     public static final int BODY_DETECTED = 2;
 
-    // Where the reader writes each value in its ints, a float as its bits: STATE's, LINKS' but the passengers, LIVING's and PLAYER's
-    // but the name. Only a living entity's LIVING values and a player's PLAYER values are read.
+    // Where the reader writes each value in its ints, a float as its bits: STATE's, LINKS' but the passengers, LIVING's, PLAYER's
+    // but the name, and TARGET's. Only a living entity's LIVING and TARGET values and a player's PLAYER values are read.
     public static final int FLAGS = 0;
     public static final int POSE = 1;
     public static final int WIDTH = 2;
@@ -77,7 +82,8 @@ public final class EntityStates {
     public static final int XP_LEVEL = 16;
     public static final int XP_PROGRESS = 17;
     public static final int SELECTED_SLOT = 18;
-    public static final int VALUES = 19;
+    public static final int TARGET_ID = 19;
+    public static final int VALUES = 20;
 
     /** MOVE's values: position x, y, z and velocity per second x, y, z in the game's space, then yaw, pitch and head yaw. */
     private static final int MOVE_VALUES = 9;
@@ -140,6 +146,12 @@ public final class EntityStates {
 
         /** Writes a living entity's attributes, ids as string indices, and returns how many, at most {@link #MAX_ATTRIBUTES}. */
         int attributes(int[] ids, double[] values);
+
+        /**
+         * Writes a living entity's effects into {@code effects}, each its id as a string index, its amplifier and the game time it
+         * ends at, -1 for never, in a row. Returns how many, at most {@link #MAX_EFFECTS}, or -1 while the server has sent none.
+         */
+        int effects(int[] effects);
     }
 
     private final Placement placement;
@@ -167,6 +179,8 @@ public final class EntityStates {
     private int[] stackDamages = new int[16 * ITEM_SLOTS];
     private int[][] attributeIds = new int[16][];
     private double[][] attributeValues = new double[16][];
+    /** Per row, the effects last sent as {@link Reader#effects} writes them, or null before the first. */
+    private int[][] effects = new int[16][];
     private int scans;
 
     // The scan's scratch.
@@ -182,6 +196,7 @@ public final class EntityStates {
     private final int[] readDamages = new int[ITEM_SLOTS];
     private final int[] readAttributeIds = new int[MAX_ATTRIBUTES];
     private final double[] readAttributeValues = new double[MAX_ATTRIBUTES];
+    private final int[] readEffects = new int[3 * MAX_EFFECTS];
     /** The entity's item slots that changed, by their bit, and their values while its entry is written. */
     private long changedSlots;
     private final ItemValue[] changedItems = new ItemValue[ITEM_SLOTS];
@@ -249,11 +264,18 @@ public final class EntityStates {
             if (living && (changed(values, row * VALUES + HEALTH, read, HEALTH, ARROWS + 1 - HEALTH) || fresh)) {
                 mask |= LIVING;
             }
+            // Neither goes at SPAWN on its own: a row starts with no effects and no target, which is what the game knows.
+            if (living && effectsChanged(reader, row)) {
+                mask |= EFFECTS;
+            }
+            if (living && changed(values, row * VALUES + TARGET_ID, read, TARGET_ID, 1)) {
+                mask |= TARGET;
+            }
             changedSlots = 0;
             if (kind != KIND_ENTITY) {
                 mask |= itemsChanged(reader, row);
             }
-            if (kind == KIND_PLAYER && (changed(values, row * VALUES + GAME_MODE, read, GAME_MODE, VALUES - GAME_MODE)
+            if (kind == KIND_PLAYER && (changed(values, row * VALUES + GAME_MODE, read, GAME_MODE, SELECTED_SLOT + 1 - GAME_MODE)
                     | playerNameChanged(reader, row) || fresh)) {
                 mask |= PLAYER;
             }
@@ -297,6 +319,8 @@ public final class EntityStates {
         Arrays.fill(stackDamages, row * ITEM_SLOTS, (row + 1) * ITEM_SLOTS, 0);
         attributeIds[row] = null;
         attributeValues[row] = null;
+        effects[row] = null;
+        values[row * VALUES + TARGET_ID] = -1;
         return row;
     }
 
@@ -319,6 +343,7 @@ public final class EntityStates {
         stackDamages = Arrays.copyOf(stackDamages, size * ITEM_SLOTS);
         attributeIds = Arrays.copyOf(attributeIds, size);
         attributeValues = Arrays.copyOf(attributeValues, size);
+        effects = Arrays.copyOf(effects, size);
     }
 
     /** Turns what the reader wrote into MOVE's floats in the game's space. */
@@ -411,6 +436,20 @@ public final class EntityStates {
         return true;
     }
 
+    /** Reads the effects, and tells whether the server sent some that differ from those sent, keeping them if so. */
+    private boolean effectsChanged(Reader reader, int row) {
+        int count = reader.effects(readEffects);
+        if (count < 0) {
+            return false;
+        }
+        int[] sent = effects[row];
+        if (sent != null && Arrays.equals(sent, 0, sent.length, readEffects, 0, 3 * count)) {
+            return false;
+        }
+        effects[row] = Arrays.copyOf(readEffects, 3 * count);
+        return true;
+    }
+
     /** Reads the stacks, and gives which of EQUIPMENT, INVENTORY and STACK have a slot whose items changed, each in changedSlots. */
     private int itemsChanged(Reader reader, int row) {
         int groups = reader.items(readStacks, readCounts, readDamages);
@@ -471,7 +510,8 @@ public final class EntityStates {
                 + ((mask & LINKS) != 0 ? 9 + 4 * passengerCount : 0) + ((mask & NAME) != 0 ? 5 + shown.length + custom.length : 0)
                 + ((mask & LIVING) != 0 ? 17 : 0) + ((mask & EQUIPMENT) != 0 ? 1 : 0)
                 + ((mask & ATTRIBUTES) != 0 ? 2 + 12 * attributeCount : 0) + ((mask & PLAYER) != 0 ? 24 + playerName.length : 0)
-                + ((mask & INVENTORY) != 0 ? 1 : 0);
+                + ((mask & INVENTORY) != 0 ? 1 : 0) + ((mask & EFFECTS) != 0 ? 2 + 3 * effects[row].length : 0)
+                + ((mask & TARGET) != 0 ? 4 : 0);
         for (long slots = changedSlots; slots != 0; slots &= slots - 1) {
             int slot = Long.numberOfTrailingZeros(slots);
             changedItems[slot] = reader.item(stacks[row * ITEM_SLOTS + slot]);
@@ -529,6 +569,16 @@ public final class EntityStates {
         }
         if ((mask & STACK) != 0) {
             writeItems(STACK_SLOT, 1, false);
+        }
+        if ((mask & EFFECTS) != 0) {
+            int[] sent = effects[row];
+            out.putShort((short) (sent.length / 3));
+            for (int i = 0; i < sent.length; i += 3) {
+                out.putInt(sent[i]).put((byte) sent[i + 1]).putInt(sent[i + 2]);
+            }
+        }
+        if ((mask & TARGET) != 0) {
+            out.putInt(values[at + TARGET_ID]);
         }
         entryWritten();
     }

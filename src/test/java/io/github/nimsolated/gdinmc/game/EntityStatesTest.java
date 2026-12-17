@@ -229,6 +229,39 @@ class EntityStatesTest {
     }
 
     @Test
+    void effectsAndATargetGoOnlyOnceTheServerSentThemAndThenOnlyWhenTheyChange() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity zombie = entity(4, GameMessages.KIND_LIVING);
+        reader.entities.add(zombie);
+        scan(states);
+        assertEquals(0, scan(states).remaining());
+        // Slowness, amplifier 2, ends at tick 900. The same effects again, from a new array, send nothing.
+        zombie.effects = new int[] {7, 2, 900};
+        zombie.values[EntityStates.TARGET_ID] = 1;
+        assertEquals(List.of(List.of(4, GameMessages.EFFECTS | GameMessages.TARGET)), masks(scan(states)));
+        zombie.effects = new int[] {7, 2, 900};
+        assertEquals(0, scan(states).remaining());
+        // An effect that ended leaves an empty set, which the game must hear; a lost target goes as -1.
+        zombie.effects = new int[0];
+        zombie.values[EntityStates.TARGET_ID] = -1;
+        assertEquals(List.of(List.of(4, GameMessages.EFFECTS | GameMessages.TARGET)), masks(scan(states)));
+        // A reader with nothing from the server keeps what was sent.
+        zombie.effects = null;
+        assertEquals(0, scan(states).remaining());
+    }
+
+    @Test
+    void theServersValuesMatchTheExample() throws IOException {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity zombie = entity(4, GameMessages.KIND_LIVING);
+        reader.entities.add(zombie);
+        scan(states);
+        zombie.effects = new int[] {15, 2, 700, 16, 0, -1};
+        zombie.values[EntityStates.TARGET_ID] = 5;
+        assertArrayEquals(example("server_values"), bytes(scan(states)));
+    }
+
+    @Test
     void anEntityNotSeenSendsGoneAndItsRowGoesToTheNextNewOne() {
         EntityStates states = new EntityStates(NORTH);
         reader.entities.add(entity(1, GameMessages.KIND_LIVING));
@@ -322,6 +355,7 @@ class EntityStatesTest {
         owner.passengers = IntStream.range(2, 2 + EntityStates.MAX_PASSENGERS).toArray();
         owner.attributeIds = IntStream.range(0, EntityStates.MAX_ATTRIBUTES).toArray();
         owner.attributeValues = new double[EntityStates.MAX_ATTRIBUTES];
+        owner.effects = new int[3 * EntityStates.MAX_EFFECTS];
         // 300 enchantments and 300 modifiers, past what a byte counts, on each of the Owner's 42 slots.
         List<ItemValue.Enchantment> enchantments = Collections.nCopies(300, new ItemValue.Enchantment(10, 5));
         List<ItemValue.Modifier> modifiers = Collections.nCopies(300, new ItemValue.Modifier(11, 1, 12, 13));
@@ -334,7 +368,7 @@ class EntityStatesTest {
         int length = messages.getInt(messages.position());
         assertEquals(Messages.LENGTH_BYTES + length, messages.remaining());
         // The message's type and count come before the entry. GameMessages.MAX_NAME_BYTES's doc counts the same number.
-        assertEquals(325_769, length - 5);
+        assertEquals(334_987, length - 5);
         Entry entry = entries(messages).get(0);
         assertEquals(List.of(0, 1, 2, 3, 4, 5), entry.slots());
         assertEquals(IntStream.range(0, GameMessages.INVENTORY_SLOTS).boxed().toList(), entry.inventory());
@@ -469,6 +503,7 @@ class EntityStatesTest {
 
     private static FakeEntity entity(int id, int kind) {
         FakeEntity entity = new FakeEntity();
+        entity.values[EntityStates.TARGET_ID] = -1;
         entity.id = id;
         entity.kind = kind;
         entity.uuidLeast = id;
@@ -569,6 +604,11 @@ class EntityStatesTest {
                 if ((mask & GameMessages.STACK) != 0) {
                     skipItem(in);
                 }
+                if ((mask & GameMessages.EFFECTS) != 0) {
+                    int effects = Short.toUnsignedInt(in.getShort());
+                    in.position(in.position() + 9 * effects);
+                }
+                skip(in, mask, GameMessages.TARGET, 4);
                 entries.add(new Entry(id, mask, move, name, flags, body, slots, inventory));
             }
             assertEquals(end, in.position());
@@ -638,6 +678,8 @@ class EntityStatesTest {
         double[] move = new double[9];
         int[] values = new int[EntityStates.VALUES];
         int[] passengers = new int[0];
+        /** Effects from the server as the reader writes them, or null while the server has sent none. */
+        int[] effects;
         Object name = "Pig";
         Object customName;
         String playerName = "Alex";
@@ -809,6 +851,16 @@ class EntityStatesTest {
             System.arraycopy(entity.attributeIds, 0, ids, 0, entity.attributeIds.length);
             System.arraycopy(entity.attributeValues, 0, values, 0, entity.attributeValues.length);
             return entity.attributeIds.length;
+        }
+
+        @Override
+        public int effects(int[] effects) {
+            FakeEntity entity = entity();
+            if (entity.effects == null) {
+                return -1;
+            }
+            System.arraycopy(entity.effects, 0, effects, 0, entity.effects.length);
+            return entity.effects.length / 3;
         }
     }
 }

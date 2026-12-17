@@ -9,10 +9,11 @@ const EXAMPLES_PATH := "res://test/game_protocol_examples.txt"
 const Group := GameProtocol.EntityGroup
 const Kind := GameProtocol.EntityKind
 ## The texts this suite's STRINGS gives, from index 1, the first after the empty text. From index 6, those the
-## entities and item examples name.
+## entities and item examples name, and from index 15 the server_values example's.
 const TEXTS: Array[String] = ["minecraft:pig", "minecraft:cow", "minecraft:player", "minecraft:item", "standing",
 		"minecraft:player", "standing", "creative", "minecraft:diamond_sword", "minecraft:sharpness",
-		"minecraft:generic.attack_damage", "add_value", "mainhand", "minecraft:generic.movement_speed"]
+		"minecraft:generic.attack_damage", "add_value", "mainhand", "minecraft:generic.movement_speed",
+		"minecraft:slowness", "minecraft:night_vision"]
 const PIG := 1
 const COW := 2
 const PLAYER := 3
@@ -276,6 +277,77 @@ func test_entities_near_a_point_filter_by_radius_and_type() -> void:
 
 
 ## Checks that [param item] has every field of the item example.
+func test_without_the_server_flag_effects_target_and_another_player_s_hunger_are_null() -> void:
+	_take_strings()
+	_take([_entry(4, Group.SPAWN, _spawn(4, Kind.LIVING, PIG)), _entry(5, Group.SPAWN | Group.PLAYER,
+			_spawn(5, Kind.PLAYER, PLAYER) + _player(0, 0))])
+	_feed("server_values")
+	_world_at(100, 0)
+	var zombie := Minecraft.get_entity(_uuid(4)) as MinecraftLivingEntity
+	var alex := Minecraft.get_entity(_uuid(5)) as MinecraftPlayer
+	assert_bool(Minecraft.has_server_values()).is_false()
+	assert_that(zombie.effects).is_null()
+	assert_object(zombie.target).is_null()
+	assert_that(alex.hunger).is_null()
+	# With the flag, the same values show, but another player's hunger is still not the game's to know.
+	_world_at(100, GameProtocol.WorldFlag.SERVER_VALUES)
+	assert_bool(Minecraft.has_server_values()).is_true()
+	assert_object(zombie.target).is_same(alex)
+	assert_that(zombie.effects).is_not_null()
+	assert_that(alex.hunger).is_null()
+
+
+func test_with_the_server_flag_and_no_values_yet_effects_and_target_are_null() -> void:
+	_take_strings()
+	_take([_entry(4, Group.SPAWN, _spawn(4, Kind.LIVING, PIG))])
+	_world_at(100, GameProtocol.WorldFlag.SERVER_VALUES)
+	var zombie := Minecraft.get_entity(_uuid(4)) as MinecraftLivingEntity
+	assert_that(zombie.effects).is_null()
+	assert_object(zombie.target).is_null()
+
+
+func test_effects_give_level_and_ticks_left_counting_down_with_world_s_tick_and_minus_one_for_endless() -> void:
+	_take_strings()
+	_take([_entry(4, Group.SPAWN, _spawn(4, Kind.LIVING, PIG))])
+	_feed("server_values")
+	_world_at(100, GameProtocol.WorldFlag.SERVER_VALUES)
+	var zombie := Minecraft.get_entity(_uuid(4)) as MinecraftLivingEntity
+	assert_dict(zombie.effects).is_equal({&"minecraft:slowness": {&"level": 3, &"ticks_left": 600},
+			&"minecraft:night_vision": {&"level": 1, &"ticks_left": -1}})
+	_world_at(250, GameProtocol.WorldFlag.SERVER_VALUES)
+	assert_int(zombie.effects[&"minecraft:slowness"][&"ticks_left"]).is_equal(450)
+	_world_at(800, GameProtocol.WorldFlag.SERVER_VALUES)
+	assert_int(zombie.effects[&"minecraft:slowness"][&"ticks_left"]).is_equal(0)
+	assert_int(zombie.effects[&"minecraft:night_vision"][&"ticks_left"]).is_equal(-1)
+
+
+func test_another_player_s_effects_and_inventory_show_once_the_server_lets_players_read_each_other() -> void:
+	_take_strings()
+	_world_at(100, GameProtocol.WorldFlag.SERVER_VALUES)
+	var effects := PackedByteArray([1, 0, 15, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF])
+	_take([_entry(5, Group.SPAWN | Group.PLAYER | Group.INVENTORY | Group.EFFECTS, _spawn(5, Kind.PLAYER, PLAYER)
+			+ _player(0, 0) + PackedByteArray([1, 0, 0]) + effects)])
+	var alex := Minecraft.get_entity(_uuid(5)) as MinecraftPlayer
+	assert_that(alex.effects).is_null()
+	assert_that(alex.inventory).is_null()
+	_take([_entry(5, Group.PLAYER, _player(GameProtocol.PlayerKnown.STATS | GameProtocol.PlayerKnown.SLOT, 17))])
+	assert_that(alex.hunger).is_equal(17)
+	assert_dict(alex.effects).is_equal({&"minecraft:slowness": {&"level": 1, &"ticks_left": -1}})
+	assert_int((alex.inventory as Array).size()).is_equal(GameProtocol.INVENTORY_SLOTS)
+
+
+func test_a_handle_that_comes_back_forgets_its_effects_and_target_until_the_server_sends_them() -> void:
+	_take_strings()
+	_world_at(100, GameProtocol.WorldFlag.SERVER_VALUES)
+	_take([_entry(4, Group.SPAWN, _spawn(4, Kind.LIVING, PIG)), _entry(5, Group.SPAWN, _spawn(5, Kind.PLAYER, PLAYER))])
+	_feed("server_values")
+	var zombie := Minecraft.get_entity(_uuid(4)) as MinecraftLivingEntity
+	_take([_entry(4, Group.GONE, PackedByteArray())])
+	_take([_entry(4, Group.SPAWN, _spawn(4, Kind.LIVING, PIG))])
+	assert_that(zombie.effects).is_null()
+	assert_object(zombie.target).is_null()
+
+
 func _assert_is_the_example_item(item: MinecraftItem) -> void:
 	assert_object(item).is_not_null()
 	assert_that(item.id).is_equal(&"minecraft:diamond_sword")
@@ -356,6 +428,26 @@ func _living(health: float, absorption: float) -> PackedByteArray:
 	bytes.encode_float(4, 20)
 	bytes.encode_float(8, absorption)
 	return bytes
+
+
+## Hands the world a WORLD at [param tick] with [param flags], its other values 0.
+func _world_at(tick: int, flags: int) -> void:
+	var bytes := PackedByteArray()
+	bytes.resize(GameProtocol.WORLD_MESSAGE_BYTES)
+	bytes.encode_u32(0, bytes.size() - 4)
+	bytes[4] = GameProtocol.MessageType.WORLD
+	bytes.encode_u32(5, tick)
+	bytes[9] = flags
+	_world.take(GameProtocol.decode(bytes))
+
+
+## PLAYER's values for "Alex" with [param known] and [param hunger], the others 0.
+func _player(known: int, hunger: int) -> PackedByteArray:
+	var values := PackedByteArray()
+	values.resize(GameProtocol.PLAYER_BYTES)
+	values[4] = known
+	values.encode_s32(5, hunger)
+	return _text("Alex") + values
 
 
 func _text(text: String) -> PackedByteArray:

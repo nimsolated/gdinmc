@@ -57,6 +57,10 @@ public final class GameMessages {
     public static final int PLAYER = 1 << 9;
     public static final int INVENTORY = 1 << 10;
     public static final int STACK = 1 << 11;
+    /** A living entity's effects from the server, each its id, amplifier and the game time it ends at, -1 for never. */
+    public static final int EFFECTS = 1 << 12;
+    /** A mob's target from the server, -1 for none. */
+    public static final int TARGET = 1 << 13;
 
     /** EQUIPMENT's slots, each by its bit: main hand, off hand, head, chest, legs and feet. */
     public static final int EQUIPMENT_SLOTS = 6;
@@ -83,6 +87,9 @@ public final class GameMessages {
     public static final int FLAG_NEAR = 1 << 10;
     public static final int FLAG_DEAD = 1 << 11;
 
+    /** WORLD's flag for a server that sends its values: effects, every attribute, targets, and other players' when it lets them. */
+    public static final int WORLD_SERVER_VALUES = 1 << 1;
+
     // PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
     public static final int KNOWN_STATS = 1;
     public static final int KNOWN_SLOT = 2;
@@ -98,10 +105,10 @@ public final class GameMessages {
      * <p>
      * With it, the largest ENTITIES entry is a player's first, with every group full: 8 for the id and mask, SPAWN 22, MOVE 36,
      * STATE 18, LINKS 9 + 4 x 255 passengers, NAME 5 + 2 x 256, LIVING 17, EQUIPMENT 1 + 6 items, ATTRIBUTES 2 + 12 x 1024,
-     * PLAYER 24 + 256, and INVENTORY 1 + 36 x (1 + an item). The largest item is 21 + 256 + 8 x 255 enchantments + 20 x 255
-     * modifiers = 7417 bytes, so the entry is at most 325,769 bytes. A message ends after the entry that passes
-     * {@link #ENTITIES_SPLIT_BYTES}, so it stays under 262,144 + 325,769 = 587,913 bytes, below the 2 MiB that the game's
-     * {@code game_connection.gd} takes in one message.
+     * PLAYER 24 + 256, INVENTORY 1 + 36 x (1 + an item), and EFFECTS 2 + 9 x 1024. A player has no TARGET, and a mob, which has,
+     * has no PLAYER or INVENTORY. The largest item is 21 + 256 + 8 x 255 enchantments + 20 x 255 modifiers = 7417 bytes, so the
+     * entry is at most 334,987 bytes. A message ends after the entry that passes {@link #ENTITIES_SPLIT_BYTES}, so it stays under
+     * 262,144 + 334,987 = 597,131 bytes, below the 2 MiB that the game's {@code game_connection.gd} takes in one message.
      */
     public static final int MAX_NAME_BYTES = 256;
 
