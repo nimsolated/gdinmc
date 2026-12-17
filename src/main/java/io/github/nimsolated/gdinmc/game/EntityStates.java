@@ -426,9 +426,9 @@ public final class EntityStates {
     /** Writes the row's entry with the groups in {@code mask}, from what the row now holds and the stacks of changedSlots. */
     private void write(Reader reader, int row, int mask, long uuidMost, long uuidLeast, int kind, int type) {
         int passengerCount = passengers[row] == null ? 0 : passengers[row].length;
-        byte[] shown = (mask & NAME) != 0 ? GameMessages.textBytes(shownTexts[row]) : NO_TEXT;
-        byte[] custom = (mask & NAME) != 0 && customTexts[row] != null ? GameMessages.textBytes(customTexts[row]) : NO_TEXT;
-        byte[] playerName = (mask & PLAYER) != 0 ? GameMessages.textBytes(playerNames[row]) : NO_TEXT;
+        byte[] shown = (mask & NAME) != 0 ? GameMessages.nameBytes(shownTexts[row]) : NO_TEXT;
+        byte[] custom = (mask & NAME) != 0 && customTexts[row] != null ? GameMessages.nameBytes(customTexts[row]) : NO_TEXT;
+        byte[] playerName = (mask & PLAYER) != 0 ? GameMessages.nameBytes(playerNames[row]) : NO_TEXT;
         int attributeCount = (mask & ATTRIBUTES) != 0 ? attributeIds[row].length : 0;
         int bytes = 8 + ((mask & SPAWN) != 0 ? 22 : 0) + ((mask & MOVE) != 0 ? 4 * MOVE_VALUES : 0) + ((mask & STATE) != 0 ? 18 : 0)
                 + ((mask & LINKS) != 0 ? 9 + 4 * passengerCount : 0) + ((mask & NAME) != 0 ? 5 + shown.length + custom.length : 0)

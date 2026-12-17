@@ -6,8 +6,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * A stack of items as ENTITIES carries it (ADR 0007): its id, count, shown name, damage, max damage, enchantments and attribute
- * modifiers, the item's defaults among them. Ids, operations and slot groups are string indices, and the name is UTF-8 as
- * {@link GameMessages#textBytes} cuts it. A reader builds one only for a slot whose items changed.
+ * modifiers, the item's defaults among them. Ids, operations and slot groups are string indices, and the name is UTF-8, cut to
+ * {@link GameMessages#MAX_NAME_BYTES}. A reader builds one only for a slot whose items changed.
  *
  * @param maxDamage 0 for an item that does not wear
  */
@@ -26,6 +26,7 @@ public record ItemValue(int id, int count, byte[] name, int damage, int maxDamag
     }
 
     public ItemValue {
+        name = GameMessages.cut(name, GameMessages.MAX_NAME_BYTES);
         enchantments = enchantments.subList(0, Math.min(enchantments.size(), MAX_ENTRIES));
         modifiers = modifiers.subList(0, Math.min(modifiers.size(), MAX_ENTRIES));
     }

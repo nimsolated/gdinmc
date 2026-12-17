@@ -254,7 +254,7 @@ final class GameEntities implements EntityStates.Reader {
                     strings.index(entry.slot(), EquipmentSlotGroup::getSerializedName)));
         }
         return new ItemValue(strings.index(stack.getItem(), GameEntities::itemText), stack.getCount(),
-                GameMessages.textBytes(stack.getHoverName().getString()), stack.getDamageValue(), stack.getMaxDamage(), enchantments,
+                GameMessages.nameBytes(stack.getHoverName().getString()), stack.getDamageValue(), stack.getMaxDamage(), enchantments,
                 modifiers);
     }
 

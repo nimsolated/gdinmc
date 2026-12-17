@@ -233,7 +233,8 @@ A handle's properties are read-only. `position`, `velocity`, `look_direction` an
 blocks and blocks per second, and `minecraft_position` and `minecraft_yaw` are Minecraft's own. The game sees each value one tick
 late, as it sees your own player's body. Positions, velocities and angles glide from one tick to the next, so a node that follows
 an entity in `_process` or `_physics_process` moves smoothly. A jump of more than 8 blocks, such as a teleport, snaps. The other
-values keep Minecraft's units, as health in half hearts.
+values keep Minecraft's units, as health in half hearts. A name, an entity's, a player's or an item's, comes cut to 256 bytes of
+UTF-8 at a whole character. A name from an anvil never reaches that.
 
 Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selected_slot` are known. Another player's are null,
 since the client does not know them.

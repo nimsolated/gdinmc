@@ -10,13 +10,17 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -270,8 +274,9 @@ class EntityStatesTest {
     @Test
     void theMessageSplitsPastTheCapAndKeepsEveryEntry() {
         EntityStates states = new EntityStates(NORTH);
+        // Each pig's entry is 380 bytes with its name cut to 256.
         String longName = "n".repeat(1000);
-        for (int id = 0; id < 600; id++) {
+        for (int id = 0; id < 1500; id++) {
             FakeEntity pig = entity(id, GameMessages.KIND_LIVING);
             pig.name = longName;
             reader.entities.add(pig);
@@ -287,7 +292,50 @@ class EntityStatesTest {
         for (int size : sizes) {
             assertTrue(size <= GameMessages.ENTITIES_SPLIT_BYTES + 2000, "a message of " + size + " bytes");
         }
-        assertEquals(600, masks(messages.rewind()).size());
+        assertEquals(1500, masks(messages.rewind()).size());
+    }
+
+    @Test
+    void aLongNameArrivesCutToMaxNameBytesAtAWholeCharacter() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity pig = entity(1, GameMessages.KIND_LIVING);
+        // 60000 bytes of three-byte characters, so byte 256 falls inside the 86th. text() checks the custom name.
+        pig.name = "\u20ac".repeat(20000);
+        pig.customName = "\u20ac".repeat(20000);
+        reader.entities.add(pig);
+        assertEquals("\u20ac".repeat(85), entries(scan(states)).get(0).name());
+    }
+
+    @Test
+    void theLargestEntryAnOwnerCanMakeDecodesAndFitsTheGamesCap() throws IOException {
+        EntityStates states = new EntityStates(NORTH);
+        // 60000 bytes of four-byte characters, so a name cut whole is 256 bytes, the most it can be.
+        String longName = "\uD83D\uDE00".repeat(15000);
+        FakeEntity owner = entity(1, GameMessages.KIND_PLAYER);
+        owner.values[EntityStates.FLAGS] = GameMessages.FLAG_OWNER;
+        owner.name = longName;
+        owner.customName = longName;
+        owner.playerName = longName;
+        owner.passengers = IntStream.range(2, 2 + EntityStates.MAX_PASSENGERS).toArray();
+        owner.attributeIds = IntStream.range(0, EntityStates.MAX_ATTRIBUTES).toArray();
+        owner.attributeValues = new double[EntityStates.MAX_ATTRIBUTES];
+        // 300 enchantments and 300 modifiers, past what a byte counts, on each of the Owner's 42 slots.
+        List<ItemValue.Enchantment> enchantments = Collections.nCopies(300, new ItemValue.Enchantment(10, 5));
+        List<ItemValue.Modifier> modifiers = Collections.nCopies(300, new ItemValue.Modifier(11, 1, 12, 13));
+        FakeStack big = new FakeStack(new ItemValue(9, 64, longName.getBytes(StandardCharsets.UTF_8), 1, 1561, enchantments, modifiers));
+        Arrays.fill(owner.equipment, big);
+        owner.inventory = new FakeStack[GameMessages.INVENTORY_SLOTS];
+        Arrays.fill(owner.inventory, big);
+        reader.entities.add(owner);
+        ByteBuffer messages = scan(states);
+        int length = messages.getInt(messages.position());
+        assertEquals(Messages.LENGTH_BYTES + length, messages.remaining());
+        // The message's type and count come before the entry. GameMessages.MAX_NAME_BYTES's doc counts the same number.
+        assertEquals(325_769, length - 5);
+        Entry entry = entries(messages).get(0);
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), entry.slots());
+        assertEquals(IntStream.range(0, GameMessages.INVENTORY_SLOTS).boxed().toList(), entry.inventory());
+        assertTrue(length <= gameIncomingCap(), "a message of " + length + " bytes");
     }
 
     @Test
@@ -477,10 +525,24 @@ class EntityStatesTest {
         }
     }
 
+    /** A text, which must be valid UTF-8 and no longer than a name may be. */
     private static String text(ByteBuffer in) {
         byte[] utf8 = new byte[Short.toUnsignedInt(in.getShort())];
         in.get(utf8);
-        return new String(utf8, StandardCharsets.UTF_8);
+        assertTrue(utf8.length <= GameMessages.MAX_NAME_BYTES, "a text of " + utf8.length + " bytes");
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(utf8)).toString();
+        } catch (CharacterCodingException e) {
+            throw new AssertionError("a text that is not UTF-8", e);
+        }
+    }
+
+    /** The game's MAX_INCOMING_MESSAGE_BYTES, read from game_connection.gd so the test follows it. */
+    private static int gameIncomingCap() throws IOException {
+        Matcher cap = Pattern.compile("const MAX_INCOMING_MESSAGE_BYTES := 1 << (\\d+)")
+                .matcher(Files.readString(Path.of("bridge", "addons", "gdinmc_bridge", "game", "game_connection.gd")));
+        assertTrue(cap.find());
+        return 1 << Integer.parseInt(cap.group(1));
     }
 
     private static byte[] example(String name) throws IOException {
@@ -532,6 +594,8 @@ class EntityStatesTest {
         final int id;
         int count;
         int damage;
+        /** The item it gives, when a test sets it, else one made from the id. */
+        ItemValue item;
 
         FakeStack(int id, int count, int damage) {
             this.id = id;
@@ -539,11 +603,19 @@ class EntityStatesTest {
             this.damage = damage;
         }
 
+        FakeStack(ItemValue item) {
+            this(item.id(), item.count(), item.damage());
+            this.item = item;
+        }
+
         boolean sameItems(FakeStack other) {
             return id == other.id && count == other.count && damage == other.damage;
         }
 
         ItemValue value() {
+            if (item != null) {
+                return item;
+            }
             if (id == 0) {
                 return null;
             }

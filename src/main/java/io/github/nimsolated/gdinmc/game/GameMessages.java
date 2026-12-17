@@ -91,6 +91,19 @@ public final class GameMessages {
     public static final int ENTITIES_SPLIT_BYTES = 256 << 10;
     /** A text's byte count is a u16. */
     public static final int MAX_TEXT_BYTES = 0xFFFF;
+    /**
+     * [P] A name sent inline, an entity's, a player's or an item's, is cut to this many UTF-8 bytes. Another player's items reach
+     * the Owner's client too, so a name made by command must not make an entry too big for the game. An anvil allows 50
+     * characters, at most 150 bytes.
+     * <p>
+     * With it, the largest ENTITIES entry is a player's first, with every group full: 8 for the id and mask, SPAWN 22, MOVE 36,
+     * STATE 18, LINKS 9 + 4 x 255 passengers, NAME 5 + 2 x 256, LIVING 17, EQUIPMENT 1 + 6 items, ATTRIBUTES 2 + 12 x 1024,
+     * PLAYER 24 + 256, and INVENTORY 1 + 36 x (1 + an item). The largest item is 21 + 256 + 8 x 255 enchantments + 20 x 255
+     * modifiers = 7417 bytes, so the entry is at most 325,769 bytes. A message ends after the entry that passes
+     * {@link #ENTITIES_SPLIT_BYTES}, so it stays under 262,144 + 325,769 = 587,913 bytes, below the 2 MiB that the game's
+     * {@code game_connection.gd} takes in one message.
+     */
+    public static final int MAX_NAME_BYTES = 256;
 
     // QUERY and ANSWER kinds: what the game asks about a point in its space.
     public static final int QUERY_BLOCK = 1;
@@ -421,7 +434,7 @@ public final class GameMessages {
         byte[][] utf8 = new byte[texts.size() - from][];
         int bytes = 8;
         for (int i = 0; i < utf8.length; i++) {
-            utf8[i] = texts.get(from + i).getBytes(StandardCharsets.UTF_8);
+            utf8[i] = cut(texts.get(from + i).getBytes(StandardCharsets.UTF_8), MAX_TEXT_BYTES);
             bytes += 2 + utf8[i].length;
         }
         ByteBuffer message = message(STRINGS, bytes).putInt(from).putInt(utf8.length);
@@ -431,13 +444,17 @@ public final class GameMessages {
         return message.flip();
     }
 
-    /** {@code text} as UTF-8, cut at a whole character to fit {@link #MAX_TEXT_BYTES}, for a text sent inline. */
-    public static byte[] textBytes(String text) {
-        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
-        if (utf8.length <= MAX_TEXT_BYTES) {
+    /** {@code name} as UTF-8, cut to {@link #MAX_NAME_BYTES}, for a name sent inline. */
+    public static byte[] nameBytes(String name) {
+        return cut(name.getBytes(StandardCharsets.UTF_8), MAX_NAME_BYTES);
+    }
+
+    /** {@code utf8}, or its first {@code max} bytes or fewer, cut at a whole character so it stays valid UTF-8. */
+    public static byte[] cut(byte[] utf8, int max) {
+        if (utf8.length <= max) {
             return utf8;
         }
-        int end = MAX_TEXT_BYTES;
+        int end = max;
         // A byte 10xxxxxx continues a character, so the cut moves back to a character's first byte.
         while ((utf8[end] & 0xC0) == 0x80) {
             end--;
