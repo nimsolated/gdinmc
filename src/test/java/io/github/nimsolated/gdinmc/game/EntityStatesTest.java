@@ -11,12 +11,18 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** EntityStates against a fake reader: what each scan sends for entities that come, change, stay still and go. */
@@ -26,6 +32,7 @@ class EntityStatesTest {
     private static final Placement NORTH = new Placement(0, 0, 0, 180);
     private static final int ALL_GROUPS = GameMessages.SPAWN | GameMessages.MOVE | GameMessages.STATE | GameMessages.LINKS
             | GameMessages.NAME;
+    private static final int LIVING_GROUPS = GameMessages.LIVING | GameMessages.EQUIPMENT | GameMessages.ATTRIBUTES;
 
     private final FakeReader reader = new FakeReader();
     /** The game's regions, none until a test asks for some. */
@@ -39,8 +46,9 @@ class EntityStatesTest {
         reader.entities.add(entity(2, GameMessages.KIND_LIVING));
         reader.entities.add(entity(3, GameMessages.KIND_PLAYER));
         reader.entities.add(entity(4, GameMessages.KIND_ITEM));
-        assertEquals(List.of(List.of(1, ALL_GROUPS), List.of(2, ALL_GROUPS | GameMessages.LIVING),
-                List.of(3, ALL_GROUPS | GameMessages.LIVING | GameMessages.PLAYER), List.of(4, ALL_GROUPS)), masks(scan(states)));
+        assertEquals(List.of(List.of(1, ALL_GROUPS), List.of(2, ALL_GROUPS | LIVING_GROUPS),
+                List.of(3, ALL_GROUPS | LIVING_GROUPS | GameMessages.PLAYER), List.of(4, ALL_GROUPS | GameMessages.STACK)),
+                masks(scan(states)));
     }
 
     @Test
@@ -76,6 +84,13 @@ class EntityStatesTest {
         steve.passengers = new int[] {9};
         steve.name = "Steve";
         steve.playerName = "Steve";
+        // As in Minecraft, the main hand holds the selected slot's stack.
+        FakeStack sword = new FakeStack(9, 1, 5);
+        steve.equipment[0] = sword;
+        steve.inventory = emptySlots(GameMessages.INVENTORY_SLOTS);
+        steve.inventory[4] = sword;
+        steve.attributeIds = new int[] {14};
+        steve.attributeValues = new double[] {0.1};
         reader.entities.set(0, steve);
         assertArrayEquals(example("entities"), bytes(scan(states)));
     }
@@ -119,6 +134,101 @@ class EntityStatesTest {
     }
 
     @Test
+    void anUnchangedStackAsksTheReaderForNoItem() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity owner = entity(1, GameMessages.KIND_PLAYER);
+        owner.equipment[0] = new FakeStack(9, 1, 5);
+        owner.inventory = emptySlots(GameMessages.INVENTORY_SLOTS);
+        reader.entities.add(owner);
+        FakeEntity apples = entity(2, GameMessages.KIND_ITEM);
+        apples.stack = new FakeStack(20, 3, 0);
+        reader.entities.add(apples);
+        scan(states);
+        // The first scan builds every slot's value: the Owner's equipment and inventory, and the apples.
+        assertEquals(GameMessages.EQUIPMENT_SLOTS + GameMessages.INVENTORY_SLOTS + 1, reader.items);
+        reader.items = 0;
+        for (int i = 0; i < EntityStates.ROTA_TICKS; i++) {
+            assertEquals(0, scan(states).remaining());
+        }
+        assertEquals(List.of(0, 0), List.of(reader.items, reader.sameItems));
+    }
+
+    @Test
+    void aNewStackOfTheSameItemsSendsNothing() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity pig = entity(1, GameMessages.KIND_LIVING);
+        pig.equipment[2] = new FakeStack(30, 1, 0);
+        reader.entities.add(pig);
+        scan(states);
+        pig.equipment[2] = new FakeStack(30, 1, 0);
+        assertEquals(0, scan(states).remaining());
+        assertEquals(1, reader.sameItems);
+    }
+
+    @Test
+    void aChangedCountOrDamageSendsOnlyItsSlot() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity zombie = entity(1, GameMessages.KIND_LIVING);
+        FakeStack sword = new FakeStack(9, 1, 5);
+        zombie.equipment[0] = sword;
+        zombie.equipment[5] = new FakeStack(31, 1, 0);
+        reader.entities.add(zombie);
+        scan(states);
+        // Changed in place, as a stack that wears, so the object is the one sent.
+        sword.damage = 6;
+        List<Entry> worn = entries(scan(states));
+        assertEquals(List.of(1, GameMessages.EQUIPMENT), List.of(worn.getFirst().id(), worn.getFirst().mask()));
+        assertEquals(List.of(0), worn.getFirst().slots());
+        zombie.equipment[5] = new FakeStack(31, 2, 0);
+        assertEquals(List.of(5), entries(scan(states)).getFirst().slots());
+        assertEquals(0, reader.sameItems);
+    }
+
+    @Test
+    void theFirstInventorySendsEverySlotAndALaterOneOnlyTheSlotThatChanged() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity owner = entity(1, GameMessages.KIND_PLAYER);
+        owner.inventory = emptySlots(GameMessages.INVENTORY_SLOTS);
+        reader.entities.add(owner);
+        Entry first = entries(scan(states)).getFirst();
+        assertTrue((first.mask() & GameMessages.INVENTORY) != 0);
+        assertEquals(IntStream.range(0, GameMessages.INVENTORY_SLOTS).boxed().toList(), first.inventory());
+        owner.inventory[4] = new FakeStack(1, 7, 0);
+        Entry later = entries(scan(states)).getFirst();
+        assertEquals(GameMessages.INVENTORY, later.mask());
+        assertEquals(List.of(4), later.inventory());
+    }
+
+    @Test
+    void aDroppedItemSendsItsStackWhenItChanges() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity apples = entity(1, GameMessages.KIND_ITEM);
+        apples.stack = new FakeStack(20, 3, 0);
+        reader.entities.add(apples);
+        scan(states);
+        apples.stack = new FakeStack(20, 2, 0);
+        assertEquals(List.of(List.of(1, GameMessages.STACK)), masks(scan(states)));
+    }
+
+    @Test
+    void anAttributeChangeWaitsForItsTurnOfTheRota() {
+        EntityStates states = new EntityStates(NORTH);
+        // Scan 1 reads it whole, and id 4's turn comes on scan 4.
+        FakeEntity pig = entity(4, GameMessages.KIND_LIVING);
+        pig.attributeIds = new int[] {14};
+        pig.attributeValues = new double[] {0.25};
+        reader.entities.add(pig);
+        scan(states);
+        pig.attributeValues = new double[] {0.3};
+        assertEquals(0, scan(states).remaining());
+        assertEquals(0, scan(states).remaining());
+        assertEquals(List.of(List.of(4, GameMessages.ATTRIBUTES)), masks(scan(states)));
+        for (int i = 0; i < EntityStates.ROTA_TICKS; i++) {
+            assertEquals(0, scan(states).remaining());
+        }
+    }
+
+    @Test
     void anEntityNotSeenSendsGoneAndItsRowGoesToTheNextNewOne() {
         EntityStates states = new EntityStates(NORTH);
         reader.entities.add(entity(1, GameMessages.KIND_LIVING));
@@ -127,7 +237,7 @@ class EntityStatesTest {
         reader.entities.remove(0);
         assertEquals(List.of(List.of(1, GameMessages.GONE)), masks(scan(states)));
         reader.entities.add(entity(3, GameMessages.KIND_ITEM));
-        assertEquals(List.of(List.of(3, ALL_GROUPS)), masks(scan(states)));
+        assertEquals(List.of(List.of(3, ALL_GROUPS | GameMessages.STACK)), masks(scan(states)));
         assertEquals(2, states.rows());
     }
 
@@ -167,8 +277,9 @@ class EntityStatesTest {
     @Test
     void theMessageSplitsPastTheCapAndKeepsEveryEntry() {
         EntityStates states = new EntityStates(NORTH);
+        // Each pig's entry is 380 bytes with its name cut to 256.
         String longName = "n".repeat(1000);
-        for (int id = 0; id < 600; id++) {
+        for (int id = 0; id < 1500; id++) {
             FakeEntity pig = entity(id, GameMessages.KIND_LIVING);
             pig.name = longName;
             reader.entities.add(pig);
@@ -184,7 +295,50 @@ class EntityStatesTest {
         for (int size : sizes) {
             assertTrue(size <= GameMessages.ENTITIES_SPLIT_BYTES + 2000, "a message of " + size + " bytes");
         }
-        assertEquals(600, masks(messages.rewind()).size());
+        assertEquals(1500, masks(messages.rewind()).size());
+    }
+
+    @Test
+    void aLongNameArrivesCutToMaxNameBytesAtAWholeCharacter() {
+        EntityStates states = new EntityStates(NORTH);
+        FakeEntity pig = entity(1, GameMessages.KIND_LIVING);
+        // 60000 bytes of three-byte characters, so byte 256 falls inside the 86th. text() checks the custom name.
+        pig.name = "\u20ac".repeat(20000);
+        pig.customName = "\u20ac".repeat(20000);
+        reader.entities.add(pig);
+        assertEquals("\u20ac".repeat(85), entries(scan(states)).get(0).name());
+    }
+
+    @Test
+    void theLargestEntryAnOwnerCanMakeDecodesAndFitsTheGamesCap() throws IOException {
+        EntityStates states = new EntityStates(NORTH);
+        // 60000 bytes of four-byte characters, so a name cut whole is 256 bytes, the most it can be.
+        String longName = "\uD83D\uDE00".repeat(15000);
+        FakeEntity owner = entity(1, GameMessages.KIND_PLAYER);
+        owner.values[EntityStates.FLAGS] = GameMessages.FLAG_OWNER;
+        owner.name = longName;
+        owner.customName = longName;
+        owner.playerName = longName;
+        owner.passengers = IntStream.range(2, 2 + EntityStates.MAX_PASSENGERS).toArray();
+        owner.attributeIds = IntStream.range(0, EntityStates.MAX_ATTRIBUTES).toArray();
+        owner.attributeValues = new double[EntityStates.MAX_ATTRIBUTES];
+        // 300 enchantments and 300 modifiers, past what a byte counts, on each of the Owner's 42 slots.
+        List<ItemValue.Enchantment> enchantments = Collections.nCopies(300, new ItemValue.Enchantment(10, 5));
+        List<ItemValue.Modifier> modifiers = Collections.nCopies(300, new ItemValue.Modifier(11, 1, 12, 13));
+        FakeStack big = new FakeStack(new ItemValue(9, 64, longName.getBytes(StandardCharsets.UTF_8), 1, 1561, enchantments, modifiers));
+        Arrays.fill(owner.equipment, big);
+        owner.inventory = new FakeStack[GameMessages.INVENTORY_SLOTS];
+        Arrays.fill(owner.inventory, big);
+        reader.entities.add(owner);
+        ByteBuffer messages = scan(states);
+        int length = messages.getInt(messages.position());
+        assertEquals(Messages.LENGTH_BYTES + length, messages.remaining());
+        // The message's type and count come before the entry. GameMessages.MAX_NAME_BYTES's doc counts the same number.
+        assertEquals(325_769, length - 5);
+        Entry entry = entries(messages).get(0);
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), entry.slots());
+        assertEquals(IntStream.range(0, GameMessages.INVENTORY_SLOTS).boxed().toList(), entry.inventory());
+        assertTrue(length <= gameIncomingCap(), "a message of " + length + " bytes");
     }
 
     @Test
@@ -267,6 +421,9 @@ class EntityStatesTest {
         for (int id = 0; id < 2000; id++) {
             FakeEntity pig = entity(id, GameMessages.KIND_LIVING);
             pig.move = new double[] {id % 50, 64, id / 50.0, 0, 0, 0, id, 0, id};
+            pig.equipment[0] = new FakeStack(9, 1, id);
+            pig.attributeIds = new int[] {14, 15, 16};
+            pig.attributeValues = new double[] {0.25, 10, id};
             reader.entities.add(pig);
         }
         long whole = System.nanoTime();
@@ -318,8 +475,12 @@ class EntityStatesTest {
         return entity;
     }
 
-    /** An entry's id, mask, MOVE, shown name, STATE's flags and SPAWN's body class; null or 0 for a group it lacks. */
-    private record Entry(int id, int mask, float[] move, String name, int flags, int body) {
+    /**
+     * An entry's groups, its MOVE, its NAME's shown name, STATE's flags, SPAWN's body class, EQUIPMENT's slots in order and
+     * INVENTORY's slot numbers; null or 0 for a group it lacks.
+     */
+    private record Entry(int id, int mask, float[] move, String name, int flags, int body, List<Integer> slots,
+            List<Integer> inventory) {
     }
 
     private void regions(int... boxes) throws ProtocolException {
@@ -356,10 +517,12 @@ class EntityStatesTest {
                 String name = null;
                 int flags = 0;
                 int body = 0;
+                List<Integer> slots = new ArrayList<>();
+                List<Integer> inventory = new ArrayList<>();
                 if ((mask & GameMessages.SPAWN) != 0) {
                     body = in.get(in.position() + 17);
-                    in.position(in.position() + 22);
                 }
+                skip(in, mask, GameMessages.SPAWN, 22);
                 if ((mask & GameMessages.MOVE) != 0) {
                     move = new float[9];
                     in.asFloatBuffer().get(move);
@@ -379,15 +542,48 @@ class EntityStatesTest {
                     text(in);
                 }
                 skip(in, mask, GameMessages.LIVING, 17);
+                if ((mask & GameMessages.EQUIPMENT) != 0) {
+                    int bits = in.get();
+                    for (int slot = 0; slot < GameMessages.EQUIPMENT_SLOTS; slot++) {
+                        if ((bits & 1 << slot) != 0) {
+                            slots.add(slot);
+                            skipItem(in);
+                        }
+                    }
+                }
+                if ((mask & GameMessages.ATTRIBUTES) != 0) {
+                    int attributes = Short.toUnsignedInt(in.getShort());
+                    in.position(in.position() + 12 * attributes);
+                }
                 if ((mask & GameMessages.PLAYER) != 0) {
                     text(in);
                     in.position(in.position() + 22);
                 }
-                entries.add(new Entry(id, mask, move, name, flags, body));
+                if ((mask & GameMessages.INVENTORY) != 0) {
+                    int slotCount = Byte.toUnsignedInt(in.get());
+                    for (int slot = 0; slot < slotCount; slot++) {
+                        inventory.add(Byte.toUnsignedInt(in.get()));
+                        skipItem(in);
+                    }
+                }
+                if ((mask & GameMessages.STACK) != 0) {
+                    skipItem(in);
+                }
+                entries.add(new Entry(id, mask, move, name, flags, body, slots, inventory));
             }
             assertEquals(end, in.position());
         }
         return entries;
+    }
+
+    private static void skipItem(ByteBuffer in) {
+        if (in.get() != 0) {
+            in.position(in.position() + 8);
+            text(in);
+            in.position(in.position() + 8);
+            in.position(in.position() + 1 + 8 * Byte.toUnsignedInt(in.get(in.position())));
+            in.position(in.position() + 1 + 20 * Byte.toUnsignedInt(in.get(in.position())));
+        }
     }
 
     private static void skip(ByteBuffer in, int mask, int group, int bytes) {
@@ -396,10 +592,24 @@ class EntityStatesTest {
         }
     }
 
+    /** A text, which must be valid UTF-8 and no longer than a name may be. */
     private static String text(ByteBuffer in) {
         byte[] utf8 = new byte[Short.toUnsignedInt(in.getShort())];
         in.get(utf8);
-        return new String(utf8, StandardCharsets.UTF_8);
+        assertTrue(utf8.length <= GameMessages.MAX_NAME_BYTES, "a text of " + utf8.length + " bytes");
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(utf8)).toString();
+        } catch (CharacterCodingException e) {
+            throw new AssertionError("a text that is not UTF-8", e);
+        }
+    }
+
+    /** The game's MAX_INCOMING_MESSAGE_BYTES, read from game_connection.gd so the test follows it. */
+    private static int gameIncomingCap() throws IOException {
+        Matcher cap = Pattern.compile("const MAX_INCOMING_MESSAGE_BYTES := 1 << (\\d+)")
+                .matcher(Files.readString(Path.of("bridge", "addons", "gdinmc_bridge", "game", "game_connection.gd")));
+        assertTrue(cap.find());
+        return 1 << Integer.parseInt(cap.group(1));
     }
 
     private static byte[] example(String name) throws IOException {
@@ -431,12 +641,62 @@ class EntityStatesTest {
         Object name = "Pig";
         Object customName;
         String playerName = "Alex";
+        FakeStack[] equipment = emptySlots(GameMessages.EQUIPMENT_SLOTS);
+        /** The Owner's inventory, or null for an entity whose inventory the client does not know. */
+        FakeStack[] inventory;
+        FakeStack stack = EMPTY;
+        int[] attributeIds = new int[0];
+        double[] attributeValues = new double[0];
     }
 
-    /** Reads its list, and builds nothing, so a scan's allocations are the scan's own. */
+    private static final FakeStack EMPTY = new FakeStack(0, 0, 0);
+
+    private static FakeStack[] emptySlots(int count) {
+        FakeStack[] slots = new FakeStack[count];
+        Arrays.fill(slots, EMPTY);
+        return slots;
+    }
+
+    /** A stack, compared by its object as Minecraft's are, which can change in place. Id 9 is the example's sword. */
+    private static final class FakeStack {
+        final int id;
+        int count;
+        int damage;
+        /** The item it gives, when a test sets it, else one made from the id. */
+        ItemValue item;
+
+        FakeStack(int id, int count, int damage) {
+            this.id = id;
+            this.count = count;
+            this.damage = damage;
+        }
+
+        FakeStack(ItemValue item) {
+            this(item.id(), item.count(), item.damage());
+            this.item = item;
+        }
+
+        boolean sameItems(FakeStack other) {
+            return id == other.id && count == other.count && damage == other.damage;
+        }
+
+        ItemValue value() {
+            if (item != null) {
+                return item;
+            }
+            if (id == 0) {
+                return null;
+            }
+            return id == 9 ? ItemValueTest.sword() : new ItemValue(id, count, new byte[0], damage, 0, List.of(), List.of());
+        }
+    }
+
+    /** Reads its list, and builds nothing, so a scan's allocations are the scan's own. Counts the items it was asked for. */
     private static final class FakeReader implements EntityStates.Reader {
         final List<FakeEntity> entities = new ArrayList<>();
         int at = -1;
+        int items;
+        int sameItems;
 
         private FakeEntity entity() {
             return entities.get(at);
@@ -504,6 +764,51 @@ class EntityStatesTest {
         @Override
         public String playerName() {
             return entity().playerName;
+        }
+
+        @Override
+        public int items(Object[] stacks, int[] counts, int[] damages) {
+            FakeEntity entity = entity();
+            if (entity.kind == GameMessages.KIND_ITEM) {
+                put(stacks, counts, damages, EntityStates.STACK_SLOT, entity.stack);
+                return GameMessages.STACK;
+            }
+            for (int slot = 0; slot < GameMessages.EQUIPMENT_SLOTS; slot++) {
+                put(stacks, counts, damages, slot, entity.equipment[slot]);
+            }
+            if (entity.inventory == null) {
+                return GameMessages.EQUIPMENT;
+            }
+            for (int slot = 0; slot < GameMessages.INVENTORY_SLOTS; slot++) {
+                put(stacks, counts, damages, EntityStates.INVENTORY_SLOT + slot, entity.inventory[slot]);
+            }
+            return GameMessages.EQUIPMENT | GameMessages.INVENTORY;
+        }
+
+        private static void put(Object[] stacks, int[] counts, int[] damages, int slot, FakeStack stack) {
+            stacks[slot] = stack;
+            counts[slot] = stack.count;
+            damages[slot] = stack.damage;
+        }
+
+        @Override
+        public boolean sameItem(Object sent, Object now) {
+            sameItems++;
+            return ((FakeStack) sent).sameItems((FakeStack) now);
+        }
+
+        @Override
+        public ItemValue item(Object stack) {
+            items++;
+            return ((FakeStack) stack).value();
+        }
+
+        @Override
+        public int attributes(int[] ids, double[] values) {
+            FakeEntity entity = entity();
+            System.arraycopy(entity.attributeIds, 0, ids, 0, entity.attributeIds.length);
+            System.arraycopy(entity.attributeValues, 0, values, 0, entity.attributeValues.length);
+            return entity.attributeIds.length;
         }
     }
 }

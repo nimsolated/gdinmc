@@ -197,15 +197,36 @@ func test_entities_that_run_past_the_message_or_carry_an_unknown_group_are_refus
 	var passengers := _examples["entities"].duplicate()
 	passengers[GameProtocol.HEADER_BYTES + 4 + 8 + 22 + 36 + 18 + 8] = 200
 	assert_dict(GameProtocol.decode(passengers)).is_empty()
-	var equipment := _examples["entities"].duplicate()
-	equipment.encode_u32(GameProtocol.HEADER_BYTES + 8, 0x27D | 1 << 7)
-	assert_dict(GameProtocol.decode(equipment)).is_empty()
+	var unknown := _examples["entities"].duplicate()
+	unknown.encode_u32(GameProtocol.HEADER_BYTES + 8, 0x7FD | 1 << 14)
+	assert_dict(GameProtocol.decode(unknown)).is_empty()
 	var gone_moving := _examples["entities"].duplicate()
 	gone_moving.encode_u32(gone_moving.size() - 4, GameProtocol.EntityGroup.GONE | GameProtocol.EntityGroup.MOVE)
 	assert_dict(GameProtocol.decode(gone_moving)).is_empty()
 	var cut := _examples["entities"].slice(0, -1)
 	cut.encode_u32(0, cut.size() - 4)
 	assert_dict(GameProtocol.decode(cut)).is_empty()
+
+
+func test_entities_whose_items_run_past_the_message_or_name_a_slot_past_the_last_are_refused() -> void:
+	# Entity 5's EQUIPMENT, after its id, mask, SPAWN, MOVE, STATE, LINKS with one passenger, NAME "Steve" and LIVING.
+	const EQUIPMENT_AT := GameProtocol.HEADER_BYTES + 4 + 8 + 22 + 36 + 18 + 13 + 10 + 17
+	# Its INVENTORY, after EQUIPMENT with the sword and five empty slots, ATTRIBUTES with one and PLAYER "Steve".
+	const INVENTORY_AT := EQUIPMENT_AT + 1 + 62 + 5 + 2 + 12 + 2 + 5 + 22
+	var seventh_slot := _examples["entities"].duplicate()
+	seventh_slot[EQUIPMENT_AT] = 0x7F
+	assert_dict(GameProtocol.decode(seventh_slot)).is_empty()
+	# The sword's enchantment count, after its present byte, id, count, name "Diamond Sword", damage and max damage.
+	var enchantments := _examples["entities"].duplicate()
+	enchantments[EQUIPMENT_AT + 1 + 32] = 200
+	assert_dict(GameProtocol.decode(enchantments)).is_empty()
+	var slot_36 := _examples["entities"].duplicate()
+	assert_int(slot_36[INVENTORY_AT]).is_equal(36)
+	slot_36[INVENTORY_AT + 1] = 36
+	assert_dict(GameProtocol.decode(slot_36)).is_empty()
+	var attributes := _examples["entities"].duplicate()
+	attributes.encode_u16(EQUIPMENT_AT + 68, 1000)
+	assert_dict(GameProtocol.decode(attributes)).is_empty()
 
 
 func test_answers_match_the_examples() -> void:

@@ -8,8 +8,11 @@ const MinecraftWorld := preload("res://addons/gdinmc_bridge/game/minecraft_world
 const EXAMPLES_PATH := "res://test/game_protocol_examples.txt"
 const Group := GameProtocol.EntityGroup
 const Kind := GameProtocol.EntityKind
-## The texts this suite's STRINGS gives, from index 1, the first after the empty text.
-const TEXTS: Array[String] = ["minecraft:pig", "minecraft:cow", "minecraft:player", "minecraft:item", "standing"]
+## The texts this suite's STRINGS gives, from index 1, the first after the empty text. From index 6, those the
+## entities and item examples name.
+const TEXTS: Array[String] = ["minecraft:pig", "minecraft:cow", "minecraft:player", "minecraft:item", "standing",
+		"minecraft:player", "standing", "creative", "minecraft:diamond_sword", "minecraft:sharpness",
+		"minecraft:generic.attack_damage", "add_value", "mainhand", "minecraft:generic.movement_speed"]
 const PIG := 1
 const COW := 2
 const PLAYER := 3
@@ -117,6 +120,42 @@ func test_the_example_fills_a_player_s_handle_and_makes_it_the_owner() -> void:
 	assert_array(Minecraft.get_players()).is_equal([steve])
 
 
+func test_the_example_fills_the_owner_s_equipment_attributes_and_inventory() -> void:
+	_take_strings()
+	_feed("entities")
+	var steve := Minecraft.get_owner()
+	_assert_is_the_example_item(steve.held_item)
+	assert_object(steve.offhand_item).is_null()
+	assert_array(steve.armor_items).is_equal([null, null, null, null])
+	assert_dict(steve.attributes).is_equal({&"minecraft:generic.movement_speed": 0.1})
+	var inventory: Array[MinecraftItem] = steve.inventory
+	assert_int(inventory.size()).is_equal(36)
+	# The hotbar comes first, so the example's selected slot 4 holds what the main hand holds.
+	_assert_is_the_example_item(inventory[4])
+	assert_int(inventory.count(null)).is_equal(35)
+	assert_bool(inventory.is_read_only() and steve.attributes.is_read_only()).is_true()
+
+
+func test_a_dropped_item_s_stack_has_every_field() -> void:
+	_take_strings()
+	_take([_entry(1, Group.SPAWN | Group.STACK, _spawn(1, Kind.ITEM, ITEM) + _examples["item"])])
+	var dropped := Minecraft.get_entity(_uuid(1)) as MinecraftItemEntity
+	_assert_is_the_example_item(dropped.item)
+	assert_bool(dropped.item.enchantments.is_read_only() and dropped.item.attributes.is_read_only()).is_true()
+
+
+func test_an_emptied_slot_is_null_in_a_new_inventory_array() -> void:
+	_take_strings()
+	_feed("entities")
+	var steve := Minecraft.get_owner()
+	var before: Array[MinecraftItem] = steve.inventory
+	# The example's entity 5: EQUIPMENT with the main hand empty, then INVENTORY with slot 4 empty.
+	_take([_entry(5, Group.EQUIPMENT | Group.INVENTORY, PackedByteArray([1, 0, 1, 4, 0]))])
+	assert_object(steve.held_item).is_null()
+	assert_object(steve.inventory[4]).is_null()
+	assert_object(before[4]).is_not_null()
+
+
 func test_a_spawn_makes_a_handle_of_its_kind_s_class_and_lists_it_read_only() -> void:
 	_take_strings()
 	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.ENTITY, COW)), _entry(2, Group.SPAWN, _spawn(2, Kind.LIVING, PIG)),
@@ -127,8 +166,9 @@ func test_a_spawn_makes_a_handle_of_its_kind_s_class_and_lists_it_read_only() ->
 	assert_bool(Minecraft.get_entities().is_read_only() and Minecraft.get_players().is_read_only()).is_true()
 	assert_array(Minecraft.get_players()).is_equal([Minecraft.get_entity(_uuid(3))])
 	assert_that(Minecraft.get_entity(_uuid(2)).type_id).is_equal(&"minecraft:pig")
-	# A player who is not the Owner has no hunger the client knows.
+	# A player who is not the Owner has no hunger or inventory the client knows.
 	assert_that((Minecraft.get_entity(_uuid(3)) as MinecraftPlayer).hunger).is_null()
+	assert_that((Minecraft.get_entity(_uuid(3)) as MinecraftPlayer).inventory).is_null()
 
 
 func test_a_known_uuid_under_a_new_id_gets_its_old_handle_back() -> void:
@@ -233,6 +273,17 @@ func test_entities_near_a_point_filter_by_radius_and_type() -> void:
 	assert_array(Minecraft.get_entities_near(Vector3.ZERO, 2)).contains_exactly_in_any_order([pigs[0], cow])
 	assert_array(Minecraft.get_entities_near(Vector3.ZERO, 2, &"minecraft:pig")).is_equal([pigs[0]])
 	assert_array(Minecraft.get_entities_near(Vector3(1, 0, 0), 4, &"minecraft:pig")).contains_exactly_in_any_order(pigs)
+
+
+## Checks that [param item] has every field of the item example.
+func _assert_is_the_example_item(item: MinecraftItem) -> void:
+	assert_object(item).is_not_null()
+	assert_that(item.id).is_equal(&"minecraft:diamond_sword")
+	assert_str(item.name).is_equal("Diamond Sword")
+	assert_array([item.count, item.damage, item.max_damage]).is_equal([1, 5, 1561])
+	assert_dict(item.enchantments).is_equal({&"minecraft:sharpness": 3})
+	assert_array(item.attributes).is_equal([{&"attribute": &"minecraft:generic.attack_damage", &"amount": 6.0,
+			&"operation": &"add_value", &"slot": &"mainhand"}])
 
 
 ## Hands the world the example [param name], answering [param request] when it is an ANSWER.

@@ -18,22 +18,23 @@ var armor: int:
 	get: return _armor
 ## The item in the entity's main hand, or null.
 var held_item: MinecraftItem:
-	get: return null
+	get: return _equipment[0]
 ## The item in the entity's off hand, or null.
 var offhand_item: MinecraftItem:
-	get: return null
-## The entity's armour on its head, chest, legs and feet, each null when empty.
+	get: return _equipment[1]
+## The entity's armour on its head, chest, legs and feet, each null when empty. A new array each time.
 var armor_items: Array[MinecraftItem]:
-	get: return []
+	get: return _equipment.slice(2)
 ## Whether the entity is a baby.
 var baby: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.BABY) != 0
 ## How many arrows stick in the entity.
 var arrows_stuck: int:
 	get: return _arrows
-## The entity's attributes, by id to current value, such as [code]&"minecraft:generic.movement_speed"[/code].
+## The entity's attributes, by id to current value, such as [code]&"minecraft:generic.movement_speed"[/code]. Without
+## GDinMC on the server, only those Minecraft sends its clients. Read-only.
 var attributes: Dictionary[StringName, float]:
-	get: return {}
+	get: return _attributes
 ## The entity's effects, by id to [code]{level, ticks_left}[/code]. [code]ticks_left[/code] is -1 for an endless
 ## effect. Null without GDinMC on the server.
 var effects: Variant:
@@ -47,6 +48,9 @@ var _max_health := 0.0
 var _absorption := 0.0
 var _armor := 0
 var _arrows := 0
+## The main hand, off hand, head, chest, legs and feet, as EQUIPMENT orders them.
+var _equipment: Array[MinecraftItem] = [null, null, null, null, null, null]
+var _attributes: Dictionary[StringName, float] = {}
 ## Whether LIVING came since the entity last entered, so a drop is measured within its stay.
 var _has_health := false
 
