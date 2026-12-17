@@ -6,7 +6,7 @@ extends StaticBody3D
 ## made through the PhysicsServer3D on layer 32. A ray or a slide that hits a block reports this node,
 ## and one that hits the Owner reports its child, so get_collider() is never null. Owns every RID it
 ## makes and frees them all when it leaves the tree. Starts after WELCOME.
-## No class_name: this is copied into players' projects and must not add global names there.
+## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const BlockRegions := preload("block_regions.gd")
 const GameConnection := preload("game_connection.gd")

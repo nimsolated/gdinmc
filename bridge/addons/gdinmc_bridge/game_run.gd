@@ -8,6 +8,10 @@ extends RefCounted
 const AUTOLOAD_SETTING := &"autoload/GDinMCGame"
 ## The leading * makes it a singleton, which Godot adds to the tree before the main scene.
 const AUTOLOAD_VALUE := "*res://addons/gdinmc_bridge/game/gdinmc_game.gd"
+## The global classes the Bridge adds (ADR 0007).
+const MINECRAFT_CLASSES: Array[StringName] = [&"Minecraft", &"MinecraftEntity", &"MinecraftLivingEntity",
+		&"MinecraftPlayer", &"MinecraftItemEntity", &"MinecraftItem"]
+const BRIDGE_FOLDER := "res://addons/gdinmc_bridge/"
 
 
 ## Whether the scene's root is anything but a CanvasItem. scene_path may be a uid:// path,
@@ -39,3 +43,14 @@ static func set_autoload(added: bool) -> void:
 		return
 	ProjectSettings.set_setting(AUTOLOAD_SETTING, AUTOLOAD_VALUE if added else null)
 	ProjectSettings.save()
+
+
+## The paths of the project's own scripts that take one of the Minecraft classes' names, in [param classes] as
+## ProjectSettings.get_global_class_list() gives them. Godot keeps one script per name, so such a project fails to parse.
+static func class_name_clashes(classes: Array[Dictionary]) -> PackedStringArray:
+	var paths := PackedStringArray()
+	for entry in classes:
+		var path: String = entry[&"path"]
+		if entry[&"class"] in MINECRAFT_CLASSES and not path.begins_with(BRIDGE_FOLDER):
+			paths.append(path)
+	return paths

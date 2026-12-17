@@ -122,21 +122,17 @@ into pieces of at most 8 blocks, each with its own box, so a long diagonal path 
 count toward the 32768 after the bodies' blocks, so past the limit a ray loses its blocks before a body does.
 
 A script's own ray query, such as `intersect_ray`, meets only the blocks that a body, a soft body, a RayCast3D, a ShapeCast3D or a
-SpringArm3D asked for. To make the blocks solid along a ray of your own, call `need_blocks_along(from, to)` on the `GDinMCGame`
-autoload, with the ray's start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1
-second after the last call. The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125
-milliseconds, 4 to 8 physics frames at 60 a second. Call it at least 8 physics frames before the query, and again on every frame
-that runs the query. A call whose two ends are each within 1 block of an earlier call's ends moves that path and does not add a
-second one, so a moving body's ground check keeps one path. The autoload exists only while the game runs in Minecraft, so find it
-by its path:
+SpringArm3D asked for. To make the blocks solid along a ray of your own, call `Minecraft.need_blocks_along(from, to)` with the
+ray's start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1 second after the last
+call. The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125 milliseconds, 4 to 8 physics
+frames at 60 a second. Call it at least 8 physics frames before the query, and again on every frame that runs the query. A call
+whose two ends are each within 1 block of an earlier call's ends moves that path and does not add a second one, so a moving body's
+ground check keeps one path. Outside Minecraft the call does nothing, so the same script runs in plain Godot:
 
 ```gdscript
-var gdinmc := get_node_or_null(^"/root/GDinMCGame")
-if gdinmc:
-	gdinmc.need_blocks_along(from, to)
+Minecraft.need_blocks_along(from, to)
+var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
 ```
-
-The name `need_blocks_along` may still change.
 
 You have a body in the game too, a box of your size that moves with you, 0.6 blocks wide and 1.8 high, or 1.5 while you sneak.
 While you are dead or a spectator, you have no body in the game.
@@ -173,6 +169,36 @@ world or changing dimension ends them all.
 While a game runs, the Bridge adds an autoload, `GDinMCGame`, to `project.godot`, and it removes the autoload when the game
 stops. If Minecraft or the editor is killed during a game, the next time the project opens, in GDinMC or in plain Godot, the
 Bridge removes it.
+
+## Reading Minecraft from your game
+
+The Bridge adds six global classes to your project, so the game's scripts can read Minecraft
+([ADR 0007](docs/adr/0007-the-game-reads-minecraft-through-global-classes.md)): `Minecraft`, `MinecraftEntity`,
+`MinecraftLivingEntity`, `MinecraftPlayer`, `MinecraftItemEntity` and `MinecraftItem`. They are the only global names the
+Bridge adds, and Godot's help shows each of them. `Minecraft` has only static members, such as `Minecraft.get_owner()`, and
+the other five are the handles it gives out. The game only reads, and nothing in the classes changes Minecraft.
+
+`Minecraft.is_in_minecraft()` is true in a game that GDinMC's editor runs in Minecraft, from a few frames after the game starts,
+when Minecraft has welcomed it. Anywhere else, in the editor, in a game run from plain Godot or in an exported game, the classes
+read nothing. A function that gives an object gives null, and one that gives a list gives an empty array. The time of day, the
+day, rain and thunder are 0, and the dimension is empty. `Minecraft.has_server_values()` is false, and the signals
+`Minecraft.entity_entered` and `Minecraft.entity_exited` never fire. Nothing logs an error, so a script that uses the classes
+runs the same everywhere.
+
+For now only `is_in_minecraft()` and `need_blocks_along` work in Minecraft. The entities, the world's values and the queries
+give there what they give outside Minecraft, until GDinMC sends them.
+
+The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
+resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected
+resources", Godot leaves out a script that your scenes use only by its class name, and every script that uses the classes fails
+to parse. Add `addons/gdinmc_bridge/*` to the preset's "Filters to export non-resource files/folders".
+
+A project with its own class named like one of the six gets a parse error from Godot in the scripts that use that name. When
+the project opens, the Bridge writes a warning with your script's path to the editor's Output. Rename your class, since the
+Bridge has no option to rename its own.
+
+These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
+handles' properties, and the keys that `get_block` and `get_light` give.
 
 ## Watching
 
