@@ -7,6 +7,10 @@ extends Node3D
 const BLOCK_SPOT := Vector3(-0.5, 0.5, -5.5)
 ## Open sky, the cell above it.
 const LIGHT_SPOT := Vector3(-0.5, 1.5, -5.5)
+## The pig the run summons, by the uuid its summon command gives as [I;1,2,3,4].
+const PIG_UUID := "00000001-0000-0002-0000-000300000004"
+## How far above an entity its marker floats.
+const ABOVE := Vector3(0, 3, 0)
 
 ## Rises by 1 once Minecraft.is_in_minecraft() is true, which also shows that the Minecraft classes resolve.
 @onready var _in_minecraft: Node3D = $InMinecraft
@@ -22,10 +26,29 @@ const LIGHT_SPOT := Vector3(-0.5, 1.5, -5.5)
 @onready var _biome: Node3D = $Biome
 ## Rises by the sky light at LIGHT_SPOT over 15: 1 in open sky.
 @onready var _light: Node3D = $Light
+## Floats ABOVE the Owner.
+@onready var _owner: Node3D = $Owner
+## Floats ABOVE the run's pig while it is present.
+@onready var _pig: Node3D = $Pig
+## Rise by 1 each time the pig enters, dies and exits.
+@onready var _entered: Node3D = $Entered
+@onready var _died: Node3D = $Died
+@onready var _exited: Node3D = $Exited
+## Rises by 1 while the pig is present again and came back with the handle it had first.
+@onready var _same_handle: Node3D = $SameHandle
+
+## The pig's handle from its first entry.
+var _pig_handle: MinecraftEntity
+var _came_back_the_same := false
+var _entries := 0
+var _deaths := 0
+var _exits := 0
 
 
 func _ready() -> void:
 	_rise(_ready_dimension, 1.0 if Minecraft.get_dimension() == &"minecraft:overworld" else 0.0)
+	Minecraft.entity_entered.connect(_on_entity_entered)
+	Minecraft.entity_exited.connect(_on_entity_exited)
 	_read_points()
 
 
@@ -33,6 +56,35 @@ func _process(_delta: float) -> void:
 	_rise(_in_minecraft, 1.0 if Minecraft.is_in_minecraft() else 0.0)
 	_rise(_time, Minecraft.get_time_of_day() / 6000.0)
 	_rise(_rain, Minecraft.get_rain())
+	var owner := Minecraft.get_owner()
+	if owner != null:
+		_place(_owner, owner.position + ABOVE)
+	if _pig_handle != null and _pig_handle.is_present:
+		_place(_pig, _pig_handle.position + ABOVE)
+	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
+
+
+func _on_entity_entered(entity: MinecraftEntity) -> void:
+	if entity.uuid != PIG_UUID:
+		return
+	_entries += 1
+	_rise(_entered, _entries)
+	if _pig_handle == null:
+		_pig_handle = entity
+		entity.died.connect(_on_pig_died)
+	else:
+		_came_back_the_same = entity == _pig_handle
+
+
+func _on_entity_exited(entity: MinecraftEntity) -> void:
+	if entity.uuid == PIG_UUID:
+		_exits += 1
+		_rise(_exited, _exits)
+
+
+func _on_pig_died() -> void:
+	_deaths += 1
+	_rise(_died, _deaths)
 
 
 ## Asks for the block, the biome and the light again as each answer comes, while the game runs in Minecraft.
@@ -53,3 +105,9 @@ func _read_points() -> void:
 func _rise(marker: Node3D, height: float) -> void:
 	if not is_equal_approx(marker.position.y, height):
 		marker.position.y = height
+
+
+## Puts [param marker] at [param place] in the game's world, only on a change, as _rise does.
+func _place(marker: Node3D, place: Vector3) -> void:
+	if not marker.global_position.is_equal_approx(place):
+		marker.global_position = place

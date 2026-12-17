@@ -345,13 +345,18 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 52 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 58 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
 13000`, `time set noon`, `weather rain` and `weather clear`, and read plains and sky light 15. The run sets oak stairs facing west,
 then east, at one cell of game 0's space, where only game 0's probe may see them, then at the cell 16 blocks east, where game 1's
-probe must. It takes four pictures and removes the stairs. `F8` in Focus stops both games and leaves no object, buffer or
+probe must. It takes four pictures and removes the stairs. Then the entities, in both games. The probe's `Owner` marker must
+float 3 blocks above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
+`Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
+between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
+gets the old handle back. It takes four pictures. The run kills every entity but players as it starts and before it stops, so the
+kept world holds no pig. `F8` in Focus stops both games and leaves no object, buffer or
 texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
 reports a normal close, and closes the game.
 
