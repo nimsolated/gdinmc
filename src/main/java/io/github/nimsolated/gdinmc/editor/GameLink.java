@@ -21,6 +21,8 @@ import java.security.MessageDigest;
 import java.util.Iterator;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import org.jetbrains.annotations.Nullable;
@@ -28,14 +30,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The game link: the loopback connection from the Game Process that Play in the editor starts. Every Play starts a new Game Process,
- * so the port stays open for the whole editor session, and the Game Process finds it in {@code GDINMC_GAME_PORT}. At most one game is
- * live: a connection that arrives during a game is closed at once, which leaves Run Instance 2 and up out of Minecraft.
+ * The game link: the loopback connections from the Game Processes that Play in the editor starts, one per instance of Godot's Run
+ * Instances. Every Play starts new Game Processes, so the port stays open for the whole editor session, and each Game Process finds it
+ * in {@code GDINMC_GAME_PORT}. Up to {@link #MAX_GAMES} games are live at once: a connection past that is closed at once.
  *
  * <p>Its threads never call into Minecraft. They queue what happened, and the main thread takes it with {@link #drain}, so a restart's
- * end and start arrive in order. What a game sends goes into that game's own {@link Game}, which the start hands over.
+ * ends and starts arrive in order. What a game sends goes into that game's own {@link Game}, which its start and its end hand over.
  */
 public final class GameLink implements AutoCloseable {
+
+    /** The most games live at once. Godot's Run Instances goes up to 20, and each game here takes its own place in the world. */
+    public static final int MAX_GAMES = 4;
 
     private static final long ACCEPT_POLL_MILLIS = 100;
     private static final byte[] IPV4_LOOPBACK = {127, 0, 0, 1};
@@ -45,14 +50,16 @@ public final class GameLink implements AutoCloseable {
     private final String token;
     private final ServerSocketChannel server;
     private final Queue<Event> events = new ConcurrentLinkedQueue<>();
-    private volatile @Nullable SocketChannel live;
+    /** Added to by the acceptor alone, and taken from by each game's reader when its game ends. */
+    private final Set<SocketChannel> live = ConcurrentHashMap.newKeySet();
 
     /** Receives what happened on the game link, on the thread that drains it. */
     public interface GameSink {
         /** {@code game} fills with what this game sends until it ends. */
         void gameStarted(Game game);
 
-        void gameEnded(String reason);
+        /** {@code game}, which started before, ended; the other games go on. */
+        void gameEnded(Game game, String reason);
     }
 
     private sealed interface Event {
@@ -61,7 +68,7 @@ public final class GameLink implements AutoCloseable {
     private record Started(Game game) implements Event {
     }
 
-    private record Ended(String reason) implements Event {
+    private record Ended(Game game, String reason) implements Event {
     }
 
     GameLink(String token) throws IOException {
@@ -86,17 +93,19 @@ public final class GameLink implements AutoCloseable {
         for (Event event = events.poll(); event != null; event = events.poll()) {
             switch (event) {
                 case Started(Game game) -> sink.gameStarted(game);
-                case Ended(String reason) -> sink.gameEnded(reason);
+                case Ended(Game game, String reason) -> sink.gameEnded(game, reason);
             }
         }
     }
 
-    /** Stops listening and drops the live game, which quits when it sees the link go. */
+    /** Stops listening and drops the live games, which quit when they see the link go. */
     @Override
     public void close() {
-        // Before the live game, so a game the acceptor takes in now finds the port closed and drops itself.
+        // Before the live games, so a game the acceptor takes in now finds the port closed and drops itself.
         EditorSession.closeQuietly(server);
-        EditorSession.closeQuietly(live);
+        for (SocketChannel game : live) {
+            EditorSession.closeQuietly(game);
+        }
     }
 
     private void accept() {
@@ -143,9 +152,9 @@ public final class GameLink implements AutoCloseable {
         if (candidate == null) {
             return;
         }
-        // shortcut: a game that connects before the old game's end is read is refused, and it quits. Godot kills the old
-        // game before it starts a new one, so this needs a stalled reader; end the old game here if a restart shows nothing.
-        if (live != null) {
+        // shortcut: a game that connects while MAX_GAMES are live is refused, and it quits. Godot kills the old games before it
+        // starts new ones, so a restart of that many instances needs a stalled reader to lose one; end the old games here if it does.
+        if (live.size() >= MAX_GAMES) {
             EditorSession.closeQuietly(candidate);
             return;
         }
@@ -176,8 +185,8 @@ public final class GameLink implements AutoCloseable {
             EditorSession.closeQuietly(candidate);
             return null;
         }
-        // Two instances of one Play can both get here; the second is left out.
-        if (live != null) {
+        // More instances than that can all get here; the ones past it are left out.
+        if (live.size() >= MAX_GAMES) {
             EditorSession.closeQuietly(candidate);
             return null;
         }
@@ -198,12 +207,12 @@ public final class GameLink implements AutoCloseable {
             EditorSession.closeQuietly(game);
             return;
         }
-        live = game;
+        live.add(game);
         if (!server.isOpen()) {
             // close() ran while this game was being welcomed and did not see it.
             EditorSession.closeQuietly(game);
         }
-        LOGGER.info("A game connected");
+        LOGGER.info("A game connected, {} live", live.size());
         Game started = new Game(game);
         // Started before the reader, whose end interrupts it.
         Thread writer = new Thread(started::write, "GDinMC game writer");
@@ -252,9 +261,9 @@ public final class GameLink implements AutoCloseable {
         EditorSession.closeQuietly(game);
         writer.interrupt();
         LOGGER.info("The game ended: {}", reason);
-        // Before the slot frees, so a next game's start queues after this end.
-        events.add(new Ended(reason));
-        live = null;
+        // Before the slot frees, so a game that takes the slot queues its start after this end.
+        events.add(new Ended(started, reason));
+        live.remove(game);
     }
 
     /**

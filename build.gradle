@@ -156,6 +156,12 @@ var prepareTestProject = tasks.register('prepareTestProject', Sync) {
     }
     // Every run installs the Bridge into the copy, and Gradle does not count that as a change to the copy.
     outputs.upToDateWhen { false }
+    // Godot's Run Instances at 2, so each Play starts two games. Godot keeps the project's editor metadata here and reads it at start.
+    doLast {
+        var metadata = new File(testProjectDir, '.godot/editor/project_metadata.cfg')
+        metadata.parentFile.mkdirs()
+        metadata.text = '[debug_options]\n\nmultiple_instances_enabled=true\nrun_instance_count=2\n'
+    }
 }
 
 tasks.matching { it.name == 'runClientShots' }.configureEach {

@@ -161,8 +161,14 @@ node enters the tree and again while the game runs. A mask of 0 stays 0, and the
 notice blocks or you unless you put layer 32 in their mask yourself. A ray, cast or slide that hits a block reports the
 `MinecraftBlocks` node as its collider, and one that hits you reports `MinecraftOwner`. These names may still change.
 
-A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot. Only one game comes into
-Minecraft: with Godot's Run Instances above 1, the other instances quit.
+A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot.
+
+With Godot's Run Instances above 1 (Debug, Customize Run Instances), up to 4 instances come into Minecraft, for example to test a
+multiplayer game. Godot does not number its instances, so they take their places in the order they connect. The first starts where
+a single game would, and each next one starts 16 blocks further to your right, facing the same way. Each instance gets its own
+blocks and its own body of yours, and you collide with the bodies of every instance. Instances past the fourth quit. When one
+instance stops or crashes, its objects go and the others go on. The Play ends with its last instance, and Stop (`F8`), leaving the
+world or changing dimension ends them all.
 
 While a game runs, the Bridge adds an autoload, `GDinMCGame`, to `project.godot`, and it removes the autoload when the game
 stops. If Minecraft or the editor is killed during a game, the next time the project opens, in GDinMC or in plain Godot, the
