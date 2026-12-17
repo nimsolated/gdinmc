@@ -190,8 +190,11 @@ var serverCheckLog = file('runs/servercheck/logs/latest.log')
 tasks.matching { it.name == 'runServerCheck' }.configureEach {
     doFirst { serverCheckLog.delete() }
     doLast {
-        if (!serverCheckLog.exists() || !serverCheckLog.text.contains('[server check]')) {
+        if (!serverCheckLog.exists() || !serverCheckLog.text.contains('[server check] The dedicated server started')) {
             throw new GradleException("The dedicated server did not start with GDinMC, see ${serverCheckLog}")
+        }
+        if (!serverCheckLog.text.contains('[server check] Server values round-trip')) {
+            throw new GradleException("A pig's server values did not survive their payload, see ${serverCheckLog}")
         }
     }
 }

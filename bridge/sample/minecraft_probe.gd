@@ -65,6 +65,12 @@ const DROP_FROM := Vector3(0, 2, 0)
 ## Rise by 1 while the item ray's hit leads to a MinecraftItemEntity, and the Owner ray's to Minecraft.get_owner().
 @onready var _ray_item: Node3D = $RayItem
 @onready var _ray_owner: Node3D = $RayOwner
+## Rises by 1 once Minecraft.has_server_values() is true: the server, here the integrated one, sends its values.
+@onready var _server_values: Node3D = $ServerValues
+## Rises by 1 while the hurt pig has slowness at level 3 with 500 to 600 ticks left, which only the server knows.
+@onready var _effect: Node3D = $Effect
+## Rises by 1 while the hurt pig's follow range is known, which Minecraft sends no client.
+@onready var _attribute: Node3D = $Attribute
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -102,7 +108,12 @@ func _process(_delta: float) -> void:
 	var present_apples := apples != null and apples.is_present and apples.item != null
 	_rise(_dropped, apples.item.count / 3.0 if present_apples else 0.0)
 	var hurt_pig := Minecraft.get_entity(HURT_PIG_UUID) as MinecraftLivingEntity
-	_rise(_health, hurt_pig.health / 5.0 if hurt_pig != null and hurt_pig.is_present else 0.0)
+	var hurt_pig_here := hurt_pig != null and hurt_pig.is_present
+	_rise(_health, hurt_pig.health / 5.0 if hurt_pig_here else 0.0)
+	_rise(_server_values, 1.0 if Minecraft.has_server_values() else 0.0)
+	_rise(_effect, 1.0 if hurt_pig_here and _is_the_run_s_slowness(hurt_pig.effects) else 0.0)
+	var follow_range := hurt_pig_here and hurt_pig.attributes.has(&"minecraft:generic.follow_range")
+	_rise(_attribute, 1.0 if follow_range else 0.0)
 	if _pig_handle != null and _pig_handle.is_present:
 		_place(_pig, _pig_handle.position + ABOVE)
 	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
@@ -163,6 +174,15 @@ func _is_the_run_s_sword(item: MinecraftItem) -> bool:
 		if modifier[&"attribute"] == &"minecraft:generic.attack_damage":
 			return true
 	return false
+
+
+## Whether [param effects] hold slowness at level 3 with 500 to 600 ticks left, as the run gives the hurt pig.
+func _is_the_run_s_slowness(effects: Variant) -> bool:
+	if effects == null or not (effects as Dictionary).has(&"minecraft:slowness"):
+		return false
+	var slowness: Dictionary = effects[&"minecraft:slowness"]
+	var ticks_left: int = slowness[&"ticks_left"]
+	return slowness[&"level"] == 3 and ticks_left >= 500 and ticks_left <= 600
 
 
 ## Asks for the block, the biome and the light again as each answer comes, while the game runs in Minecraft.
