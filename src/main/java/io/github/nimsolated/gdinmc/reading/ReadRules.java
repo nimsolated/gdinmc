@@ -39,7 +39,10 @@ import org.jetbrains.annotations.Nullable;
  * <p>The tracked sets are the server's own pairings of players with entities, kept from login on for every player who has the
  * channel, so a player who subscribes later has them at once. A subscriber gets at most {@link #MAX_PAYLOADS} payloads a tick, each of
  * at most {@link #MAX_ENTRIES} entries and split by size. The entities left over go first on the next tick, so nothing is lost.
- * Server thread only. Plain Java, so the unit tests run it without the game.
+ *
+ * <p>A subscriber may also ask for the saved data of itself or of an entity it tracks, another player's only with
+ * {@code otherPlayers}. {@link #savedData} decides, within question 8's limit of {@link #SAVED_DATA_BURST} at once and one more every
+ * {@link #TICKS_PER_SAVED_DATA} ticks. Server thread only. Plain Java, so the unit tests run it without the game.
  */
 public final class ReadRules {
 
@@ -49,6 +52,20 @@ public final class ReadRules {
     public static final int MAX_PAYLOADS = 4;
     /** [P] A payload takes no second entry past this many bytes. See {@link EntityValues#MAX_PAYLOAD_BYTES} for the largest. */
     public static final int SPLIT_BYTES = 256 << 10;
+    /** [P] A player may ask for saved data once every this many ticks, 4 times a second, ... */
+    public static final int TICKS_PER_SAVED_DATA = 5;
+    /** [P] ... and this many times at once. */
+    public static final int SAVED_DATA_BURST = 8;
+    /** [P] The most bytes of saved data the server sends, as the entity's tag writes them. Past it, the answer is empty. */
+    public static final int MAX_SAVED_DATA_BYTES = 512 << 10;
+
+    // What the relay does with a saved-data request.
+    /** Nothing, since the asker did not subscribe or the server sends no values. */
+    public static final int IGNORE = 0;
+    /** An empty answer: past the asker's limit, about an entity it does not track, or about another player without otherPlayers. */
+    public static final int REFUSE = 1;
+    /** The entity's saved data, if the server pairs the asker with it and it fits {@link #MAX_SAVED_DATA_BYTES}. */
+    public static final int ANSWER = 2;
 
     // What the reader finds for an entity id: nothing it sends values of, a living entity, a mob, which has a target, or a player.
     public static final int NONE = 0;
@@ -127,6 +144,8 @@ public final class ReadRules {
         int cursor;
         Sent self = new Sent(-1);
         boolean subscribed;
+        /** Kept from login to logout, so subscribing again does not fill it. */
+        final Bucket savedData = new Bucket();
 
         Watcher(UUID player) {
             this.player = player;
@@ -188,6 +207,25 @@ public final class ReadRules {
             watcher.subscribed = false;
             subscribers.remove(watcher);
         }
+    }
+
+    /**
+     * What to do with {@code player}'s request for the saved data of entity {@code id}, a player when {@code ofPlayer}, at server tick
+     * {@code tick}. {@code self} is the asker's own entity id. Every request of a subscriber counts against its limit, also one that
+     * is refused, so a flood of requests is refused whatever ids it names. The ids are only compared, never trusted.
+     */
+    public int savedData(UUID player, int self, int id, boolean ofPlayer, int tick, boolean serverValues, boolean otherPlayers) {
+        Watcher watcher = watchers.get(player);
+        if (!serverValues || watcher == null || !watcher.subscribed) {
+            return IGNORE;
+        }
+        if (!watcher.savedData.take(tick)) {
+            return REFUSE;
+        }
+        if (id != self && (!watcher.tracked.containsKey(id) || ofPlayer && !otherPlayers)) {
+            return REFUSE;
+        }
+        return ANSWER;
     }
 
     /** {@code player} respawned, which keeps their entity id, and their client forgot what it had of the player that died. */
@@ -424,6 +462,26 @@ public final class ReadRules {
         for (Sent sent : watcher.order) {
             sent.fresh = true;
             sent.stacks = null;
+        }
+    }
+
+    /**
+     * Question 8's limit, counted in ticks: a request passes while fewer than {@link #SAVED_DATA_BURST} are owed, and one is paid
+     * back every {@link #TICKS_PER_SAVED_DATA} ticks. The client keeps one too, so it never sends what the server would refuse for its
+     * rate.
+     */
+    public static final class Bucket {
+        /** The tick by which every request that passed is paid back. */
+        private long paidBy = Long.MIN_VALUE;
+
+        /** Whether a request at {@code tick} passes, which counts it. Ticks never go back. */
+        public boolean take(long tick) {
+            long from = Math.max(paidBy, tick);
+            if (from - tick > (long) (SAVED_DATA_BURST - 1) * TICKS_PER_SAVED_DATA) {
+                return false;
+            }
+            paidBy = from + TICKS_PER_SAVED_DATA;
+            return true;
         }
     }
 

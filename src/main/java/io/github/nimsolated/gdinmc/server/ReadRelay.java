@@ -7,10 +7,16 @@ import io.github.nimsolated.gdinmc.game.ItemValue;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.EntityValuesPayload;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.ReadStatePayload;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.ReadSubscribePayload;
+import io.github.nimsolated.gdinmc.network.ReadPayloads.SavedDataPayload;
+import io.github.nimsolated.gdinmc.network.ReadPayloads.SavedDataRequestPayload;
 import io.github.nimsolated.gdinmc.reading.EntityValues;
 import io.github.nimsolated.gdinmc.reading.ReadRules;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,6 +25,7 @@ import net.minecraft.core.NonNullList;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,13 +55,16 @@ import org.jetbrains.annotations.Nullable;
 /**
  * A game reading Minecraft, on the server, dedicated or integrated (ADR 0007): it keeps each player's tracked entities as the server
  * pairs them, and each tick {@link ReadRules} sends subscribers what changed of the values only the server knows. The server
- * config's {@code serverValues} and {@code readOtherPlayers} decide what goes. Everything here runs on the server thread, where
- * NeoForge runs the payload handlers too.
+ * config's {@code serverValues} and {@code readOtherPlayers} decide what goes. It answers a subscriber's saved-data requests as
+ * {@link ReadRules#savedData} decides. Everything here runs on the server thread, where NeoForge runs the payload handlers too.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID)
 public final class ReadRelay {
 
     private static final ReadRules RULES = new ReadRules();
+    private static final byte[] NO_DATA = {};
+    /** Made at the first saved data, and reused. */
+    private static @Nullable CappedBytes savedData;
     private static final ServerReader READER = new ServerReader();
     private static final ReadRules.Out OUT = new ReadRules.Out() {
         @Override
@@ -74,6 +84,43 @@ public final class ReadRelay {
     /** The sender is the connection's player: the payload names nobody. */
     public static void onSubscribe(ReadSubscribePayload payload, IPayloadContext context) {
         RULES.subscribe(context.player().getUUID(), payload.on(), ServerConfig.SERVER_VALUES.get(), OUT);
+    }
+
+    /**
+     * The sender asks for an entity's saved data. Its id is only looked up, in the sender's own level, and the server's own pairing
+     * of the two is checked again before anything is read.
+     */
+    public static void onSavedDataRequest(SavedDataRequestPayload payload, IPayloadContext context) {
+        ServerPlayer player = (ServerPlayer) context.player();
+        Entity entity = player.serverLevel().getEntity(payload.entity());
+        int verdict = RULES.savedData(player.getUUID(), player.getId(), payload.entity(), entity instanceof Player,
+                player.server.getTickCount(), ServerConfig.SERVER_VALUES.get(), ServerConfig.READ_OTHER_PLAYERS.get());
+        if (verdict == ReadRules.IGNORE) {
+            return;
+        }
+        byte[] data = NO_DATA;
+        if (verdict == ReadRules.ANSWER && entity != null && (entity == player
+                || player.serverLevel().getChunkSource().chunkMap.getPlayersWatching(entity).contains(player))) {
+            data = savedData(entity);
+        }
+        context.reply(new SavedDataPayload(payload.request(), data));
+    }
+
+    /**
+     * {@code entity}'s saved data as its tag writes it, or nothing past {@link ReadRules#MAX_SAVED_DATA_BYTES}: the bytes written
+     * decide, not NbtAccounter's estimate. Open to {@link ServerStartCheck}.
+     */
+    static byte[] savedData(Entity entity) {
+        if (savedData == null) {
+            savedData = new CappedBytes();
+        }
+        savedData.count = 0;
+        try {
+            entity.saveWithoutId(new CompoundTag()).write(new DataOutputStream(savedData));
+        } catch (IOException e) {
+            return NO_DATA;
+        }
+        return Arrays.copyOf(savedData.bytes, savedData.count);
     }
 
     /** The pairing itself, so the tracked set is exact. Kept for every player with the channel, so a later subscribe has it. */
@@ -123,6 +170,31 @@ public final class ReadRelay {
         ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(to);
         if (player != null && player.connection.hasChannel(payload.type())) {
             PacketDistributor.sendToPlayer(player, payload);
+        }
+    }
+
+    /** Keeps what a tag writes, and fails past the cap rather than grow, so a huge tag costs no more than the cap. */
+    private static final class CappedBytes extends OutputStream {
+        final byte[] bytes = new byte[ReadRules.MAX_SAVED_DATA_BYTES];
+        int count;
+
+        @Override
+        public void write(int b) throws IOException {
+            room(1);
+            bytes[count++] = (byte) b;
+        }
+
+        @Override
+        public void write(byte[] from, int offset, int length) throws IOException {
+            room(length);
+            System.arraycopy(from, offset, bytes, count, length);
+            count += length;
+        }
+
+        private void room(int length) throws IOException {
+            if (length > bytes.length - count) {
+                throw new IOException("Saved data past " + bytes.length + " bytes");
+            }
         }
     }
 

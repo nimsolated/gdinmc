@@ -311,6 +311,42 @@ class ReadRulesTest {
 
     /** A tick in which nothing changed, of a subscriber tracking 500 entities, costs no allocation. */
     @Test
+    void theSavedDataLimitLetsEightThroughAtOnceAndFourASecondAfter() {
+        rules.subscribe(ALEX, true, true, out);
+        for (int i = 0; i < ReadRules.SAVED_DATA_BURST; i++) {
+            assertEquals(ReadRules.ANSWER, askAt(0, 1), "request " + i + " at once");
+        }
+        assertEquals(ReadRules.REFUSE, askAt(0, 1));
+        assertEquals(ReadRules.REFUSE, askAt(4, 1));
+        int answered = 0;
+        // Asked every tick for 20 seconds, past the burst.
+        for (int at = 5; at < 5 + 20 * 20; at++) {
+            answered += askAt(at, 1) == ReadRules.ANSWER ? 1 : 0;
+        }
+        assertEquals(4 * 20, answered);
+    }
+
+    @Test
+    void savedDataGoesOnlyToASubscriberAboutItselfOrWhatItTracksAndAnotherPlayersOnlyThroughTheGate() {
+        assertEquals(ReadRules.IGNORE, savedData(1, false, true, true), "before Alex subscribes");
+        rules.subscribe(ALEX, true, true, out);
+        assertEquals(ReadRules.IGNORE, savedData(1, false, false, true), "with serverValues off");
+        assertEquals(ReadRules.ANSWER, savedData(1, true, true, false), "Alex's own, a player's without the gate");
+        rules.track(ALEX, 5, true);
+        rules.track(ALEX, 6, true);
+        assertEquals(ReadRules.ANSWER, savedData(5, false, true, false), "a tracked mob");
+        assertEquals(ReadRules.REFUSE, savedData(6, true, true, false), "Steve, with the gate off");
+        assertEquals(ReadRules.ANSWER, savedData(6, true, true, true), "Steve, with the gate on");
+        for (int id : new int[] {7, -1, Integer.MIN_VALUE}) {
+            assertEquals(ReadRules.REFUSE, savedData(id, false, true, true), "untracked id " + id);
+        }
+        rules.track(ALEX, 5, false);
+        assertEquals(ReadRules.REFUSE, savedData(5, false, true, true), "a mob no longer tracked");
+        rules.subscribe(ALEX, false, true, out);
+        assertEquals(ReadRules.IGNORE, savedData(1, false, true, true), "after Alex unsubscribes");
+    }
+
+    @Test
     void aStillTickAllocatesNothing() {
         server.player(ALEX, 1);
         rules.subscribe(ALEX, true, true, out);
@@ -337,6 +373,17 @@ class ReadRulesTest {
         long allocated = counter.getCurrentThreadAllocatedBytes() - before;
         assertTrue(out.take(ALEX).isEmpty());
         assertTrue(allocated < 2000, "ten still ticks allocated " + allocated + " bytes");
+    }
+
+    /** Alex, entity 1, asks for the saved data of entity {@code id} at {@code at}, about a mob, with both settings on. */
+    private int askAt(int at, int id) {
+        return rules.savedData(ALEX, 1, id, false, at, true, true);
+    }
+
+    /** Alex, entity 1, asks for the saved data of entity {@code id}, far enough after the last ask that the limit has room. */
+    private int savedData(int id, boolean ofPlayer, boolean serverValues, boolean otherPlayers) {
+        tick += ReadRules.TICKS_PER_SAVED_DATA * ReadRules.SAVED_DATA_BURST;
+        return rules.savedData(ALEX, 1, id, ofPlayer, tick, serverValues, otherPlayers);
     }
 
     private void tick(boolean serverValues, boolean otherPlayers) {

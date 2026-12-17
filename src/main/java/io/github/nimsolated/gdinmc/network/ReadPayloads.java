@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.network;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.client.ServerValues;
 import io.github.nimsolated.gdinmc.reading.EntityValues;
+import io.github.nimsolated.gdinmc.reading.ReadRules;
 import io.github.nimsolated.gdinmc.server.ReadRelay;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -66,6 +67,36 @@ public final class ReadPayloads {
         }
     }
 
+    /** From a player: the saved data of the entity with network id {@code entity}, for the client's {@code request}. */
+    public record SavedDataRequestPayload(int request, int entity) implements CustomPacketPayload {
+        public static final Type<SavedDataRequestPayload> TYPE = new Type<>(id("saved_data_request"));
+        public static final StreamCodec<FriendlyByteBuf, SavedDataRequestPayload> CODEC = StreamCodec.composite(ByteBufCodecs.INT,
+                SavedDataRequestPayload::request, ByteBufCodecs.INT, SavedDataRequestPayload::entity, SavedDataRequestPayload::new);
+
+        @Override
+        public Type<SavedDataRequestPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * To a subscriber: the saved data asked for in {@code request}, as {@code CompoundTag.write} writes it, or nothing when the server
+     * refused. A fresh array, so nothing mutable crosses from the integrated server's thread. At most
+     * {@link ReadRules#MAX_SAVED_DATA_BYTES}, and the codec refuses more: with the request and the length's VarInt that is under the
+     * 1,048,576 bytes a clientbound payload may have.
+     */
+    public record SavedDataPayload(int request, byte[] data) implements CustomPacketPayload {
+        public static final Type<SavedDataPayload> TYPE = new Type<>(id("saved_data"));
+        public static final StreamCodec<FriendlyByteBuf, SavedDataPayload> CODEC = StreamCodec.composite(ByteBufCodecs.INT,
+                SavedDataPayload::request, ByteBufCodecs.byteArray(ReadRules.MAX_SAVED_DATA_BYTES), SavedDataPayload::data,
+                SavedDataPayload::new);
+
+        @Override
+        public Type<SavedDataPayload> type() {
+            return TYPE;
+        }
+    }
+
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(VERSION).optional();
@@ -73,6 +104,9 @@ public final class ReadPayloads {
         // Lambdas, not method references: a dedicated server must never load the client class they call.
         registrar.playToClient(ReadStatePayload.TYPE, ReadStatePayload.CODEC, (payload, context) -> ServerValues.state(payload.serverValues()));
         registrar.playToClient(EntityValuesPayload.TYPE, EntityValuesPayload.CODEC, (payload, context) -> ServerValues.received(payload.body()));
+        registrar.playToServer(SavedDataRequestPayload.TYPE, SavedDataRequestPayload.CODEC, ReadRelay::onSavedDataRequest);
+        registrar.playToClient(SavedDataPayload.TYPE, SavedDataPayload.CODEC,
+                (payload, context) -> ServerValues.savedData(payload.request(), payload.data()));
     }
 
     private static ResourceLocation id(String path) {

@@ -26,6 +26,10 @@ const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 9 * 4
 const MOVING_RIGID_BODY := 1
 ## Every QUERY about a point has this size: its request, its kind, then x, y, z as f32.
 const QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 3 * 4
+## Every QUERY for saved data has this size: its request, its kind, then the entity's network id.
+const SAVED_DATA_QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 4
+## The deepest value tree, counting the root and every array and dictionary in it as a level, as the mod's ValueTree.
+const MAX_TREE_DEPTH := 64
 ## Every WORLD has this size.
 const WORLD_MESSAGE_BYTES := HEADER_BYTES + 38
 ## ENTITIES' SPAWN: uuid, kind, body class and type.
@@ -131,11 +135,26 @@ enum PlayerKnown {
 	SLOT = 2,
 }
 
-## What a QUERY asks about a point in the game's space, and what its ANSWER gives.
+## What a QUERY asks about a point in the game's space, or an entity's saved data, and what its ANSWER gives.
 enum QueryKind {
 	BLOCK = 1,
 	BIOME = 2,
 	LIGHT = 3,
+	SAVED_DATA = 4,
+}
+
+## A value tree's tags, as the mod's ValueTree writes them. Each value is its tag and then: INT an i64, FLOAT an f64,
+## TEXT a u16 byte count and UTF-8, ARRAY a u32 count and that many values, DICTIONARY a u32 count and that many of a
+## text key and a value, and BYTES, INTS and LONGS a u32 count and that many bytes, i32 or i64.
+enum ValueTag {
+	INT = 1,
+	FLOAT = 2,
+	TEXT = 3,
+	ARRAY = 4,
+	DICTIONARY = 5,
+	BYTES = 6,
+	INTS = 7,
+	LONGS = 8,
 }
 
 ## BODY's shape types. Each carries Godot's own values: a box's size, a sphere's radius, a capsule's and a
@@ -386,6 +405,17 @@ static func write_query(bytes: PackedByteArray, request: int, kind: QueryKind, p
 	bytes.encode_float(18, point.z)
 
 
+## Writes a whole QUERY message into [param bytes] in place: request [param request] asks for the saved data of the
+## entity with network id [param id]. Allocates nothing once [param bytes] has had this size.
+static func write_saved_data_query(bytes: PackedByteArray, request: int, id: int) -> void:
+	bytes.resize(SAVED_DATA_QUERY_MESSAGE_BYTES)
+	bytes.encode_u32(0, SAVED_DATA_QUERY_MESSAGE_BYTES - 4)
+	bytes[4] = MessageType.QUERY
+	bytes.encode_u32(5, request)
+	bytes[9] = QueryKind.SAVED_DATA
+	bytes.encode_s32(10, id)
+
+
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
 ## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
@@ -393,8 +423,8 @@ static func write_query(bytes: PackedByteArray, request: int, kind: QueryKind, p
 ## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. ENTITIES has
 ## [code]&"bytes"[/code], the whole message, checked here and read in place by the Minecraft world. ANSWER has
 ## [code]&"request"[/code], [code]&"kind"[/code] and [code]&"found"[/code], and when found a block's [code]&"id"[/code]
-## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], or [code]&"block"[/code]
-## and [code]&"sky"[/code] light.
+## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], [code]&"block"[/code]
+## and [code]&"sky"[/code] light, or saved data's [code]&"value"[/code], its value tree read into Godot's types.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -602,7 +632,7 @@ static func _text_end(message: PackedByteArray, at: int) -> int:
 
 static func _decode_answer(message: PackedByteArray) -> Dictionary:
 	const AT := HEADER_BYTES + 6
-	if message.size() < AT or message[9] < QueryKind.BLOCK or message[9] > QueryKind.LIGHT:
+	if message.size() < AT or message[9] < QueryKind.BLOCK or message[9] > QueryKind.SAVED_DATA:
 		return {}
 	var answer := {&"type": MessageType.ANSWER, &"request": message.decode_u32(5), &"kind": message[9], &"found": message[10] != 0}
 	if not answer[&"found"]:
@@ -618,12 +648,82 @@ static func _decode_answer(message: PackedByteArray) -> Dictionary:
 			if message.size() != AT + 4:
 				return {}
 			answer[&"id"] = message.decode_u32(AT)
+		QueryKind.SAVED_DATA:
+			var reader := StreamPeerBuffer.new()
+			reader.data_array = message
+			reader.seek(AT)
+			var tree: Variant = _tree(reader, 1)
+			if tree == null or reader.get_available_bytes() != 0:
+				return {}
+			answer[&"value"] = tree
 		_:
 			if message.size() != AT + 2:
 				return {}
 			answer[&"block"] = message[AT]
 			answer[&"sky"] = message[AT + 1]
 	return answer
+
+
+## The value tree's value at [param reader]'s position, an array or dictionary there [param depth] levels deep, or
+## null when it breaks the format or is deeper than MAX_TREE_DEPTH. Each count is checked against the bytes left
+## before anything is read, so a count larger than the message allocates nothing.
+static func _tree(reader: StreamPeerBuffer, depth: int) -> Variant:
+	if reader.get_available_bytes() < 1:
+		return null
+	var tag := reader.get_u8()
+	match tag:
+		ValueTag.INT, ValueTag.FLOAT:
+			if reader.get_available_bytes() < 8:
+				return null
+			return reader.get_64() if tag == ValueTag.INT else reader.get_double()
+		ValueTag.TEXT:
+			return _tree_text(reader)
+	if reader.get_available_bytes() < 4:
+		return null
+	var count := reader.get_u32()
+	match tag:
+		ValueTag.ARRAY:
+			# Each value takes at least its tag.
+			if depth > MAX_TREE_DEPTH or count > reader.get_available_bytes():
+				return null
+			var array := []
+			for _i in count:
+				var value: Variant = _tree(reader, depth + 1)
+				if value == null:
+					return null
+				array.append(value)
+			return array
+		ValueTag.DICTIONARY:
+			# Each entry takes at least its key's count and its value's tag.
+			if depth > MAX_TREE_DEPTH or count * 3 > reader.get_available_bytes():
+				return null
+			var dictionary := {}
+			for _i in count:
+				var key: Variant = _tree_text(reader)
+				var value: Variant = _tree(reader, depth + 1) if key != null else null
+				if value == null:
+					return null
+				dictionary[key] = value
+			return dictionary
+		ValueTag.BYTES, ValueTag.INTS, ValueTag.LONGS:
+			var size := 1 if tag == ValueTag.BYTES else 4 if tag == ValueTag.INTS else 8
+			if count * size > reader.get_available_bytes():
+				return null
+			var bytes: PackedByteArray = reader.get_data(count * size)[1]
+			if tag == ValueTag.INTS:
+				return bytes.to_int32_array()
+			return bytes.to_int64_array() if tag == ValueTag.LONGS else bytes
+	return null
+
+
+## The text at [param reader]'s position, or null when it runs past the message.
+static func _tree_text(reader: StreamPeerBuffer) -> Variant:
+	if reader.get_available_bytes() < 2:
+		return null
+	var count := reader.get_u16()
+	if count > reader.get_available_bytes():
+		return null
+	return reader.get_utf8_string(count)
 
 
 static func _begin(type: MessageType) -> StreamPeerBuffer:

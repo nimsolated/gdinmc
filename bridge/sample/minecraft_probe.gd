@@ -19,6 +19,11 @@ const APPLES_UUID := "00000001-0000-0002-0000-000300000006"
 const ABOVE := Vector3(0, 3, 0)
 ## Where a ball is held over an entity until the entity's body is there: near enough that the ball's blocks reach it.
 const DROP_FROM := Vector3(0, 2, 0)
+## How many requests for the hurt pig's saved data the probe sends in one frame, past the Owner's limit of 8 at once.
+const SAVED_DATA_BURST := 50
+## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
+## second may get only nulls. The limit is whole again after 2 seconds.
+const SAVED_DATA_RETRY_SECONDS := 2.0
 
 ## Rises by 1 once Minecraft.is_in_minecraft() is true, which also shows that the Minecraft classes resolve.
 @onready var _in_minecraft: Node3D = $InMinecraft
@@ -71,6 +76,11 @@ const DROP_FROM := Vector3(0, 2, 0)
 @onready var _effect: Node3D = $Effect
 ## Rises by 1 while the hurt pig's follow range is known, which Minecraft sends no client.
 @onready var _attribute: Node3D = $Attribute
+## Rises by 1 once the hurt pig's saved data has its health as a float and its uuid as 4 ints.
+@onready var _saved: Node3D = $Saved
+## Rises by 1 once every await of a burst of SAVED_DATA_BURST requests for the hurt pig's saved data ended, some with
+## data and some with null.
+@onready var _saved_burst: Node3D = $SavedBurst
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -82,6 +92,9 @@ var _came_back_the_same := false
 var _entries := 0
 var _deaths := 0
 var _exits := 0
+## How many of the burst's awaits ended, and how many of them with data.
+var _burst_ended := 0
+var _burst_data := 0
 
 
 func _ready() -> void:
@@ -144,6 +157,9 @@ func _on_entity_entered(entity: MinecraftEntity) -> void:
 			_pig_ball.global_position = _pig_handle.position + DROP_FROM
 			_pig_ball_held = true
 		return
+	if entity.uuid == HURT_PIG_UUID:
+		_read_saved_data(entity)
+		return
 	if entity.uuid != PIG_UUID:
 		return
 	_entries += 1
@@ -196,6 +212,39 @@ func _read_points() -> void:
 		_rise(_biome, 1.0 if biome == &"minecraft:plains" else 0.0)
 		var light: Variant = await Minecraft.get_light(LIGHT_SPOT)
 		_rise(_light, light[&"sky"] / 15.0 if light != null else 0.0)
+
+
+## Reads [param pig]'s saved data, then sends SAVED_DATA_BURST requests for it in one frame, and asks again after a
+## wait until the data and a burst of both data and nulls came, while the pig is here.
+func _read_saved_data(pig: MinecraftEntity) -> void:
+	var data: Variant = null
+	while data == null and pig.is_present:
+		data = await pig.get_saved_data()
+		if data == null:
+			await get_tree().create_timer(SAVED_DATA_RETRY_SECONDS).timeout
+	if data == null:
+		return
+	# HURT_PIG_UUID as saved data holds it.
+	var uuid := PackedInt32Array([1, 2, 3, 5])
+	var whole: bool = data.get("Health") is float and data.get("UUID") is PackedInt32Array and data["UUID"] == uuid
+	_rise(_saved, 1.0 if whole else 0.0)
+	while pig.is_present:
+		_burst_ended = 0
+		_burst_data = 0
+		for _i in SAVED_DATA_BURST:
+			_ask_in_burst(pig)
+		while _burst_ended < SAVED_DATA_BURST:
+			await get_tree().process_frame
+		if _burst_data > 0 and _burst_data < SAVED_DATA_BURST:
+			_rise(_saved_burst, 1.0)
+			return
+		await get_tree().create_timer(SAVED_DATA_RETRY_SECONDS).timeout
+
+
+func _ask_in_burst(pig: MinecraftEntity) -> void:
+	var data: Variant = await pig.get_saved_data()
+	_burst_ended += 1
+	_burst_data += 0 if data == null else 1
 
 
 ## Only on a change, since each set sends the marker's transform to Minecraft again. Approximately, since a height such

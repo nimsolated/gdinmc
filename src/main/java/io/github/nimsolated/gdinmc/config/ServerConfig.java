@@ -37,11 +37,14 @@ public final class ServerConfig {
         TICKS_BETWEEN_PICTURES = builder.comment("The fewest ticks between two pictures of one editor. 4 is five pictures a second.")
                 .defineInRange("ticksBetweenPictures", standard.ticksBetweenPictures(), floor.ticksBetweenPictures(),
                         ceiling.ticksBetweenPictures());
-        SERVER_VALUES = builder.comment("Whether the server sends a player's game what only the server knows: effects, every attribute and",
-                        "a mob's target, about the player and the entities near them. Off, a game reads only what the player's client knows.")
+        SERVER_VALUES = builder.comment("Whether the server sends a player's game what only the server knows: effects, every attribute,",
+                        "a mob's target and saved data, about the player and the entities near them. An entity's saved data holds",
+                        "what it carries, such as a chest minecart's items. Off, a game reads only what the player's client knows.")
                 .define("serverValues", true);
         READ_OTHER_PLAYERS = builder.comment("Whether a player's game may read other players' hunger, saturation, XP, selected slot,",
-                        "inventory and effects. Needs serverValues.")
+                        "inventory, effects and saved data. Needs serverValues. A player's saved data holds their ender chest, where",
+                        "they stand, their spawn point and more, so with this on every player's game can read those of the players",
+                        "near them.")
                 .define("readOtherPlayers", false);
         SPEC = builder.build();
     }

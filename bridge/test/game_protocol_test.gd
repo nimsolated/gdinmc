@@ -154,6 +154,12 @@ func test_query_matches_the_example() -> void:
 	assert_array(bytes).is_equal(_examples["query"])
 
 
+func test_a_saved_data_query_matches_the_example() -> void:
+	var bytes := PackedByteArray()
+	GameProtocol.write_saved_data_query(bytes, 11, 42)
+	assert_array(bytes).is_equal(_examples["query_saved_data"])
+
+
 func test_strings_match_the_example() -> void:
 	var message := GameProtocol.decode(_examples["strings"])
 	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.STRINGS)
@@ -259,3 +265,70 @@ func test_an_answer_whose_state_runs_past_the_message_is_refused() -> void:
 	# The state's property count, after the request, the kind, the found byte and the id.
 	bytes[GameProtocol.HEADER_BYTES + 10] = 2
 	assert_dict(GameProtocol.decode(bytes)).is_empty()
+
+
+func test_saved_data_matches_the_example_in_godot_s_types() -> void:
+	var answer := GameProtocol.decode(_examples["answer_saved_data"])
+	assert_int(answer[&"kind"]).is_equal(GameProtocol.QueryKind.SAVED_DATA)
+	assert_bool(answer[&"found"]).is_true()
+	var data: Dictionary = answer[&"value"]
+	assert_dict(data).is_equal({"OnGround": 1, "Fire": -1, "Air": 300, "Time": 1 << 40, "Health": 5.0, "Pos": [1.5, -2.0],
+			"Data": PackedByteArray([1, 2]), "Name": "Pig", "Brain": {"memories": {}}, "UUID": PackedInt32Array([1, 2, 3, 4]),
+			"Seeds": PackedInt64Array([-1])})
+	var types := {}
+	for key: String in data:
+		types[key] = typeof(data[key])
+	assert_dict(types).is_equal({"OnGround": TYPE_INT, "Fire": TYPE_INT, "Air": TYPE_INT, "Time": TYPE_INT,
+			"Health": TYPE_FLOAT, "Pos": TYPE_ARRAY, "Data": TYPE_PACKED_BYTE_ARRAY, "Name": TYPE_STRING,
+			"Brain": TYPE_DICTIONARY, "UUID": TYPE_PACKED_INT32_ARRAY, "Seeds": TYPE_PACKED_INT64_ARRAY})
+	assert_int(typeof(data["Pos"][0])).is_equal(TYPE_FLOAT)
+
+
+func test_empty_texts_and_arrays_read_as_empty() -> void:
+	var tree := PackedByteArray([GameProtocol.ValueTag.DICTIONARY, 4, 0, 0, 0])
+	tree.append_array(_tree_key("a") + PackedByteArray([GameProtocol.ValueTag.TEXT, 0, 0]))
+	tree.append_array(_tree_key("b") + PackedByteArray([GameProtocol.ValueTag.BYTES, 0, 0, 0, 0]))
+	tree.append_array(_tree_key("c") + PackedByteArray([GameProtocol.ValueTag.INTS, 0, 0, 0, 0]))
+	tree.append_array(_tree_key("d") + PackedByteArray([GameProtocol.ValueTag.ARRAY, 0, 0, 0, 0]))
+	assert_dict(GameProtocol.decode(_saved_data(tree))[&"value"]).is_equal({"a": "", "b": PackedByteArray(),
+			"c": PackedInt32Array(), "d": []})
+
+
+func test_a_tree_at_the_deepest_level_is_read_and_one_deeper_is_refused() -> void:
+	assert_dict(GameProtocol.decode(_saved_data(_nested(GameProtocol.MAX_TREE_DEPTH)))).is_not_empty()
+	assert_dict(GameProtocol.decode(_saved_data(_nested(GameProtocol.MAX_TREE_DEPTH + 1)))).is_empty()
+
+
+func test_a_tree_whose_count_runs_past_the_message_or_with_bytes_after_it_is_refused() -> void:
+	var data := _examples["answer_saved_data"].slice(GameProtocol.HEADER_BYTES + 6)
+	# The root dictionary's count, the array "Pos"'s and the bytes "Data"'s.
+	for count_at in [1, 91, 120]:
+		var bigger := data.duplicate()
+		bigger.encode_u32(count_at, 1 << 30)
+		assert_dict(GameProtocol.decode(_saved_data(bigger))).is_empty()
+	assert_dict(GameProtocol.decode(_saved_data(data + PackedByteArray([0])))).is_empty()
+	assert_dict(GameProtocol.decode(_saved_data(data.slice(0, -1)))).is_empty()
+
+
+## A found saved-data ANSWER to request 1 of [param tree].
+func _saved_data(tree: PackedByteArray) -> PackedByteArray:
+	var bytes := PackedByteArray([0, 0, 0, 0, GameProtocol.MessageType.ANSWER, 1, 0, 0, 0, GameProtocol.QueryKind.SAVED_DATA, 1])
+	bytes.append_array(tree)
+	bytes.encode_u32(0, bytes.size() - 4)
+	return bytes
+
+
+## A tree of [param levels] dictionaries, each the only value of the one before under the key "in".
+func _nested(levels: int) -> PackedByteArray:
+	var tree := PackedByteArray()
+	for level in levels:
+		tree.append_array([GameProtocol.ValueTag.DICTIONARY, 1 if level < levels - 1 else 0, 0, 0, 0])
+		if level < levels - 1:
+			tree.append_array(_tree_key("in"))
+	return tree
+
+
+func _tree_key(key: String) -> PackedByteArray:
+	var utf8 := key.to_utf8_buffer()
+	var bytes := PackedByteArray([utf8.size(), 0])
+	return bytes + utf8

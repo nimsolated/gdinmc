@@ -273,12 +273,28 @@ if pig != null and pig.effects != null and pig.effects.has(&"minecraft:slowness"
 	print("Slow for ", pig.effects[&"minecraft:slowness"][&"ticks_left"], " more ticks")
 ```
 
+`entity.get_saved_data()` asks the server for the entity's whole saved data, as Minecraft writes it to the world's files. The
+answer comes a tick or two later, so call it with `await`. It gives a Dictionary with text keys. Whole numbers come as int and
+decimals as float, texts as String, lists as Array and compounds as Dictionary, and byte, int and long arrays as
+PackedByteArray, PackedInt32Array and PackedInt64Array. A chest minecart's saved data holds its items, for example.
+
+```gdscript
+var data = await pig.get_saved_data()
+if data != null:
+	print("Health ", data["Health"], ", uuid ", data["UUID"])
+```
+
+A player's games may ask 4 times a second, and 8 times at once, all of them together. Past that, `get_saved_data()` gives null.
+It also gives null for saved data over 512 KiB, for one too large for the game or deeper than 64 levels, when the server does
+not answer within 5 seconds, for an entity that is not present, and when the game stops first. So every `await` of it ends.
+
 Without GDinMC on the server, or with the server's `serverValues` off, `has_server_values()` is false, `effects` and `target`
-are null, and `attributes` holds only what Minecraft sends its clients. `effects` is also null for a tick or two after an entity
-comes, until the server has sent them. Another player's `hunger`, `saturation`, `xp_level`, `xp_progress`, `selected_slot`,
-`inventory` and `effects` come only when the server's `readOtherPlayers` is on, and it is off by default. The server tells your
-game only about your own player and the entities your client tracks. Another player's items carry their names in the server's
-language.
+are null, `get_saved_data()` gives null, and `attributes` holds only what Minecraft sends its clients. `effects` is also null
+for a tick or two after an entity comes, until the server has sent them. Another player's `hunger`, `saturation`, `xp_level`,
+`xp_progress`, `selected_slot`, `inventory`, `effects` and saved data come only when the server's `readOtherPlayers` is on, and
+it is off by default. A player's saved data holds their ender chest, where they stand, their spawn point and more, so with
+`readOtherPlayers` on, every player's game can read those of the players near them. The server tells your game only about your
+own player and the entities your client tracks. Another player's items carry their names in the server's language.
 
 An entity near the game's physics has a body in the game's world, on collision layer 32 with a collision mask of 0. Near means
 its hitbox touches the blocks Minecraft sends for the game's bodies, rays, shape casts and paths. Living entities, boats and
@@ -313,8 +329,8 @@ the project opens, the Bridge writes a warning with your script's path to the ed
 Bridge has no option to rename its own.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
-handles' properties, the keys that `get_block` and `get_light` give, and the server configs `serverValues` and
-`readOtherPlayers`.
+handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, and the server configs
+`serverValues` and `readOtherPlayers`.
 
 ## Watching
 
@@ -365,8 +381,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `maxPictureHeight` | 360 | 36 to 720 pixels | The tallest picture Viewers get |
 | `maxPictureKilobytes` | 32 | 16 to 256 KB | The largest picture Viewers get |
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
-| `serverValues` | true | true or false | Whether the server sends players' games the values only it knows: effects, every attribute and targets |
-| `readOtherPlayers` | false | true or false | Whether a player's game may read other players' hunger, saturation, XP, selected slot, inventory and effects |
+| `serverValues` | true | true or false | Whether the server sends players' games the values only it knows: effects, every attribute, targets and saved data |
+| `readOtherPlayers` | false | true or false | Whether a player's game may read other players' hunger, saturation, XP, selected slot, inventory, effects and saved data. A player's saved data holds their ender chest, where they stand, their spawn point and more |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
 change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
@@ -410,7 +426,7 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 72 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 74 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
@@ -430,7 +446,10 @@ pig with 5 health, and the `Slot`, `Dropped` and `Health` markers must read 7, 3
 picture. Then the server's values, which the world's own server sends. The `ServerValues` marker must rise for
 `Minecraft.has_server_values()`, and the `Attribute` marker for the hurt pig's follow range, which Minecraft sends no client. The
 run gives the hurt pig slowness III for 30 seconds, and the `Effect` marker must read level 3 with 500 to 600 ticks left. It
-takes a picture. The run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and
+takes a picture. Then the saved data. The `Saved` marker must rise once the probe has read the hurt pig's saved data, with its
+`Health` as a float and its `UUID` as the pig's 4 ints. The probe then asks 50 times in one frame, past the limit, and the
+`SavedBurst` marker must rise once all 50 `await`s ended, at least one with data and at least one with null. It takes a
+picture. The run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and
 before it stops, so the kept world holds no pig, no item and no filled slot. `F8` in Focus stops both games and leaves no
 object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks
 that the screen reports a normal close, and closes the game.
@@ -470,9 +489,11 @@ and a Godot window for well under a minute, and it is silent. Nothing in it happ
 Starts a dedicated server with the mod in its own folder, `runs/servercheck/`, and stops it once it has started. On the way the
 server writes its config to `runs/servercheck/config/gdinmc-server.toml`, and gives a pig that no world holds slowness III. It
 reads the pig's values as it would for a player's game, writes them through the payload's codec with the server's registries and
-reads them back. The task fails unless the server's log has both of the check's lines. The first says that the server started,
-because a server still exits with code 0 when its mod loading fails, for example when the mod loads a client-only class. The
-second says that the pig's effect, its follow range and its target came back as they went. CI runs it in the `server` job.
+reads them back. The task fails unless the server's log has all three of the check's lines. The first says that the server
+started, because a server still exits with code 0 when its mod loading fails, for example when the mod loads a client-only class.
+The second says that the pig's effect, its follow range and its target came back as they went. The third says that the pig's
+saved data came back whole through its payload's codec, and that the server sends none once the pig carries 512 KiB more. CI runs
+it in the `server` job.
 
 ## Run
 

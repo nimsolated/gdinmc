@@ -84,6 +84,34 @@ func test_an_answer_of_not_found_gives_null() -> void:
 	assert_array(answers).is_equal([null])
 
 
+func test_a_saved_data_answer_ends_its_entity_s_await_and_not_found_gives_null() -> void:
+	_take([_entry(42, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	var answers: Array = []
+	var ask := func() -> void: answers.append(await pig.get_saved_data())
+	ask.call()
+	ask.call()
+	assert_array(_connection.sent).is_equal([_saved_data_query(0, 42), _saved_data_query(1, 42)])
+	_feed("answer_saved_data", 1)
+	assert_array(answers).has_size(1)
+	assert_that(answers[0]["UUID"]).is_equal(PackedInt32Array([1, 2, 3, 4]))
+	var not_found := GameProtocol.decode(_examples["answer_not_found"])
+	not_found[&"kind"] = GameProtocol.QueryKind.SAVED_DATA
+	not_found[&"request"] = 0
+	_world.take(not_found)
+	assert_that(answers[1]).is_null()
+
+
+func test_an_absent_entity_s_saved_data_is_null_in_the_same_frame() -> void:
+	_take([_entry(42, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	_take([_entry(42, Group.GONE, PackedByteArray())])
+	var frame := Engine.get_process_frames()
+	assert_that(await pig.get_saved_data()).is_null()
+	assert_int(Engine.get_process_frames()).is_equal(frame)
+	assert_array(_connection.sent).is_empty()
+
+
 func test_a_lost_link_ends_every_await_with_null() -> void:
 	var answers: Array = []
 	var ask := func() -> void: answers.append(await Minecraft.get_light(Vector3.ZERO))
@@ -364,6 +392,13 @@ func _feed(name: String, request := -1) -> void:
 	if request >= 0:
 		message[&"request"] = request
 	_world.take(message)
+
+
+## A saved-data QUERY of [param request] about entity [param id], as the world sends it.
+func _saved_data_query(request: int, id: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	GameProtocol.write_saved_data_query(bytes, request, id)
+	return bytes
 
 
 ## Hands the world STRINGS of [constant TEXTS].

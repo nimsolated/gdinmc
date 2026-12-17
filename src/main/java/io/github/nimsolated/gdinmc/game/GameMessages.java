@@ -116,9 +116,16 @@ public final class GameMessages {
     public static final int QUERY_BLOCK = 1;
     public static final int QUERY_BIOME = 2;
     public static final int QUERY_LIGHT = 3;
-    /** {@link #decodeQuery} writes a query as its request, its kind, then x, y and z as float bits. */
+    /** Not about a point: the server's saved data of the entity with the network id the query names. */
+    public static final int QUERY_SAVED_DATA = 4;
+    /**
+     * {@link #decodeQuery} writes a query as its request, its kind, then x, y and z as float bits, or for saved data the entity's id
+     * and two zeros.
+     */
     public static final int QUERY_INTS = 5;
     private static final int QUERY_BYTES = 4 + 1 + 3 * Float.BYTES;
+    private static final int SAVED_DATA_QUERY_BYTES = 4 + 1 + 4;
+    private static final int[] NO_VALUES = {};
     private static final int WORLD_BYTES = 4 + 1 + 3 * 4 + 1 + 4 + 4 + 4 + 4 + 4;
 
     /** A region is min x, y, z then max x, y, z in whole cells, the max past the last cell. */
@@ -418,21 +425,24 @@ public final class GameMessages {
     }
 
     /**
-     * Reads a QUERY payload of a block, a biome or a light into {@code into} from {@code at}, {@link #QUERY_INTS} ints, allocating
-     * nothing. Any other kind ends the link.
+     * Reads a QUERY payload of a block, a biome, a light or saved data into {@code into} from {@code at}, {@link #QUERY_INTS} ints,
+     * allocating nothing. Any other kind ends the link.
      */
     public static void decodeQuery(ByteBuffer payload, int[] into, int at) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() != QUERY_BYTES) {
-            throw new ProtocolException("The game's QUERY is %d bytes, not %d".formatted(payload.remaining(), QUERY_BYTES));
+        need(payload, 5, "QUERY");
+        int kind = Byte.toUnsignedInt(payload.get(payload.position() + 4));
+        if (kind < QUERY_BLOCK || kind > QUERY_SAVED_DATA) {
+            throw new ProtocolException("The game asked a query of kind %d".formatted(kind));
+        }
+        int bytes = kind == QUERY_SAVED_DATA ? SAVED_DATA_QUERY_BYTES : QUERY_BYTES;
+        if (payload.remaining() != bytes) {
+            throw new ProtocolException("The game's QUERY is %d bytes, not %d".formatted(payload.remaining(), bytes));
         }
         into[at] = payload.getInt();
         into[at + 1] = Byte.toUnsignedInt(payload.get());
-        if (into[at + 1] < QUERY_BLOCK || into[at + 1] > QUERY_LIGHT) {
-            throw new ProtocolException("The game asked a query of kind %d".formatted(into[at + 1]));
-        }
         for (int i = 2; i < QUERY_INTS; i++) {
-            into[at + i] = payload.getInt();
+            into[at + i] = payload.hasRemaining() ? payload.getInt() : 0;
         }
     }
 
@@ -510,6 +520,25 @@ public final class GameMessages {
             default -> into.put((byte) values[0]).put((byte) values[1]);
         }
         return into;
+    }
+
+    /**
+     * Appends a saved-data ANSWER to request {@code request} to the messages in {@code into}, which is in write mode, and returns
+     * {@code into}, or a bigger copy when it had no room. It carries the {@link ValueTree} of {@code nbt}, a compound as
+     * {@code CompoundTag.write} writes it, or "not found" for null and for NBT whose tree {@link ValueTree} refuses.
+     */
+    public static ByteBuffer appendSavedData(ByteBuffer into, int request, byte @Nullable [] nbt) {
+        int start = into.position();
+        if (nbt != null) {
+            into = appendAnswer(into, request, QUERY_SAVED_DATA, NO_VALUES, 0);
+            ByteBuffer tree = ValueTree.append(into, nbt);
+            if (tree != null) {
+                // The found byte, after the length, the type, the request and the kind.
+                return tree.put(start + 10, (byte) 1).putInt(start, tree.position() - start - Messages.LENGTH_BYTES);
+            }
+            into.position(start);
+        }
+        return appendAnswer(into, request, QUERY_SAVED_DATA, NO_VALUES, 0);
     }
 
     private static Mesh decodeMesh(ByteBuffer payload) throws ProtocolException {
