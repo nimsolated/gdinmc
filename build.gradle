@@ -88,6 +88,8 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
     // The game puts SLF4J on the classpath; the unit tests run without the game, so they bring their own.
     testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
+    // EntityStates keys its rows with fastutil, which the game puts on the classpath too.
+    testRuntimeOnly 'it.unimi.dsi:fastutil:8.5.12'
     // GLFW's key names for the key table's tests. They are constants, compiled into the tests, so nothing loads at run time.
     testCompileOnly 'org.lwjgl:lwjgl-glfw:3.3.3'
     testImplementation 'org.junit.jupiter:junit-jupiter'

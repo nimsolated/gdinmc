@@ -204,7 +204,42 @@ A block is `{id, state}`, with the state's properties as names, a biome is its i
 15. Each gives null where Minecraft has no chunk loaded, above and below the world, and when the game stops before the answer
 comes. Outside Minecraft each gives null at once, so the `await` ends in the same frame.
 
-The entities still give what they give outside Minecraft, until GDinMC sends them.
+In Minecraft, `get_entities()` gives every entity the Owner's client tracks, players included, and `get_players()` only the
+players. Both arrays are read-only and stay the same object until an entity comes or goes. `get_owner()` gives your own player.
+`get_entities_near(point, radius, type_id)` gives those within a radius of a point in the game's space, of one type if you name
+it, and `get_entity(uuid)` finds one by its uuid.
+
+Each entity has one handle for the whole Play. When an entity leaves the client's range, `Minecraft.entity_exited` fires and its
+handle stays with `is_present` false. When it comes back, or a player respawns, `Minecraft.entity_entered` fires with the same
+handle. `entity_entered` also fires for every entity there when the game starts, a frame after Minecraft sent them, so a script
+that connects in `_ready` hears of them too. A living entity's `hurt(amount)` fires when its health and absorption drop, and
+`died` fires once when it dies.
+
+```gdscript
+func _ready() -> void:
+	Minecraft.entity_entered.connect(_on_entity_entered)
+
+
+func _on_entity_entered(entity: MinecraftEntity) -> void:
+	if entity is MinecraftLivingEntity and not entity.died.is_connected(_on_died):
+		entity.died.connect(_on_died.bind(entity))
+
+
+func _on_died(entity: MinecraftEntity) -> void:
+	print(entity.name, " died at ", entity.minecraft_position)
+```
+
+A handle's properties are read-only. `position`, `velocity`, `look_direction` and `head_direction` are in the game's space, in
+blocks and blocks per second, and `minecraft_position` and `minecraft_yaw` are Minecraft's own. The game sees each value one tick
+late, as it sees your own player's body. Positions, velocities and angles glide from one tick to the next, so a node that follows
+an entity in `_process` or `_physics_process` moves smoothly. A jump of more than 8 blocks, such as a teleport, snaps. The other
+values keep Minecraft's units, as health in half hearts.
+
+Your own player's `hunger`, `saturation`, `xp_level`, `xp_progress` and `selected_slot` are known. Another player's are null,
+since the client does not know them. The entities' equipment, effects, attributes, targets and inventory are still empty, until
+GDinMC sends them.
+
+Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
 The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
 resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected
@@ -310,13 +345,18 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 52 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 58 Game Objects in each. In each
 game the sample's `InMinecraft` marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
 classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
 `MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
 13000`, `time set noon`, `weather rain` and `weather clear`, and read plains and sky light 15. The run sets oak stairs facing west,
 then east, at one cell of game 0's space, where only game 0's probe may see them, then at the cell 16 blocks east, where game 1's
-probe must. It takes four pictures and removes the stairs. `F8` in Focus stops both games and leaves no object, buffer or
+probe must. It takes four pictures and removes the stairs. Then the entities, in both games. The probe's `Owner` marker must
+float 3 blocks above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
+`Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
+between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
+gets the old handle back. It takes four pictures. The run kills every entity but players as it starts and before it stops, so the
+kept world holds no pig. `F8` in Focus stops both games and leaves no object, buffer or
 texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks that the screen
 reports a normal close, and closes the game.
 

@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
@@ -40,7 +41,47 @@ public final class GameMessages {
     public static final byte OWNER = 104;
     public static final byte STRINGS = 105;
     public static final byte WORLD = 106;
+    public static final byte ENTITIES = 107;
     public static final byte ANSWER = 108;
+
+    // ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order. GONE comes alone.
+    public static final int SPAWN = 1;
+    public static final int GONE = 1 << 1;
+    public static final int MOVE = 1 << 2;
+    public static final int STATE = 1 << 3;
+    public static final int LINKS = 1 << 4;
+    public static final int NAME = 1 << 5;
+    public static final int LIVING = 1 << 6;
+    public static final int PLAYER = 1 << 9;
+
+    // SPAWN's kinds, the nearest of these classes the entity extends.
+    public static final int KIND_ENTITY = 0;
+    public static final int KIND_LIVING = 1;
+    public static final int KIND_PLAYER = 2;
+    public static final int KIND_ITEM = 3;
+
+    // STATE's flags.
+    public static final int FLAG_ON_GROUND = 1;
+    public static final int FLAG_SPRINTING = 1 << 1;
+    public static final int FLAG_INVISIBLE = 1 << 2;
+    public static final int FLAG_GLOWING = 1 << 3;
+    public static final int FLAG_BURNING = 1 << 4;
+    public static final int FLAG_FREEZING = 1 << 5;
+    public static final int FLAG_IN_WATER = 1 << 6;
+    public static final int FLAG_IN_LAVA = 1 << 7;
+    public static final int FLAG_BABY = 1 << 8;
+    public static final int FLAG_OWNER = 1 << 9;
+    public static final int FLAG_NEAR = 1 << 10;
+    public static final int FLAG_DEAD = 1 << 11;
+
+    // PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
+    public static final int KNOWN_STATS = 1;
+    public static final int KNOWN_SLOT = 2;
+
+    /** [P] The mod starts a new ENTITIES past this many bytes, far below the 2 MiB the game takes in one message. */
+    public static final int ENTITIES_SPLIT_BYTES = 256 << 10;
+    /** A text's byte count is a u16. */
+    public static final int MAX_TEXT_BYTES = 0xFFFF;
 
     // QUERY and ANSWER kinds: what the game asks about a point in its space.
     public static final int QUERY_BLOCK = 1;
@@ -379,6 +420,20 @@ public final class GameMessages {
             message.putShort((short) text.length).put(text);
         }
         return message.flip();
+    }
+
+    /** {@code text} as UTF-8, cut at a whole character to fit {@link #MAX_TEXT_BYTES}, for a text sent inline. */
+    public static byte[] textBytes(String text) {
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length <= MAX_TEXT_BYTES) {
+            return utf8;
+        }
+        int end = MAX_TEXT_BYTES;
+        // A byte 10xxxxxx continues a character, so the cut moves back to a character's first byte.
+        while ((utf8[end] & 0xC0) == 0x80) {
+            end--;
+        }
+        return Arrays.copyOf(utf8, end);
     }
 
     /**

@@ -27,7 +27,8 @@ static var _world: _MinecraftWorld
 static var _signals := _Signals.new()
 
 ## Emitted with an entity's handle each time the Owner's client starts tracking it, also for the entities there when
-## the game starts and for an entity that comes back.
+## the game starts and for an entity that comes back. It comes on the frame after the entity's tick, so a script that
+## connects in [code]_ready[/code] also hears of the entities there at the start.
 static var entity_entered: Signal = _signals.entity_entered
 ## Emitted with an entity's handle when the Owner's client stops tracking it. The handle keeps
 ## [member MinecraftEntity.is_present] false until the entity comes back.
@@ -47,31 +48,42 @@ static func has_server_values() -> bool:
 
 ## The Owner, the player whose Minecraft runs this game.
 static func get_owner() -> MinecraftPlayer:
-	return null
+	return _world.owner if _world != null else null
 
 
-## Every player the Owner's client tracks, the Owner included. The array is read-only.
+## Every player the Owner's client tracks, the Owner included. The array is read-only, and the same one until a player
+## comes or goes.
 static func get_players() -> Array[MinecraftPlayer]:
-	return []
+	if _world == null:
+		return []
+	return _world.players()
 
 
-## Every entity the Owner's client tracks, players included. The array is read-only.
+## Every entity the Owner's client tracks, players included. The array is read-only, and the same one until an entity
+## comes or goes.
 static func get_entities() -> Array[MinecraftEntity]:
-	return []
+	if _world == null:
+		return []
+	return _world.entities()
 
 
 ## The tracked entities within [param radius] of [param point] in the game's world. With a [param type_id] such as
 ## [code]&"minecraft:pig"[/code], only entities of that type.
-@warning_ignore("unused_parameter")
 static func get_entities_near(point: Vector3, radius: float, type_id: StringName = &"") -> Array[MinecraftEntity]:
-	return []
+	var near: Array[MinecraftEntity] = []
+	if _world == null:
+		return near
+	# shortcut: a look at every entity, which is fine for thousands; a grid if a profile asks for one.
+	for entity in _world.entities():
+		if (type_id.is_empty() or entity.type_id == type_id) and entity.position.distance_squared_to(point) <= radius * radius:
+			near.append(entity)
+	return near
 
 
 ## The handle of the entity with this [param uuid], in its 36-character text, also while the entity is gone. Null for an
 ## entity this game never saw.
-@warning_ignore("unused_parameter")
 static func get_entity(uuid: String) -> MinecraftEntity:
-	return null
+	return _world._by_uuid.get(uuid.to_lower()) if _world != null else null
 
 
 ## The handle of the entity whose body is [param collider], such as what a ray hit. Null for anything else.

@@ -183,6 +183,31 @@ func test_world_matches_the_example() -> void:
 	})
 
 
+func test_entities_match_the_example_and_come_whole_for_the_world_to_read() -> void:
+	var message := GameProtocol.decode(_examples["entities"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.ENTITIES)
+	assert_array(message[&"bytes"]).is_equal(_examples["entities"])
+
+
+func test_entities_that_run_past_the_message_or_carry_an_unknown_group_are_refused() -> void:
+	var more := _examples["entities"].duplicate()
+	more.encode_u32(GameProtocol.HEADER_BYTES, 3)
+	assert_dict(GameProtocol.decode(more)).is_empty()
+	# Entity 5's passenger count, after its id, mask, SPAWN, MOVE, STATE, vehicle and leash holder.
+	var passengers := _examples["entities"].duplicate()
+	passengers[GameProtocol.HEADER_BYTES + 4 + 8 + 22 + 36 + 18 + 8] = 200
+	assert_dict(GameProtocol.decode(passengers)).is_empty()
+	var equipment := _examples["entities"].duplicate()
+	equipment.encode_u32(GameProtocol.HEADER_BYTES + 8, 0x27D | 1 << 7)
+	assert_dict(GameProtocol.decode(equipment)).is_empty()
+	var gone_moving := _examples["entities"].duplicate()
+	gone_moving.encode_u32(gone_moving.size() - 4, GameProtocol.EntityGroup.GONE | GameProtocol.EntityGroup.MOVE)
+	assert_dict(GameProtocol.decode(gone_moving)).is_empty()
+	var cut := _examples["entities"].slice(0, -1)
+	cut.encode_u32(0, cut.size() - 4)
+	assert_dict(GameProtocol.decode(cut)).is_empty()
+
+
 func test_answers_match_the_examples() -> void:
 	var answer := GameProtocol.MessageType.ANSWER
 	assert_dict(GameProtocol.decode(_examples["answer_block"])).is_equal({&"type": answer, &"request": 7,

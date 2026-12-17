@@ -1,11 +1,19 @@
 extends GdUnitTestSuite
-## The world's values and the point queries once the game autoload set a world, fed Minecraft's messages from
-## game_protocol_examples.txt.
+## The world's values, the point queries and the entities' handles once the game autoload set a world, fed Minecraft's
+## messages from game_protocol_examples.txt and built here.
 
 const GameConnection := preload("res://addons/gdinmc_bridge/game/game_connection.gd")
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const MinecraftWorld := preload("res://addons/gdinmc_bridge/game/minecraft_world.gd")
 const EXAMPLES_PATH := "res://test/game_protocol_examples.txt"
+const Group := GameProtocol.EntityGroup
+const Kind := GameProtocol.EntityKind
+## The texts this suite's STRINGS gives, from index 1, the first after the empty text.
+const TEXTS: Array[String] = ["minecraft:pig", "minecraft:cow", "minecraft:player", "minecraft:item", "standing"]
+const PIG := 1
+const COW := 2
+const PLAYER := 3
+const ITEM := 4
 
 var _examples: Dictionary[String, PackedByteArray] = {}
 var _connection: FakeConnection
@@ -29,6 +37,8 @@ func before_test() -> void:
 
 func after_test() -> void:
 	Minecraft._world = null
+	for connection in Minecraft.entity_entered.get_connections() + Minecraft.entity_exited.get_connections():
+		(connection[&"signal"] as Signal).disconnect(connection[&"callable"])
 
 
 func test_a_fed_world_sets_every_getter_and_names_its_dimension_from_an_earlier_strings() -> void:
@@ -80,12 +90,228 @@ func test_a_lost_link_ends_every_await_with_null() -> void:
 	assert_array(answers).is_equal([null, null])
 
 
+func test_the_example_fills_a_player_s_handle_and_makes_it_the_owner() -> void:
+	_feed("entities")
+	var steve: MinecraftPlayer = Minecraft.get_entity("00112233-4455-6677-8899-AABBCCDDEEFF")
+	assert_object(steve).is_not_null()
+	assert_object(Minecraft.get_owner()).is_same(steve)
+	assert_bool(steve.is_owner).is_true()
+	assert_str(steve.uuid).is_equal("00112233-4455-6677-8899-aabbccddeeff")
+	assert_vector(steve.position).is_equal(Vector3(1.5, 0, -2.25))
+	assert_vector(steve.velocity).is_equal(Vector3(5, 0, -2.5))
+	assert_float(steve.minecraft_yaw).is_equal(90.0)
+	assert_vector(steve.hitbox_size).is_equal_approx(Vector3(0.6, 1.8, 0.6), Vector3.ONE * 1e-6)
+	assert_bool(steve.on_ground and steve.sprinting).is_true()
+	assert_bool(steve.invisible or steve.baby).is_false()
+	assert_int(steve.air).is_equal(300)
+	assert_object(steve.vehicle).is_null()
+	# Its passenger, entity 9, is not tracked.
+	assert_array(steve.passengers).is_empty()
+	assert_str(steve.name).is_equal("Steve")
+	assert_that(steve.custom_name).is_null()
+	assert_array([steve.health, steve.max_health, steve.absorption, steve.armor, steve.arrows_stuck]) \
+			.is_equal([20.0, 20.0, 4.0, 7, 2])
+	assert_str(steve.player_name).is_equal("Steve")
+	assert_array([steve.hunger, steve.saturation, steve.xp_level, steve.xp_progress, steve.selected_slot]) \
+			.is_equal([18, 5.5, 30, 0.5, 4])
+	assert_array(Minecraft.get_players()).is_equal([steve])
+
+
+func test_a_spawn_makes_a_handle_of_its_kind_s_class_and_lists_it_read_only() -> void:
+	_take_strings()
+	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.ENTITY, COW)), _entry(2, Group.SPAWN, _spawn(2, Kind.LIVING, PIG)),
+			_entry(3, Group.SPAWN, _spawn(3, Kind.PLAYER, PLAYER)), _entry(4, Group.SPAWN, _spawn(4, Kind.ITEM, ITEM))])
+	var classes := Minecraft.get_entities().map(func(entity: MinecraftEntity) -> Script: return entity.get_script())
+	assert_array(classes).contains_exactly_in_any_order([MinecraftEntity, MinecraftLivingEntity, MinecraftPlayer,
+			MinecraftItemEntity])
+	assert_bool(Minecraft.get_entities().is_read_only() and Minecraft.get_players().is_read_only()).is_true()
+	assert_array(Minecraft.get_players()).is_equal([Minecraft.get_entity(_uuid(3))])
+	assert_that(Minecraft.get_entity(_uuid(2)).type_id).is_equal(&"minecraft:pig")
+	# A player who is not the Owner has no hunger the client knows.
+	assert_that((Minecraft.get_entity(_uuid(3)) as MinecraftPlayer).hunger).is_null()
+
+
+func test_a_known_uuid_under_a_new_id_gets_its_old_handle_back() -> void:
+	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	_take([_entry(1, Group.GONE, PackedByteArray())])
+	_take([_entry(7, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	assert_object(Minecraft.get_entity(_uuid(1))).is_same(pig)
+	assert_bool(pig.is_present).is_true()
+	assert_array(Minecraft.get_entities()).is_equal([pig])
+
+
+func test_gone_keeps_the_handle_and_clears_is_present() -> void:
+	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	_take([_entry(1, Group.GONE, PackedByteArray())])
+	assert_object(Minecraft.get_entity(_uuid(1))).is_same(pig)
+	assert_bool(pig.is_present).is_false()
+	assert_array(Minecraft.get_entities()).is_empty()
+
+
+func test_entered_hurt_died_and_exited_fire_once_each_on_the_next_frame() -> void:
+	# Uuids, not handles, as the pig's own signals keep these lambdas, and a handle among what they heard would make a
+	# cycle that outlives the test.
+	var heard: Array = []
+	Minecraft.entity_entered.connect(func(entity: MinecraftEntity) -> void: heard.append([&"entered", entity.uuid]))
+	Minecraft.entity_exited.connect(func(entity: MinecraftEntity) -> void: heard.append([&"exited", entity.uuid]))
+	_take([_entry(1, Group.SPAWN | Group.LIVING, _spawn(1, Kind.LIVING, PIG) + _living(10, 2))])
+	var pig := Minecraft.get_entity(_uuid(1)) as MinecraftLivingEntity
+	pig.hurt.connect(func(amount: float) -> void: heard.append([&"hurt", amount]))
+	pig.died.connect(func() -> void: heard.append([&"died"]))
+	assert_array(heard).is_empty()
+	_world.step()
+	_take([_entry(1, Group.LIVING, _living(9, 0))])
+	_take([_entry(1, Group.STATE | Group.LIVING, _state(GameProtocol.EntityFlag.DEAD) + _living(0, 0))])
+	_take([_entry(1, Group.STATE, _state(GameProtocol.EntityFlag.DEAD | GameProtocol.EntityFlag.ON_GROUND))])
+	_take([_entry(1, Group.GONE, PackedByteArray())])
+	_world.step()
+	assert_array(heard).is_equal([[&"entered", _uuid(1)], [&"hurt", 3.0], [&"hurt", 9.0], [&"died"], [&"exited", _uuid(1)]])
+
+
+func test_a_move_glides_across_one_tick_on_either_frame_s_clock() -> void:
+	await get_tree().process_frame
+	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3.ZERO))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	assert_vector(pig.position).is_equal(Vector3.ZERO)
+	_take([_entry(1, Group.MOVE, _move(Vector3(2, 0, 0), Vector3(40, 0, 0), Vector3(90, 0, 0)))])
+	assert_vector(pig.position).is_equal(Vector3.ZERO)
+	_world.process_clock += 0.025
+	assert_vector(pig.position).is_equal_approx(Vector3(1, 0, 0), Vector3.ONE * 1e-4)
+	assert_vector(pig.velocity).is_equal_approx(Vector3(20, 0, 0), Vector3.ONE * 1e-3)
+	assert_float(pig.minecraft_yaw).is_equal_approx(45.0, 1e-3)
+	_world.process_clock += 0.05
+	assert_vector(pig.position).is_equal(Vector3(2, 0, 0))
+	# A physics frame reads its own clock, which the test steps by hand, as the world here is not the autoload's.
+	_world.physics_clock += 0.0125
+	await get_tree().physics_frame
+	assert_bool(Engine.is_in_physics_frame()).is_true()
+	assert_vector(pig.position).is_equal_approx(Vector3(0.5, 0, 0), Vector3.ONE * 1e-4)
+	await get_tree().process_frame
+
+
+func test_a_jump_past_eight_blocks_snaps() -> void:
+	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3.ZERO))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	_take([_entry(1, Group.MOVE, _move(Vector3(0, 9, 0)))])
+	assert_vector(pig.position).is_equal(Vector3(0, 9, 0))
+
+
+func test_directions_and_minecraft_s_coordinates_follow_the_placement_for_each_facing() -> void:
+	# The example's origin block is (10, -60, -5).
+	_feed("world")
+	# By the Owner's facing at the start: south, west, north, east. The game's -Z is that facing and its +X the Owner's
+	# right. Minecraft's yaw 0 looks south, +Z, and 90 looks west, -X.
+	var south: Array[Vector3] = [Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)]
+	var west: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1)]
+	# The game's (1, 2, -3): one block right of the origin and three ahead.
+	var in_minecraft: Array[Vector3] = [Vector3(9, -58, -2), Vector3(7, -58, -6), Vector3(11, -58, -8),
+			Vector3(13, -58, -4)]
+	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3(1, 2, -3), Vector3.ZERO,
+			Vector3(0, 0, 90)))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	for turns in 4:
+		_world.turns = turns
+		assert_vector(pig.look_direction).is_equal_approx(south[turns], Vector3.ONE * 1e-6)
+		assert_vector(pig.head_direction).is_equal_approx(west[turns], Vector3.ONE * 1e-6)
+		assert_vector(pig.minecraft_position).is_equal(in_minecraft[turns])
+	_take([_entry(1, Group.MOVE, _move(Vector3.ZERO, Vector3.ZERO, Vector3(0, -90, 0)))])
+	# Both clocks, as a test may run inside either kind of frame.
+	_world.process_clock += 0.05
+	_world.physics_clock += 0.05
+	assert_vector(pig.look_direction).is_equal_approx(Vector3.UP, Vector3.ONE * 1e-6)
+
+
+func test_entities_near_a_point_filter_by_radius_and_type() -> void:
+	_take_strings()
+	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3.ZERO)),
+			_entry(2, Group.SPAWN | Group.MOVE, _spawn(2, Kind.LIVING, PIG) + _move(Vector3(5, 0, 0))),
+			_entry(3, Group.SPAWN | Group.MOVE, _spawn(3, Kind.LIVING, COW) + _move(Vector3(0, 1, 1)))])
+	var pigs := [Minecraft.get_entity(_uuid(1)), Minecraft.get_entity(_uuid(2))]
+	var cow := Minecraft.get_entity(_uuid(3))
+	assert_array(Minecraft.get_entities_near(Vector3.ZERO, 2)).contains_exactly_in_any_order([pigs[0], cow])
+	assert_array(Minecraft.get_entities_near(Vector3.ZERO, 2, &"minecraft:pig")).is_equal([pigs[0]])
+	assert_array(Minecraft.get_entities_near(Vector3(1, 0, 0), 4, &"minecraft:pig")).contains_exactly_in_any_order(pigs)
+
+
 ## Hands the world the example [param name], answering [param request] when it is an ANSWER.
 func _feed(name: String, request := -1) -> void:
 	var message := GameProtocol.decode(_examples[name])
 	if request >= 0:
 		message[&"request"] = request
 	_world.take(message)
+
+
+## Hands the world STRINGS of [constant TEXTS].
+func _take_strings() -> void:
+	var bytes := PackedByteArray([0, 0, 0, 0, GameProtocol.MessageType.STRINGS, 1, 0, 0, 0, TEXTS.size(), 0, 0, 0])
+	for text in TEXTS:
+		bytes.append_array(_text(text))
+	bytes.encode_u32(0, bytes.size() - 4)
+	_world.take(GameProtocol.decode(bytes))
+
+
+## Hands the world an ENTITIES message of [param entries], checked by the game's decoder first.
+func _take(entries: Array[PackedByteArray]) -> void:
+	var bytes := PackedByteArray([0, 0, 0, 0, GameProtocol.MessageType.ENTITIES, entries.size(), 0, 0, 0])
+	for entry in entries:
+		bytes.append_array(entry)
+	bytes.encode_u32(0, bytes.size() - 4)
+	var message := GameProtocol.decode(bytes)
+	assert_dict(message).is_not_empty()
+	_world.take(message)
+
+
+func _entry(id: int, mask: int, groups: PackedByteArray) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(8)
+	bytes.encode_s32(0, id)
+	bytes.encode_u32(4, mask)
+	return bytes + groups
+
+
+## A uuid whose last byte is [param tail], all others 0.
+func _uuid(tail: int) -> String:
+	return "00000000-0000-0000-0000-0000000000%02x" % tail
+
+
+func _spawn(tail: int, kind: int, type_index: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(GameProtocol.SPAWN_BYTES)
+	bytes[15] = tail
+	bytes[16] = kind
+	bytes.encode_u32(18, type_index)
+	return bytes
+
+
+## MOVE's values: [param angles] is yaw, pitch and head yaw.
+func _move(position: Vector3, velocity := Vector3.ZERO, angles := Vector3.ZERO) -> PackedByteArray:
+	return PackedFloat32Array([position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, angles.x, angles.y,
+			angles.z]).to_byte_array()
+
+
+func _state(flags: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(GameProtocol.STATE_BYTES)
+	bytes.encode_u16(0, flags)
+	return bytes
+
+
+func _living(health: float, absorption: float) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(GameProtocol.LIVING_BYTES)
+	bytes.encode_float(0, health)
+	bytes.encode_float(4, 20)
+	bytes.encode_float(8, absorption)
+	return bytes
+
+
+func _text(text: String) -> PackedByteArray:
+	var utf8 := text.to_utf8_buffer()
+	var bytes := PackedByteArray([0, 0])
+	bytes.encode_u16(0, utf8.size())
+	return bytes + utf8
 
 
 ## Keeps what the world sends instead of sending it.

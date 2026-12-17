@@ -63,8 +63,14 @@ func _on_message(message: Dictionary) -> void:
 				_tracker = SceneTracker.new(get_tree(), _connection, self)
 				_blocks = GameBlocks.new(_connection)
 				add_child(_blocks)
-				Minecraft._world = MinecraftWorld.new(_connection, _blocks)
-		GameProtocol.MessageType.STRINGS, GameProtocol.MessageType.WORLD, GameProtocol.MessageType.ANSWER:
+				var world := MinecraftWorld.new(_connection, _blocks)
+				Minecraft._world = world
+				# After the link's poll, so a frame's clock and signals come once its messages are in. Signals, not this
+				# node's _process, so they run on while the game pauses its own tree.
+				get_tree().process_frame.connect(world.step)
+				get_tree().physics_frame.connect(world.step_physics)
+		GameProtocol.MessageType.STRINGS, GameProtocol.MessageType.WORLD, GameProtocol.MessageType.ENTITIES, \
+				GameProtocol.MessageType.ANSWER:
 			if Minecraft._world != null:
 				Minecraft._world.take(message)
 				_has_values = _has_values or message[&"type"] == GameProtocol.MessageType.WORLD

@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.EntityStates;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.game.Queries;
@@ -22,8 +23,9 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * One running game's reading of the world (ADR 0007). Each client tick it answers the block, biome and light queries the game asked
- * since the last one, then sends the world's values in WORLD, which closes the tick. A text goes out in STRINGS before the first
- * message that names it. One for each live game, in that game's placement. Main thread only.
+ * since the last one, sends in ENTITIES what changed of the entities the client tracks, then sends the world's values in WORLD, which
+ * closes the tick. A text goes out in STRINGS before the first message that names it. One for each live game, in that game's
+ * placement. Main thread only.
  */
 final class GameWorld implements Queries.Reader {
 
@@ -34,16 +36,20 @@ final class GameWorld implements Queries.Reader {
     /** The placement's origin block, so the game can work out Minecraft's own coordinates. */
     private final int[] origin = new int[3];
     private final StringTable strings = new StringTable();
+    private final EntityStates entities;
+    private final GameEntities reader = new GameEntities(strings);
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
     /** The level the queries read, held only while the tick answers them. */
     private @Nullable ClientLevel level;
     /** Reused every tick, so a tick allocates nothing once they have grown. A send copies them. */
     private ByteBuffer answers = ByteBuffer.allocate(256);
     private ByteBuffer worldMessage = ByteBuffer.allocate(0);
+    private ByteBuffer entityMessages = ByteBuffer.allocate(256);
 
     GameWorld(GameLink.Game game, Placement placement) {
         this.game = game;
         this.placement = placement;
+        entities = new EntityStates(placement);
         double[] corner = new double[3];
         placement.toWorld(corner);
         for (int i = 0; i < 3; i++) {
@@ -52,7 +58,8 @@ final class GameWorld implements Queries.Reader {
     }
 
     void tick(ClientLevel level) {
-        // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the queries wait, and the next WORLD comes.
+        // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the queries wait, the next scan compares
+        // with what was last sent, and the next WORLD comes.
         if (game.backlogged()) {
             return;
         }
@@ -60,9 +67,13 @@ final class GameWorld implements Queries.Reader {
         answers = game.queries().answer(this, placement, answers.clear());
         this.level = null;
         int dimension = strings.index(level.dimension(), GameWorld::keyText);
-        // Before the answers and WORLD, which name the new texts.
+        entityMessages = entities.scan(reader.start(level), entityMessages.clear());
+        // Before the entities, the answers and WORLD, which name the new texts.
         if (strings.hasUnsent()) {
             game.send(strings.takeUnsent());
+        }
+        if (entityMessages.position() > 0) {
+            game.send(entityMessages.flip());
         }
         if (answers.position() > 0) {
             game.send(answers.flip());
