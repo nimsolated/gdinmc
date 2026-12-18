@@ -1,64 +1,93 @@
 class_name MinecraftEntity
 extends RefCounted
 
-## A Minecraft Entity, an entity of the Minecraft world that the Owner's client tracks, as the game reads it (ADR 0007).
-## [Minecraft] gives one handle per entity for the whole Play, also after the entity leaves and comes back, so a handle
-## can be kept and compared. The game only reads. Every property is read-only, and a write changes nothing.
-## [br][br]
-## Positions, velocities and directions are in the game's space, one unit per block, and move smoothly across each
-## tick. The game sees each value one tick late. Other values keep Minecraft's units.
+## A player, mob, dropped item, boat or any other entity in the Minecraft world, as your game reads it.
+##
+## Get one from [Minecraft], for example with [method Minecraft.get_entities_near] or the
+## [member Minecraft.entity_entered] signal. Don't make one with [code]new()[/code], since it would read nothing.
+##
+## There is one [MinecraftEntity] object for each Minecraft entity during a Play, so you can keep it in a variable and
+## compare it with [code]==[/code]. When the entity leaves, the object stays and [member is_present] turns false. When
+## the entity comes back, the same object reads it again.
+##
+## Living entities are [MinecraftLivingEntity], players are [MinecraftPlayer] and dropped items are
+## [MinecraftItemEntity]. Use [code]is[/code] or [code]as[/code] to read their extra values. Other entities, such as
+## boats, minecarts, arrows and experience orbs, are plain [MinecraftEntity] objects.
+##
+## Every property is read-only, and setting one changes nothing. Positions, velocities and directions are in the game's
+## space, as [Minecraft] explains, and glide smoothly between Minecraft's ticks, so you can read them every frame. Your
+## game sees each value about one tick, 0.05 seconds, after Minecraft does.
+## [codeblock]
+## # Connected to a Timer's timeout signal, so the search does not run every frame.
+## func _on_search_timer_timeout() -> void:
+## 	var zombies := Minecraft.get_entities_near(global_position, 8.0, &"minecraft:zombie")
+## 	if not zombies.is_empty():
+## 		look_at(zombies[0].position)
+## [/codeblock]
 
-## Emitted when a living entity's health and absorption drop between two ticks, with the drop.
+## Emitted when a living entity loses health or absorption between two ticks, with how much it lost, in half hearts.
+## Only a [MinecraftLivingEntity] emits it.
+##
+## Connect a method of a node, such as [code]zombie.hurt.connect(_on_zombie_hurt)[/code]. Don't connect a lambda or a
+## [method Callable.bind] that holds the entity itself: the entity would then hold itself and never be freed. To know
+## which entity it was, bind its [member uuid] and find it with [method Minecraft.get_entity].
 signal hurt(amount: float)
-## Emitted once, when a living entity dies.
+## Emitted once, when a living entity dies. Only a [MinecraftLivingEntity] emits it. Connect it as [signal hurt] says.
 signal died
 
 const _GameProtocol := preload("../game/game_protocol.gd")
-## Minecraft's client tick, across which the values glide.
+# Minecraft's client tick, across which the values glide.
 const _TICK_SECONDS := 0.05
-## A longer jump, as a teleport, snaps rather than glides.
+# A longer jump, as a teleport, snaps rather than glides.
 const _TELEPORT_BLOCKS := 8.0
-## The meta that leads a body in the game back to its entity's handle.
+# The meta that leads a body in the game back to its entity's handle.
 const _BODY_META := &"_minecraft_entity"
-## By the placement's quarter turns, the cos and sin of the game's turn from Minecraft's axes, as in Placement.java.
+# By the placement's quarter turns, the cos and sin of the game's turn from Minecraft's axes, as in Placement.java.
 const _COS := [-1, 0, 1, 0]
 const _SIN := [0, 1, 0, -1]
 
-## The entity's uuid, as its 36-character text.
+## The entity's UUID as 36 characters, such as [code]"3f1c2a9e-8b7d-4e6f-9a0b-1c2d3e4f5a6b"[/code]. It stays the same
+## for as long as the entity exists in the world, also from one Play to the next, so you can keep it to find the entity
+## again with [method Minecraft.get_entity].
 var uuid: String:
 	get: return _uuid
-## The entity's type, such as [code]&"minecraft:pig"[/code].
+## The entity's type, such as [code]&"minecraft:pig"[/code], [code]&"minecraft:player"[/code] or
+## [code]&"minecraft:item"[/code].
 var type_id: StringName:
 	get: return _type_id
-## The name Minecraft shows for the entity, which is its custom name or else its type's name.
+## The name Minecraft shows for the entity: its custom name if it has one, otherwise its type's name, such as
+## [code]"Pig"[/code]. A player's is their player name.
 var name: String:
 	get: return _name
-## The name a name tag or a command gave the entity, or null when it has none.
+## The name a name tag or a command gave the entity, as a [String], or null when it has none.
 var custom_name: Variant:
 	get: return _custom_name
-## Where the entity stands, at the bottom centre of its hitbox.
+## Where the entity stands, in the game's space: the centre of the bottom of its hitbox.
 var position: Vector3:
 	get: return _position_from.lerp(_position_to, _progress())
-## How fast the entity moves, in units a second.
+## How fast and which way the entity moves, in blocks per second, in the game's space.
 var velocity: Vector3:
 	get: return _velocity_from.lerp(_velocity_to, _progress())
-## Where the entity looks, as a unit vector.
+## Where the entity faces, as a unit vector in the game's space, tilted up or down by its pitch.
 var look_direction: Vector3:
 	get:
 		var angles := _angles(_progress())
 		return _direction(angles.x, angles.y)
-## Where the entity's head faces, as a unit vector.
+## Where the entity's head faces, as a unit vector in the game's space. It can point another way than
+## [member look_direction] while a mob turns its head.
 var head_direction: Vector3:
 	get:
 		var angles := _angles(_progress())
 		return _direction(angles.z, angles.y)
-## The hitbox's width, height and width.
+## The size of the entity's hitbox in blocks: [code]x[/code] and [code]z[/code] are its width, and [code]y[/code] is
+## its height.
 var hitbox_size: Vector3:
 	get: return _hitbox_size
-## Whether the entity stands on something.
+## Whether the entity stands on something solid.
 var on_ground: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.ON_GROUND) != 0
-## The entity's pose, such as [code]&"standing"[/code], [code]&"crouching"[/code] or [code]&"sleeping"[/code].
+## The entity's pose, such as [code]&"standing"[/code], [code]&"crouching"[/code], [code]&"swimming"[/code],
+## [code]&"sleeping"[/code] or [code]&"dying"[/code].
 var pose: StringName:
 	get: return _pose
 ## Whether the entity sprints.
@@ -67,10 +96,10 @@ var sprinting: bool:
 ## Whether the entity is invisible.
 var invisible: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.INVISIBLE) != 0
-## Whether the entity glows.
+## Whether the entity glows through walls, as with the Glowing effect or a spectral arrow.
 var glowing: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.GLOWING) != 0
-## Whether the entity burns.
+## Whether the entity is on fire.
 var burning: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.BURNING) != 0
 ## Whether the entity freezes in powder snow.
@@ -82,13 +111,13 @@ var in_water: bool:
 ## Whether the entity is in lava.
 var in_lava: bool:
 	get: return (_flags & _GameProtocol.EntityFlag.IN_LAVA) != 0
-## The entity's air in ticks, which drops while it is under water.
+## The entity's air in ticks. Most entities have 300 when full, and it drops while their head is under water.
 var air: int:
 	get: return _air
-## What the entity rides, or null.
+## The entity this one rides, such as a boat, a minecart or a horse, or null.
 var vehicle: MinecraftEntity:
 	get: return _tracked(_vehicle)
-## What rides the entity. A new array each time.
+## The entities that ride this one. Gives a new array each time you read it.
 var passengers: Array[MinecraftEntity]:
 	get:
 		var riders: Array[MinecraftEntity] = []
@@ -97,24 +126,32 @@ var passengers: Array[MinecraftEntity]:
 			if rider != null:
 				riders.append(rider)
 		return riders
-## What holds the entity's lead, or null.
+## The entity that holds this one's lead, or null. A lead tied to a fence gives the knot, which is an entity too.
 var leash_holder: MinecraftEntity:
 	get: return _tracked(_leash_holder)
-## Whether the Owner's client tracks the entity now. A handle stays the same object while the entity is away, and
-## turns present again when it comes back.
+## Whether your Minecraft client knows about this entity now. It turns false when the entity dies, despawns or goes too
+## far away, and true again when it comes back. The object stays the same all along.
 var is_present: bool:
 	get: return _present
-## Where the entity stands in Minecraft's own coordinates.
+## Where the entity stands in Minecraft's own coordinates, the ones the F3 screen shows.
 var minecraft_position: Vector3:
 	get: return _to_minecraft(position)
-## Minecraft's own yaw of the entity, in degrees: 0 faces south and 90 west.
+## Which way the entity faces, as Minecraft's own yaw in degrees: 0 faces south, 90 west, 180 or -180 north, and -90
+## east.
 var minecraft_yaw: float:
 	get: return _angles(_progress()).x
-## The entity's body in the game, a box of its hitbox on layer 32, or null. A living entity, a boat or a minecart has
-## an [AnimatableBody3D], and any other entity an [Area3D], which a ray or shape cast meets only with
-## [code]collide_with_areas[/code] on. It is there while the entity is near the game's moving bodies, rays, shape casts
-## and paths, where Minecraft's blocks are solid too. The Owner's is the body the Owner always has in the game. A hit on
-## it leads back here through [method Minecraft.get_entity_from].
+## The entity's body in your game's physics, or null. It is a box the size of the entity's hitbox, on collision layer
+## 32 with Minecraft's blocks.
+##
+## A living entity, a boat or a minecart has a solid [AnimatableBody3D], so your bodies rest on it and bump into it as
+## they do on blocks. Any other entity, such as a dropped item or an arrow, has an [Area3D] that nothing collides with.
+## A ray or shape cast meets that area only with [code]collide_with_areas[/code] on, and an [Area3D] of yours notices
+## it only with layer 32 in its collision mask.
+##
+## The body exists only while the entity is near your game's physics bodies, rays, shape casts and
+## [method Minecraft.need_blocks_along] paths, where Minecraft's blocks are solid too. A player in spectator mode and an
+## entity with no size never get one. For the Owner, it is the Owner's own body in your game.
+## [method Minecraft.get_entity_from] leads from a body back to its entity.
 var body: CollisionObject3D:
 	# The game's nodes go when it stops, while a script may still hold the handle.
 	get: return _body if is_instance_valid(_body) else null
@@ -133,11 +170,11 @@ var _vehicle := -1
 var _leash_holder := -1
 var _passengers := PackedInt32Array()
 var _dead := false
-## SPAWN's body class, and the body the game gives the entity now.
+# SPAWN's body class, and the body the game gives the entity now.
 var _body_class := 0
 var _body: CollisionObject3D
-## The place, velocity and angles (yaw, pitch and head yaw in degrees) the entity glides from and to across a tick, and
-## when the last MOVE came on each of the world's clocks. Nothing runs per frame: a getter works out where it is.
+# The place, velocity and angles (yaw, pitch and head yaw in degrees) the entity glides from and to across a tick, and
+# when the last MOVE came on each of the world's clocks. Nothing runs per frame: a getter works out where it is.
 var _moved := false
 var _position_from := Vector3.ZERO
 var _position_to := Vector3.ZERO
@@ -149,23 +186,29 @@ var _process_arrival := 0.0
 var _physics_arrival := 0.0
 
 
-## The entity's whole saved data, as the server saves it, a tick or two later, so call it with [code]await[/code]. Gives
-## a Dictionary with text keys, such as [code]data["Health"][/code]. Whole numbers come as int and decimals as float,
-## texts as String, lists as Array and compounds as Dictionary, and byte, int and long arrays as PackedByteArray,
-## PackedInt32Array and PackedInt64Array, such as the 4 ints of [code]data["UUID"][/code].
-## [br][br]
-## Null without GDinMC on the server or with its [code]serverValues[/code] config off, for another player unless its
-## [code]readOtherPlayers[/code] config is on, past 4 requests a second or 8 at once from all of the Owner's games, past
-## 512 KiB of saved data or a tree too big or deeper than 64 levels for the game, when the server does not answer within
-## 5 seconds, while the entity is not present, and when the game stops first. Outside Minecraft it gives null in the
-## same frame.
+## Asks the server for the entity's saved data: what Minecraft saves for it, such as its health, its position and what
+## it carries. The answer takes a tick or two, so call it with [code]await[/code]. It gives a Dictionary with [String]
+## keys, such as [code]data["Health"][/code]. Whole numbers come as [int], decimals as [float], text as [String], lists
+## as [Array] and compounds as [Dictionary]. Byte, int and long arrays come as [PackedByteArray], [PackedInt32Array] and
+## [PackedInt64Array], such as the 4 ints of [code]data["UUID"][/code].
+##
+## It gives null when the server does not run GDinMC or its [code]serverValues[/code] setting is off, and for another
+## player unless the server's [code]readOtherPlayers[/code] setting is on. It also gives null past 4 requests a second
+## or 8 at once from all your games, and when the saved data is over 512 KiB, too big for the game or nested more than
+## 64 levels deep. It gives null too when the server does not answer within 5 seconds, while the entity is not present,
+## and when the game stops first. Outside Minecraft it gives null at once.
+## [codeblock]
+## var data: Variant = await zombie.get_saved_data()
+## if data != null:
+## 	print("The zombie has ", data["Health"], " health.")
+## [/codeblock]
 func get_saved_data() -> Variant:
 	if Minecraft._world == null or not _present:
 		return null
 	return await Minecraft._world.ask_saved_data(_id)
 
 
-## Comes into the world under [param id], new or back. Its first MOVE snaps, and its first health starts afresh.
+# Comes into the world under [param id], new or back. Its first MOVE snaps, and its first health starts afresh.
 func _enter(id: int, entity_uuid: String, entity_type: StringName) -> void:
 	_id = id
 	_uuid = entity_uuid
@@ -174,8 +217,8 @@ func _enter(id: int, entity_uuid: String, entity_type: StringName) -> void:
 	_moved = false
 
 
-## Glides from where the getters put it now to the MOVE at [param at] across one tick, or snaps to it at first and
-## after a jump past _TELEPORT_BLOCKS. The world calls it for every moving entity each tick, at the process frame.
+# Glides from where the getters put it now to the MOVE at [param at] across one tick, or snaps to it at first and
+# after a jump past _TELEPORT_BLOCKS. The world calls it for every moving entity each tick, at the process frame.
 func _move(bytes: PackedByteArray, at: int, process_now: float, physics_now: float) -> void:
 	var to_position := Vector3(bytes.decode_float(at), bytes.decode_float(at + 4), bytes.decode_float(at + 8))
 	var to_velocity := Vector3(bytes.decode_float(at + 12), bytes.decode_float(at + 16), bytes.decode_float(at + 20))
@@ -202,7 +245,7 @@ func _move(bytes: PackedByteArray, at: int, process_now: float, physics_now: flo
 	_physics_arrival = physics_now
 
 
-## Takes STATE's values, and tells whether the entity has just died.
+# Takes STATE's values, and tells whether the entity has just died.
 func _set_state(entity_flags: int, entity_pose: StringName, size: Vector3, entity_air: int) -> bool:
 	_flags = entity_flags
 	_pose = entity_pose
@@ -225,7 +268,7 @@ func _set_name(shown: String, custom: Variant) -> void:
 	_custom_name = custom
 
 
-## How far the values are from their start to their target, from 0 to 1, on the clock of the frame that asks.
+# How far the values are from their start to their target, from 0 to 1, on the clock of the frame that asks.
 func _progress() -> float:
 	var world := Minecraft._world
 	if world == null:
@@ -235,7 +278,7 @@ func _progress() -> float:
 	return clampf(since / _TICK_SECONDS, 0.0, 1.0)
 
 
-## Yaw, pitch and head yaw at [param t] of the way, each the short way round.
+# Yaw, pitch and head yaw at [param t] of the way, each the short way round.
 func _angles(t: float) -> Vector3:
 	if t >= 1.0:
 		return _angles_to
@@ -247,7 +290,7 @@ static func _angle(from: float, to: float, t: float) -> float:
 	return rad_to_deg(lerp_angle(deg_to_rad(from), deg_to_rad(to), t))
 
 
-## Minecraft's look vector for [param yaw] and [param pitch], in degrees, turned into the game's space.
+# Minecraft's look vector for [param yaw] and [param pitch], in degrees, turned into the game's space.
 static func _direction(yaw: float, pitch: float) -> Vector3:
 	var y := deg_to_rad(yaw)
 	var p := deg_to_rad(pitch)
@@ -260,7 +303,7 @@ static func _direction(yaw: float, pitch: float) -> Vector3:
 	return Vector3(c * x - s * z, -sin(p), s * x + c * z)
 
 
-## Minecraft's own coordinates of [param point] in the game's space, through the placement Minecraft sent.
+# Minecraft's own coordinates of [param point] in the game's space, through the placement Minecraft sent.
 static func _to_minecraft(point: Vector3) -> Vector3:
 	var world := Minecraft._world
 	if world == null:
@@ -275,7 +318,7 @@ static func _to_minecraft(point: Vector3) -> Vector3:
 	return Vector3(x, world.corner.y + from_corner.y, z)
 
 
-## The tracked entity with network id [param id], or null.
+# The tracked entity with network id [param id], or null.
 static func _tracked(id: int) -> MinecraftEntity:
 	var world := Minecraft._world
 	if world == null or id < 0:

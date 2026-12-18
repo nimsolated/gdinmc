@@ -4,72 +4,110 @@
 class_name Minecraft
 extends Object
 
-## The game's way into the Minecraft world it runs in (ADR 0007). It finds the Minecraft Entities the Owner's client
-## tracks, each as a handle such as [MinecraftPlayer], and it reads the world's values. The game only reads, and nothing
-## here changes Minecraft. Every member is static, as in [code]Minecraft.get_owner()[/code].
-## [br][br]
-## It reads Minecraft only in a game that GDinMC's editor runs in Minecraft. Anywhere else, such as in the editor, in a
-## game run from plain Godot or in an exported game, a function that gives an object gives null, a function that gives
-## a list gives a new empty one, the world's values are 0 or empty, and the signals never fire. Nothing logs an error.
+## Reads the Minecraft world your game runs in: its players, mobs and other entities, the time, the weather and the
+## blocks.
+##
+## [Minecraft] works while GDinMC runs your game inside Minecraft, after you press Play in the Godot editor that GDinMC
+## shows there. Check with [method is_in_minecraft]. Anywhere else, such as in plain Godot, in the editor or in an
+## exported game, the functions give false, null, 0 or an empty value, and the signals never fire. Nothing logs an
+## error, so the same script runs in both places.
+##
+## Your game can only read Minecraft, and nothing here changes the world. Every member is static, so you never make a
+## [Minecraft] object. Call the functions on the class, as in [code]Minecraft.get_owner()[/code].
+##
+## [b]Entities.[/b] Each player, mob, dropped item, boat or other entity that your Minecraft client knows about is a
+## [MinecraftEntity]. Those are the entities near enough for Minecraft to show them to you. Living entities are
+## [MinecraftLivingEntity], players are [MinecraftPlayer] and dropped items are [MinecraftItemEntity]. Find them with
+## [method get_entities], [method get_entities_near], [method get_entity] and [method get_entity_from], or hear of
+## them through [member entity_entered].
+##
+## [b]The Owner[/b] is the player whose Minecraft runs your game, which is usually you. [method get_owner] gives the
+## Owner as a [MinecraftPlayer].
+##
+## [b]The game's space.[/b] Every position and direction is in your game's space. One unit is one block. (0, 0, 0) is
+## the centre of the Editor Monitor's panel where it floated when you pressed Play, at your eye height. +Y is up, and -Z
+## points from you toward the panel, rounded to the nearest quarter turn.
+## [member MinecraftEntity.minecraft_position] gives Minecraft's own coordinates.
+## [codeblock]
+## func _ready() -> void:
+## 	Minecraft.entity_entered.connect(_on_entity_entered)
+##
+##
+## func _on_entity_entered(entity: MinecraftEntity) -> void:
+## 	var player := entity as MinecraftPlayer
+## 	if player != null and not player.is_owner:
+## 		print(player.player_name, " came near.")
+##
+##
+## # Shows this node only while the Owner stands within 4 blocks of it.
+## func _physics_process(_delta: float) -> void:
+## 	var me := Minecraft.get_owner()
+## 	visible = me != null and me.position.distance_to(global_position) < 4.0
+## [/codeblock]
 
 const _GameProtocol := preload("../game/game_protocol.gd")
 const _MinecraftWorld := preload("../game/minecraft_world.gd")
 
 
-## Where the two signals live. A Signal holds its object weakly, so a static var holds this one.
+# Where the two signals live. A Signal holds its object weakly, so a static var holds this one.
 class _Signals:
 	signal entity_entered(entity: MinecraftEntity)
 	signal entity_exited(entity: MinecraftEntity)
 
 
-## Set by GDinMC's game autoload once Minecraft welcomed the game, and null everywhere else.
+# Set by GDinMC's game autoload once Minecraft welcomed the game, and null everywhere else.
 static var _world: _MinecraftWorld
 static var _signals := _Signals.new()
 
-## Emitted with an entity's handle each time the Owner's client starts tracking it, also for the entities there when
-## the game starts and for an entity that comes back. It comes on the frame after the entity's tick, so a script that
-## connects in [code]_ready[/code] also hears of the entities there at the start.
+## Emitted with a [MinecraftEntity] when your Minecraft client starts to know about it: it spawned near you, or you
+## came near it. It is also emitted for each entity already there when the game starts, and again when an entity that
+## left comes back. It comes one frame after Minecraft's tick, so a script that connects in [code]_ready()[/code] still
+## hears about the entities there at the start.
 static var entity_entered: Signal = _signals.entity_entered
-## Emitted with an entity's handle when the Owner's client stops tracking it. The handle keeps
-## [member MinecraftEntity.is_present] false until the entity comes back.
+## Emitted with a [MinecraftEntity] when your Minecraft client stops knowing about it: it died, despawned or went too
+## far away. The object stays the same, and its [member MinecraftEntity.is_present] is false until the entity comes
+## back.
 static var entity_exited: Signal = _signals.entity_exited
 
 
-## Whether GDinMC's editor runs this game in Minecraft and Minecraft has welcomed it.
+## Whether GDinMC runs this game inside Minecraft right now. False in plain Godot, in the editor and in an exported
+## game.
 static func is_in_minecraft() -> bool:
 	return _world != null
 
 
-## Whether GDinMC runs on the server too, with its [code]serverValues[/code] config on, so the server sends the values
-## only it knows: effects, every attribute and a mob's target, and other players' hunger, saturation, XP, selected slot,
-## inventory and effects when its [code]readOtherPlayers[/code] config is on too. Without it those are null.
+## Whether the Minecraft server runs GDinMC too, with its [code]serverValues[/code] setting on. Only then does your game
+## get the values that only the server knows: the effects and the full attributes of every living entity, and a mob's
+## target. Another player's hunger, saturation, XP, selected slot, inventory and effects also need the server's
+## [code]readOtherPlayers[/code] setting, which is off by default. In singleplayer your own Minecraft is the server, so
+## this is true unless you turn [code]serverValues[/code] off.
 static func has_server_values() -> bool:
 	return _world != null and (_world.flags & _GameProtocol.WorldFlag.SERVER_VALUES) != 0
 
 
-## The Owner, the player whose Minecraft runs this game.
+## The Owner: the player whose Minecraft runs this game, usually you. Null outside Minecraft.
 static func get_owner() -> MinecraftPlayer:
 	return _world.owner if _world != null else null
 
 
-## Every player the Owner's client tracks, the Owner included. The array is read-only, and the same one until a player
-## comes or goes.
+## Every player your Minecraft client knows about, the Owner included. The array is read-only and stays the same array
+## until a player comes or goes, so call [method Array.duplicate] before you change it.
 static func get_players() -> Array[MinecraftPlayer]:
 	if _world == null:
 		return []
 	return _world.players()
 
 
-## Every entity the Owner's client tracks, players included. The array is read-only, and the same one until an entity
-## comes or goes.
+## Every entity your Minecraft client knows about, players included. The array is read-only and stays the same array
+## until an entity comes or goes, so call [method Array.duplicate] before you change it.
 static func get_entities() -> Array[MinecraftEntity]:
 	if _world == null:
 		return []
 	return _world.entities()
 
 
-## The tracked entities within [param radius] of [param point] in the game's world. With a [param type_id] such as
-## [code]&"minecraft:pig"[/code], only entities of that type.
+## The entities within [param radius] blocks of [param point], a point in the game's space. With a [param type_id]
+## such as [code]&"minecraft:zombie"[/code], only entities of that type. Gives a new array each call.
 static func get_entities_near(point: Vector3, radius: float, type_id: StringName = &"") -> Array[MinecraftEntity]:
 	var near: Array[MinecraftEntity] = []
 	if _world == null:
@@ -81,14 +119,15 @@ static func get_entities_near(point: Vector3, radius: float, type_id: StringName
 	return near
 
 
-## The handle of the entity with this [param uuid], in its 36-character text, also while the entity is gone. Null for an
-## entity this game never saw.
+## The entity with this [param uuid], written as 36 characters in either letter case. It also finds an entity that has
+## left, whose [member MinecraftEntity.is_present] is false. Null for an entity this game has never seen.
 static func get_entity(uuid: String) -> MinecraftEntity:
 	return _world._by_uuid.get(uuid.to_lower()) if _world != null else null
 
 
-## The handle of the entity whose body is [param collider], such as what a ray hit, and the Owner's for the Owner's
-## body. Null for anything else, such as a block or the game's own nodes.
+## The entity whose body is [param collider], such as what a [RayCast3D] or a [ShapeCast3D] hit. For the Owner's body
+## it gives the Owner. Null for anything else, such as a block or one of your own nodes. See
+## [member MinecraftEntity.body].
 static func get_entity_from(collider: Object) -> MinecraftEntity:
 	# has_meta first, since get_meta logs an error for a missing key when its default is null.
 	if _world == null or not is_instance_valid(collider) or not collider.has_meta(MinecraftEntity._BODY_META):
@@ -96,62 +135,74 @@ static func get_entity_from(collider: Object) -> MinecraftEntity:
 	return collider.get_meta(MinecraftEntity._BODY_META) as MinecraftEntity
 
 
-## The time of day in ticks, from 0 to 23999. 0 is sunrise and 6000 noon.
+## The time of day in ticks, from 0 to 23999. 0 is sunrise, 6000 noon, 12000 sunset and 18000 midnight. A whole day
+## lasts 24000 ticks, which is 20 minutes.
 static func get_time_of_day() -> int:
 	return _world.time_of_day if _world != null else 0
 
 
-## The day, counted from 0.
+## How many whole days have passed in the world, counted from 0.
 static func get_day() -> int:
 	return _world.day if _world != null else 0
 
 
-## How hard it rains, from 0 to 1.
+## How hard it rains, from 0 for clear weather to 1 for full rain. It changes slowly as the weather turns.
 static func get_rain() -> float:
 	return _world.rain if _world != null else 0.0
 
 
-## How hard it thunders, from 0 to 1.
+## How strong a thunderstorm is, from 0 to 1.
 static func get_thunder() -> float:
 	return _world.thunder if _world != null else 0.0
 
 
-## The Owner's dimension, such as [code]&"minecraft:overworld"[/code].
+## The Owner's dimension, such as [code]&"minecraft:overworld"[/code], [code]&"minecraft:the_nether"[/code] or
+## [code]&"minecraft:the_end"[/code].
 static func get_dimension() -> StringName:
 	return _world.dimension if _world != null else &""
 
 
-## The block at [param point] in the game's world, one tick later, so call it with [code]await[/code]. Gives
-## [code]{id, state}[/code]: the block's id, such as [code]&"minecraft:oak_stairs"[/code], and a Dictionary of its state's
-## properties, such as [code]{&"facing": &"east"}[/code]. Null where no chunk is loaded, above and below the world, and
-## when the game stops first.
+## Asks Minecraft for the block at [param point], a point in the game's space. The answer comes one tick later, so call
+## it with [code]await[/code]. It gives a Dictionary with [code]&"id"[/code], the block's id such as
+## [code]&"minecraft:oak_stairs"[/code], and [code]&"state"[/code], a Dictionary of its state such as
+## [code]{&"facing": &"east"}[/code]. It gives null where Minecraft has no chunk loaded, above or below the world, and
+## when the game stops before the answer comes.
+## [codeblock]
+## var block: Variant = await Minecraft.get_block(global_position + Vector3.DOWN)
+## if block != null and block[&"id"] == &"minecraft:grass_block":
+## 	print("I stand on grass.")
+## [/codeblock]
 static func get_block(point: Vector3) -> Variant:
 	if _world == null:
 		return null
 	return await _world.ask(_GameProtocol.QueryKind.BLOCK, point)
 
 
-## The id of the biome at [param point] in the game's world, such as [code]&"minecraft:plains"[/code], one tick later,
-## so call it with [code]await[/code]. Null where no chunk is loaded, above and below the world, and when the game
-## stops first.
+## Asks Minecraft for the id of the biome at [param point], a point in the game's space, such as
+## [code]&"minecraft:plains"[/code]. The answer comes one tick later, so call it with [code]await[/code]. It gives null
+## where Minecraft has no chunk loaded, above or below the world, and when the game stops before the answer comes.
 static func get_biome(point: Vector3) -> Variant:
 	if _world == null:
 		return null
 	return await _world.ask(_GameProtocol.QueryKind.BIOME, point)
 
 
-## The light at [param point] in the game's world, one tick later, so call it with [code]await[/code]. Gives
-## [code]{block, sky}[/code], block light and sky light from 0 to 15. Null where no chunk is loaded, above and below
-## the world, and when the game stops first.
+## Asks Minecraft for the light at [param point], a point in the game's space. The answer comes one tick later, so
+## call it with [code]await[/code]. It gives a Dictionary with [code]&"block"[/code], the light from torches, lava and
+## other blocks, and [code]&"sky"[/code], the light from the sky, each from 0 to 15. Sky light does not drop at night,
+## so use [method get_time_of_day] for that. It gives null where Minecraft has no chunk loaded, above or below the
+## world, and when the game stops before the answer comes.
 static func get_light(point: Vector3) -> Variant:
 	if _world == null:
 		return null
 	return await _world.ask(_GameProtocol.QueryKind.LIGHT, point)
 
 
-## Makes Minecraft's blocks solid along the path from [param from] to [param to] in the game's world, for a second after
-## the last call. They come a poll and a client tick after the first call, so a script calls this ahead of the
-## intersect_ray that needs them, and again while it does. Rays and shape casts get theirs without it.
+## Makes Minecraft's blocks solid in your game along the line from [param from] to [param to], both in the game's
+## space, until a second after your last call. Your physics bodies and your [RayCast3D], [ShapeCast3D] and
+## [SpringArm3D] nodes get solid blocks around them without this. Call it for a query GDinMC cannot see, such as
+## [method PhysicsDirectSpaceState3D.intersect_ray]. The blocks arrive a few frames after the first call, so call it
+## ahead of the query, and again each frame while you query.
 static func need_blocks_along(from: Vector3, to: Vector3) -> void:
 	if _world != null:
 		_world.blocks.need_path(from, to)
