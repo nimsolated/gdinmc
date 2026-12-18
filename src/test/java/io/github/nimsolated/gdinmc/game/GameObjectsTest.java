@@ -367,6 +367,33 @@ class GameObjectsTest {
     }
 
     @Test
+    void theNormalMatrixIsTheInverseTransposeEvenForATinyNode() {
+        float[] out = new float[9];
+        // Sheared, scaled and mirrored, columns (2, 0, 0), (1, 3, 0) and (0, 0, -0.5).
+        GameObjects.normalMatrix(new float[] {2, 0, 0, 1, 3, 0, 0, 0, -0.5f}, out);
+        assertArrayEquals(new float[] {0.5f, -1 / 6f, 0, 0, 1 / 3f, 0, 0, 0, -2}, out, 1e-6f);
+        GameObjects.normalMatrix(new float[] {1e-4f, 0, 0, 0, 1e-4f, 0, 0, 0, 1e-4f}, out);
+        assertArrayEquals(new float[] {1e4f, 0, 0, 0, 1e4f, 0, 0, 0, 1e4f}, out, 1e-1f);
+    }
+
+    @Test
+    void aFlatBasisTurnsNormalsByItsRotation() {
+        float[] out = new float[9];
+        // A node turned a quarter about +Y and scaled (2, 0, 3): its x and z keep their direction, and its lost y is up.
+        GameObjects.normalMatrix(new float[] {0, 0, -2, 0, 0, 0, 3, 0, 0}, out);
+        assertArrayEquals(new float[] {0, 0, -1, 0, 1, 0, 1, 0, 0}, out, 1e-6f);
+        // A node turned 45 degrees about +X under a parent scaled (1, 0, 1): its y and z are both along z, so its z is the one lost.
+        float half = (float) Math.sqrt(0.5);
+        GameObjects.normalMatrix(new float[] {1, 0, 0, 0, 0, half, 0, 0, half}, out);
+        assertArrayEquals(new float[] {1, 0, 0, 0, 0, 1, 0, -1, 0}, out, 1e-6f);
+        // Scaled to 0 on two axes or all three, the mesh draws as a line or a point.
+        GameObjects.normalMatrix(new float[] {0, 0, 0, 0, 5, 0, 0, 0, 0}, out);
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1}, out);
+        GameObjects.normalMatrix(new float[9], out);
+        assertArrayEquals(new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1}, out);
+    }
+
+    @Test
     void theInstanceTexelsHoldEachTransformAndColourWhereTheShaderReadsThem() {
         // 300 instances, so the last lie on the texture's second row. The basis has no symmetry, so a column read as a row shows.
         int count = 300;

@@ -140,6 +140,8 @@ public final class GameObjectRenderer {
     private static final FrustumIntersection FRUSTUM = new FrustumIntersection();
     private static final double[] BOX = new double[6];
     private static final float[] FLOATS = new float[16];
+    /** Exactly the 9 floats of NormalMat, since {@link Uniform#set(float[])} puts the whole array. */
+    private static final float[] NORMAL_FLOATS = new float[9];
     private static final double[] DIRECTION = new double[3];
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     /**
@@ -679,7 +681,9 @@ public final class GameObjectRenderer {
                     0f, FLOATS[9], FLOATS[10], FLOATS[11], 1f));
             modelMat.set(MODEL);
             modelMat.upload();
-            normalMat.set(MODEL.normal(NORMAL));
+            MODEL.get3x3(NORMAL).get(FLOATS);
+            GameObjects.normalMatrix(FLOATS, NORMAL_FLOATS);
+            normalMat.set(NORMAL_FLOATS);
             normalMat.upload();
             int light = objects.light(id);
             lightUv.set(light & 0xFFFF, light >>> 16);

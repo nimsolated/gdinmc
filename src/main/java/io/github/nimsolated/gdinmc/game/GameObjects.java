@@ -43,6 +43,16 @@ public final class GameObjects {
     /** The box of the unit quad every sprite draws, in the quad's own space. */
     private static final float[] UNIT_QUAD = {0, 0, 0, 1, 1, 0};
     private static final int[] NO_MATERIALS = {};
+    /**
+     * A basis whose volume is at most this share of its columns' lengths multiplied flattens space, for {@link #normalMatrix}.
+     * game_object.vsh keeps the same value for a MultiMesh instance's basis, since GLSL cannot read a Java constant.
+     */
+    private static final float FLAT_VOLUME = 1e-6f;
+    /**
+     * A column left with at most this share of its length once the columns before it are taken out spans nothing new. game_object.vsh
+     * keeps the same value.
+     */
+    private static final float FLAT_COLUMN = 1e-3f;
 
     private boolean[] live = new boolean[FIRST_CAPACITY];
     private boolean[] visible = new boolean[FIRST_CAPACITY];
@@ -471,6 +481,64 @@ public final class GameObjects {
         out[at] += x;
         out[at + 1] += y;
         out[at + 2] += z;
+    }
+
+    /**
+     * Fills {@code out} with the matrix that turns a mesh's normals as {@code basis} turns its points, both 3 columns of 3: the
+     * basis's inverse transpose. A basis that flattens space, as a node scaled to 0 on an axis does, has no inverse, so there it is
+     * the basis's rotation, which keeps the light finite. The rotation keeps the directions of the columns that still span something,
+     * at right angles to each other, and turns a lost axis at right angles to the other two. With at most one column left the mesh
+     * draws as a line or a point, and the rotation is the identity.
+     */
+    public static void normalMatrix(float[] basis, float[] out) {
+        // The inverse transpose's columns are b x c, c x a and a x b over the determinant.
+        cross(basis, 3, 6, out, 0);
+        cross(basis, 6, 0, out, 3);
+        cross(basis, 0, 3, out, 6);
+        float determinant = basis[0] * out[0] + basis[1] * out[1] + basis[2] * out[2];
+        // Measured against the columns' lengths, so a small node is not taken for a flat one.
+        if (Math.abs(determinant) > FLAT_VOLUME * columnLength(basis, 0, 0) * columnLength(basis, 0, 1) * columnLength(basis, 0, 2)) {
+            for (int i = 0; i < 9; i++) {
+                out[i] /= determinant;
+            }
+            return;
+        }
+        int lost = -1;
+        int left = 0;
+        for (int c = 0; c < 9; c += 3) {
+            float before = columnLength(basis, c, 0);
+            System.arraycopy(basis, c, out, c, 3);
+            for (int k = 0; k < c; k += 3) {
+                if (k != lost) {
+                    float along = out[c] * out[k] + out[c + 1] * out[k + 1] + out[c + 2] * out[k + 2];
+                    add(out, c, -along * out[k], -along * out[k + 1], -along * out[k + 2]);
+                }
+            }
+            float after = columnLength(out, c, 0);
+            if (after > FLAT_COLUMN * before) {
+                for (int i = c; i < c + 3; i++) {
+                    out[i] /= after;
+                }
+                left++;
+            } else {
+                lost = c;
+            }
+        }
+        if (left == 2) {
+            // The next column across the one after it, as x = y x z, y = z x x and z = x x y.
+            cross(out, (lost + 3) % 9, (lost + 6) % 9, out, lost);
+        } else if (left < 2) {
+            Arrays.fill(out, 0, 9, 0f);
+            out[0] = 1f;
+            out[4] = 1f;
+            out[8] = 1f;
+        }
+    }
+
+    private static void cross(float[] m, int a, int b, float[] out, int at) {
+        out[at] = m[a + 1] * m[b + 2] - m[a + 2] * m[b + 1];
+        out[at + 1] = m[a + 2] * m[b] - m[a] * m[b + 2];
+        out[at + 2] = m[a] * m[b + 1] - m[a + 1] * m[b];
     }
 
     /** Makes the id live, a new object at its first message. */
