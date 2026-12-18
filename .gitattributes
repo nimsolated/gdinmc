@@ -3,3 +3,5 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.png binary
 *.jar binary
+# Godot keeps the CR of a CRLF doc comment line, which breaks the paragraphs of the Bridge's class docs in the editor.
+*.gd text eol=lf

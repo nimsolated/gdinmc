@@ -1,31 +1,46 @@
 class_name MinecraftItem
 extends RefCounted
 
-## A stack of items in the Minecraft world, as the game reads it (ADR 0007). It holds what the stack held when the game
-## read it: a handle gives a new MinecraftItem when its stack changes. Every property is read-only, and a write changes
-## nothing.
+## A stack of items, such as the sword in a hand, a slot of a player's inventory or a stack lying on the ground.
+##
+## An empty hand or slot is null, never a [MinecraftItem] with a count of 0. A [MinecraftItem] holds the stack as it was
+## when your game read it, and never changes. When the stack changes, the entity gives a new [MinecraftItem]. Every
+## property is read-only.
+## [codeblock]
+## var me := Minecraft.get_owner()
+## if me != null and me.held_item != null and me.held_item.enchantments.has(&"minecraft:sharpness"):
+## 	print("The Owner holds a sharp ", me.held_item.name, ".")
+## [/codeblock]
 
-## The item's id, such as [code]&"minecraft:diamond_sword"[/code].
+## The item's id, such as [code]&"minecraft:diamond_sword"[/code] or [code]&"minecraft:stone"[/code].
 var id: StringName:
 	get: return _id
 ## How many items the stack holds.
 var count: int:
 	get: return _count
-## The name Minecraft shows for the stack.
+## The name Minecraft shows for the stack, such as [code]"Diamond Sword"[/code], or the name an anvil gave it. Another
+## player's items carry their names in the server's language.
 var name: String:
 	get: return _name
-## How much the item is worn, 0 for a new one.
+## How worn the item is, 0 for a new one. The item breaks when this reaches [member max_damage].
 var damage: int:
 	get: return _damage
-## The damage at which the item breaks, or 0 for an item that does not wear.
+## The wear at which the item breaks, or 0 for an item that does not wear out, such as a block.
 var max_damage: int:
 	get: return _max_damage
-## The item's enchantments, by id to level, such as [code]{&"minecraft:sharpness": 3}[/code]. Read-only.
+## The item's enchantments, by id to level, such as [code]{&"minecraft:sharpness": 3}[/code]. Empty for an item with
+## no enchantments. The Dictionary is read-only.
 var enchantments: Dictionary[StringName, int]:
 	get: return _enchantments
-## The item's attribute modifiers, its defaults included. Each is [code]{attribute, amount, operation, slot}[/code]:
-## the attribute's id, such as [code]&"minecraft:generic.attack_damage"[/code], the amount, the operation, such as
-## [code]&"add_value"[/code], and the slot group it works in, such as [code]&"mainhand"[/code]. Read-only.
+## The attribute modifiers the item gives, its default ones included, such as a sword's attack damage. Each is a
+## read-only Dictionary with these keys:
+## [br]- [code]&"attribute"[/code]: the attribute's id, such as [code]&"minecraft:generic.attack_damage"[/code].
+## [br]- [code]&"amount"[/code]: the amount, a [float].
+## [br]- [code]&"operation"[/code]: how the amount applies, one of [code]&"add_value"[/code],
+## [code]&"add_multiplied_base"[/code] and [code]&"add_multiplied_total"[/code].
+## [br]- [code]&"slot"[/code]: where the item must be for the modifier to count, such as [code]&"mainhand"[/code],
+## [code]&"offhand"[/code], [code]&"head"[/code] or [code]&"any"[/code].
+## [br]The array is read-only.
 var attributes: Array[Dictionary]:
 	get: return _attributes
 
