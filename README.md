@@ -22,7 +22,8 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
 3. Pick a project and press Open. The first time, GDinMC asks to add its Bridge: it copies `addons/gdinmc_bridge/` into the
    project and enables it in `project.godot`. That is the only lasting change GDinMC makes to a project, and the Bridge does
    nothing when you open the project in Godot yourself. A Play adds an autoload only while its game runs, as
-   [Play in Minecraft](#play-in-minecraft) says. Later opens update the Bridge's files when GDinMC has newer ones.
+   [Play in Minecraft](#play-in-minecraft) says. Later opens make the Bridge's files match this GDinMC's. A Bridge from a
+   newer GDinMC keeps its files, and the chat says so.
 4. The editor opens on the [Editor Monitor](#editor-monitor) in Focus. Every key and mouse button goes to Godot, `Esc` and the
    F keys included, except the Release Key, Right Ctrl by default, which ends Focus. The world keeps running meanwhile. Godot keeps
    running after Focus ends, and `G` goes back into Focus. `Shift+G` opens the project list again: picking another project quits
@@ -406,7 +407,8 @@ Viewers then see no new picture.
 ./gradlew build
 ```
 
-The jar is written to `build/libs/gdinmc-<version>.jar`.
+The jar is written to `build/libs/gdinmc-<version>.jar`. The version inside the jar, and in its Bridge's `plugin.cfg`, ends
+in the commit's time in UTC, as in `0.1.0.202612181030`, so NeoForge loads the newest of several GDinMC jars.
 
 ## Test
 
