@@ -30,10 +30,6 @@ _Avoid_: entity on its own, mob, actor
 
 ### Views in Minecraft
 
-**Editor Screen**:
-The full-screen Minecraft view of the Editor Process, opened with a key.
-_Avoid_: GUI, overlay, editor window
-
 **Editor Monitor**:
 A view of the Editor Process that floats in the world in front of the player and moves with them.
 _Avoid_: floating screen, screen block, display, TV, hologram
@@ -43,7 +39,7 @@ The state in which the Editor Monitor gets the mouse pointer and every key while
 _Avoid_: active, grabbed, selected
 
 **Release Key**:
-The one key that Godot never receives while the player uses the editor. Pressing it leaves the Editor Screen or ends Focus.
+The one key that Godot never receives while the player uses the editor. Pressing it ends Focus.
 _Avoid_: host key, exit key, escape key
 
 ### Players

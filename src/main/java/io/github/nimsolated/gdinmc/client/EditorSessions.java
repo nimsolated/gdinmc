@@ -33,7 +33,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-/** Holds the client's one Editor Process, opens the Editor Screen on it and switches projects. */
+/** Holds the client's one Editor Process, puts the Editor Monitor out and focuses it, and switches projects. */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class EditorSessions {
 
@@ -44,7 +44,7 @@ public final class EditorSessions {
     private static @Nullable EditorTexture texture;
     /** The session whose editor window Minecraft already took focus back from. */
     private static @Nullable EditorSession focusTakenBackFrom;
-    /** Whether the editor being opened shows on the Editor Monitor instead of the Editor Screen: the player pressed H, not G. */
+    /** Whether the editor being opened shows on the Editor Monitor without Focus: the player pressed H, not G. */
     private static boolean openingToMonitor;
     /** The project to open once the current editor has quit. */
     private static @Nullable Project pendingProject;
@@ -134,8 +134,8 @@ public final class EditorSessions {
         }
     }
 
-    /** The Editor Screen closed. Unless its editor is quitting for the switch, the player turned the switch down, for example at Godot's save prompt. */
-    static void editorScreenClosed(EditorSession session) {
+    /** Focus ended. Unless its editor is quitting for the switch, the player turned the switch down, for example at Godot's save prompt. */
+    static void focusClosed(EditorSession session) {
         if (session == current && session.state() != EditorSession.State.ENDED) {
             pendingProject = null;
         }
@@ -158,7 +158,7 @@ public final class EditorSessions {
             return;
         }
         if (!project.path().equals(session.project())) {
-            // The next project starts once this editor has quit. The Editor Screen shows Godot's save prompt meanwhile.
+            // The next project starts once this editor has quit. Focus shows Godot's save prompt meanwhile.
             pendingProject = project;
             session.requestQuit();
         }
@@ -202,27 +202,25 @@ public final class EditorSessions {
         show(minecraft, current);
     }
 
-    /**
-     * The world with the Editor Monitor out when the player opened the editor with H, Focus when the monitor is out, and otherwise the
-     * Editor Screen.
-     */
+    /** The world with the Editor Monitor out when the player opened the editor with H, otherwise Focus on the monitor. */
     private static void show(Minecraft minecraft, EditorSession session) {
         if (openingToMonitor) {
             openingToMonitor = false;
             EditorMonitor.show(minecraft);
             minecraft.setScreen(null);
-        } else if (EditorMonitor.isOut()) {
-            // Focus on a monitor a game hid shows it again, as it was before the Play.
-            GamePlay.showMonitor();
-            minecraft.setScreen(new MonitorFocusScreen(session, texture(minecraft)));
-        } else {
-            minecraft.setScreen(new EditorScreen(session, texture(minecraft)));
+            return;
         }
+        if (!EditorMonitor.isOut()) {
+            EditorMonitor.show(minecraft);
+        }
+        // Focus on a monitor a game hid shows it again, as it was before the Play.
+        GamePlay.showMonitor();
+        minecraft.setScreen(new MonitorFocusScreen(session));
     }
 
     /**
-     * A new editor's window takes focus while it starts, and Minecraft pauses when it loses focus with no screen open. The Editor
-     * Screen keeps that pause away; the Editor Monitor opens no screen, so the pause waits until Minecraft has taken focus back.
+     * A new editor's window takes focus while it starts, and Minecraft pauses when it loses focus with no screen open. Focus
+     * keeps that pause away. With the Editor Monitor out and no screen open, the pause waits until Minecraft has taken focus back.
      */
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {

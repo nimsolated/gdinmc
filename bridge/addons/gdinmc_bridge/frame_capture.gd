@@ -1,7 +1,7 @@
 extends RefCounted
 
 ## Sends the editor's picture only when the mod has asked for one with a credit, so
-## the editor does no extra work while the Editor Screen is closed. An idle editor
+## the editor does no extra work while the Editor Monitor is out of view. An idle editor
 ## draws nothing new, so it sends nothing either. The mod may ask for half-size
 ## pictures, which the GPU shrinks before they are read.
 

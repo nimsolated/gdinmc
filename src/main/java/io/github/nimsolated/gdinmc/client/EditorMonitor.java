@@ -37,7 +37,7 @@ import org.lwjgl.opengl.GL11;
 
 /**
  * The Editor Monitor: the editor's picture on a panel that floats in front of the player and moves with them (ADR 0004). {@code H}
- * shows or hides it. While it is out and in view it asks the editor for frames, as the open Editor Screen does. In Focus
+ * shows or hides it. While it is out and in view it asks the editor for frames. In Focus
  * ({@link MonitorFocusScreen}) the panel moves in front of the camera and fills most of the view.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
@@ -90,10 +90,17 @@ public final class EditorMonitor {
         return PLACEMENT.anchorYaw();
     }
 
-    /** Whether the panel is in the world: out, not hidden by a game, with an editor, and not covered by the open Editor Screen, which asks for frames itself. */
+    /** Whether the panel is in the world: out, not hidden by a game, and with an editor. */
     static boolean inWorld(Minecraft minecraft) {
-        return out && !GamePlay.hidesMonitor() && EditorSessions.current() != null && minecraft.player != null
-                && (minecraft.screen == null || minecraft.screen.getClass() != EditorScreen.class);
+        return out && !GamePlay.hidesMonitor() && EditorSessions.current() != null && minecraft.player != null;
+    }
+
+    /** What the editor is doing while there is no picture. */
+    private static Component status(EditorSession session) {
+        return switch (session.state()) {
+            case STARTING, CONNECTED -> Component.translatable("gdinmc.editor.starting");
+            case ENDED -> Component.translatable("gdinmc.editor.ended", session.endReason());
+        };
     }
 
     /** Puts the monitor out, straight in front of the player. */
@@ -168,7 +175,7 @@ public final class EditorMonitor {
             boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
                     && texture.width() > 0;
             draw(minecraft, event, lastPanel, showsPicture ? texture : null,
-                    showsPicture || session == null ? null : EditorScreen.status(session), false, 0);
+                    showsPicture || session == null ? null : status(session), false, 0);
         }
     }
 
