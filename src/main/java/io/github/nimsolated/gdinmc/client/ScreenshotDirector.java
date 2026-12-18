@@ -54,7 +54,7 @@ import org.slf4j.Logger;
 
 /**
  * A development tool that does nothing unless the game is started with {@code -Dgdinmc.screenshots=true} (the {@code runClientShots}
- * Gradle task). It opens a flat test world by itself, opens a real Godot editor in the Editor Screen, runs the checks of the work in
+ * Gradle task). It opens a flat test world by itself, opens a real Godot editor in Focus on the Editor Monitor, runs the checks of the work in
  * progress and closes the game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
  * <p>A check that waits in vain takes a picture named after its phase, such as {@code failed_summoning_the_item.png}, before it fails
@@ -62,7 +62,7 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
+ * editor's picture arrives in Focus at the window's size. Then F5 in the editor starts the game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's 75 Game Objects in each game. In each game the sample's
  * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
@@ -370,8 +370,10 @@ public final class ScreenshotDirector {
                 }
             }
             case WAITING_FOR_THE_PICTURE -> {
-                if (session != null && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
-                    LOGGER.info("[screenshots] The editor's picture arrived at {} after {} frames", session.latestFrameSize(),
+                // G opens the editor in Focus on the Editor Monitor, never on a screen of its own.
+                if (session != null && minecraft.screen instanceof MonitorFocusScreen && EditorMonitor.isOut()
+                        && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
+                    LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
                     enter(Phase.WAITING_FOR_THE_FIRST_SCAN);
                 }
@@ -379,15 +381,13 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_FIRST_SCAN -> {
                 // The editor's first scan of the fresh project can end after its first picture, and Play does nothing until then.
                 if (ticksInPhase >= TICKS_FOR_THE_FIRST_SCAN) {
-                    // Out before the Play, so the check sees the game hide it.
-                    EditorMonitor.show(minecraft);
                     play(minecraft, GLFW.GLFW_KEY_F5);
                     enter(Phase.STARTING_THE_GAMES);
                 }
             }
             case STARTING_THE_GAMES -> {
                 // On CI the first scan can outlast TICKS_FOR_THE_FIRST_SCAN, and an F5 inside it starts no game and is not kept.
-                if (!GamePlay.playing() && ticksInPhase % TICKS_BEFORE_PLAYING_AGAIN == 0 && minecraft.screen instanceof EditorScreen) {
+                if (!GamePlay.playing() && ticksInPhase % TICKS_BEFORE_PLAYING_AGAIN == 0 && minecraft.screen instanceof MonitorFocusScreen) {
                     LOGGER.info("[screenshots] No game started {} ticks after F5, so the run presses it again", TICKS_BEFORE_PLAYING_AGAIN);
                     play(minecraft, GLFW.GLFW_KEY_F5);
                 }
@@ -774,7 +774,7 @@ public final class ScreenshotDirector {
             }
             case QUITTING -> {
                 if (session.state() == EditorSession.State.ENDED) {
-                    // The Editor Screen is open, so the mod's frame credits may be unread when Godot exits.
+                    // Focus is open, so the mod's frame credits may be unread when Godot exits.
                     if (!"The editor closed".equals(session.endReason())) {
                         throw failed("The editor quit when asked, but the connection ended with: " + session.endReason());
                     }
@@ -1117,7 +1117,7 @@ public final class ScreenshotDirector {
         return "setblock %d %d %d minecraft:%s".formatted(pos.getX(), pos.getY(), pos.getZ(), block);
     }
 
-    /** Presses a key into the open Editor Screen, which hands it to Godot. */
+    /** Presses a key into Focus, which hands it to Godot. */
     private static void press(Minecraft minecraft, int key) {
         long window = minecraft.getWindow().getWindow();
         minecraft.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_PRESS, 0);
@@ -1180,7 +1180,7 @@ public final class ScreenshotDirector {
         return condition;
     }
 
-    /** The Bridge placed the editor window at Minecraft's size, so the picture covers the window 1:1. */
+    /** The Bridge placed the editor window at Minecraft's size, and Focus asks for the picture at full size. */
     private static boolean fitsTheWindow(Minecraft minecraft, FrameSize size) {
         return size != null && size.width() == minecraft.getWindow().getWidth() && size.height() == minecraft.getWindow().getHeight();
     }

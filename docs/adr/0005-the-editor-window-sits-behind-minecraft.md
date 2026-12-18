@@ -21,3 +21,8 @@ So the Editor Process window sits at the same position and size as Minecraft's w
 - On macOS only the active app's windows come in front, so Minecraft taking focus back is enough.
 - The editor shows on the desktop while Minecraft is minimized or in the background.
 - Not yet verified: whether Windows slows Godot's drawing while its window is fully covered.
+
+## Amended on 2026-12-18, when the Editor Screen was removed
+
+- The editor shows only on the Editor Monitor's panel, never at one Godot pixel per screen pixel. The window still sits behind Minecraft's at the same size, so a capture's cursor moves still land inside Minecraft's window.
+- When a capture ends, Focus moves Minecraft's pointer to the place on the panel that shows the editor pixel under the real cursor.

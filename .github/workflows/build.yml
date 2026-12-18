@@ -42,7 +42,7 @@ jobs:
         run: timeout 900 "$GODOT" --headless --path bridge -s -d --remote-debug tcp://127.0.0.1:0 res://addons/gdUnit4/bin/GdUnitCmdTool.gd --ignoreHeadlessMode -a res://test -c
 
   # The real client and a real Godot editor on a virtual display with software OpenGL. The client presses the open key, checks the
-  # editor's picture arrives in the Editor Screen and exits (see ScreenshotDirector). A crash or a timeout fails the job, and the
+  # editor's picture arrives in Focus and exits (see ScreenshotDirector). A crash or a timeout fails the job, and the
   # pictures and logs are kept as an artifact.
   client:
     runs-on: ubuntu-latest

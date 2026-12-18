@@ -33,7 +33,7 @@ public final class EditorTexture extends AbstractTexture {
         return height;
     }
 
-    /** Nearest for the Editor Screen, which draws the picture 1:1 so text stays sharp; linear for the smaller Editor Monitor. */
+    /** Linear for the Editor Monitor, which shows the picture smaller than the editor draws it. */
     public void filter(boolean linear) {
         if (linear != this.linear) {
             this.linear = linear;

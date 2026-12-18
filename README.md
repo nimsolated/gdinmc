@@ -24,10 +24,10 @@ The terms the project uses are in [GLOSSARY.md](GLOSSARY.md), and the design dec
    nothing when you open the project in Godot yourself. A Play adds an autoload only while its game runs, as
    [Play in Minecraft](#play-in-minecraft) says. Later opens make the Bridge's files match this GDinMC's. A Bridge from a
    newer GDinMC keeps its files, and the chat says so.
-4. Every key and mouse button goes to Godot, `Esc` and the F keys included, except the Release Key, Right Ctrl by default,
-   which leaves the Editor Screen. Godot keeps running, and `G` goes back into it. `Shift+G` opens the project list again:
-   picking another project quits the editor first, with Godot's own prompt about unsaved work. The keys can be changed in
-   Controls, GDinMC.
+4. The editor opens on the [Editor Monitor](#editor-monitor) in Focus. Every key and mouse button goes to Godot, `Esc` and the
+   F keys included, except the Release Key, Right Ctrl by default, which ends Focus. The world keeps running meanwhile. Godot keeps
+   running after Focus ends, and `G` goes back into Focus. `Shift+G` opens the project list again: picking another project quits
+   the editor first, with Godot's own prompt about unsaved work on the monitor. The keys can be changed in Controls, GDinMC.
 
 ## Editor Monitor
 
@@ -40,10 +40,10 @@ comes out once the editor starts. A hidden monitor, or one you look away from, a
 The monitor is 2.5 blocks wide and floats 2 blocks from your eyes. Mods, GDinMC, Config sets both: Editor Monitor width, from
 0.5 to 8 blocks, and Editor Monitor distance, from 1 to 8 blocks. Its height follows the editor's picture.
 
-With the monitor out, `G` gives it Focus: the panel moves in front of the camera, follows where you look, and fills nine
-tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot as on the Editor Screen, but the world
-keeps running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` with the monitor out opens a
-switched project in Focus, so Godot's prompt about unsaved work shows on the panel.
+`G` gives the monitor Focus, and puts it out first if it is hidden: the panel moves in front of the camera, follows where you
+look, and fills nine tenths of the view. The hand and the HUD hide. Every key and the pointer go to Godot, and the world keeps
+running. The Release Key ends Focus, and the panel floats back in front of you. `Shift+G` opens a switched project in Focus, so
+Godot's prompt about unsaved work shows on the panel.
 
 Godot's window sits behind Minecraft's, at the same place and size, and follows it. It follows a window smaller than Godot's own
 smallest editor, 1024x600, too, though the editor's panels get cramped there. When Godot captures the mouse, as its 3D
@@ -62,7 +62,7 @@ Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZER
 
 With the editor open in GDinMC, Godot's Play buttons run the game in the Minecraft world instead of in a window: Run Project
 (`F5`), Run Current Scene (`F6`) and Run Specific Scene. Godot runs the game as the Game Process, with no window and no sound, and
-the Game Process connects to Minecraft ([ADR 0006](docs/adr/0006-godot-runs-the-game-and-minecraft-draws-it.md)). Play closes the Editor Screen or
+the Game Process connects to Minecraft ([ADR 0006](docs/adr/0006-godot-runs-the-game-and-minecraft-draws-it.md)). Play ends
 Focus and hides the Editor Monitor, so you see the world. `G` goes back into the editor, and `H` shows the monitor again. A
 monitor the game hid comes back when the game ends.
 
@@ -343,10 +343,10 @@ join a world or a server, and the action bar says when it turns on or off. The s
 `J` says so and nothing is sent.
 
 While Watching is on, an Ender Eye in the top-left corner shows it, with the number of players who see your monitor beside it. It
-shows in Focus too, where the rest of the HUD is hidden. `F1` hides it with the HUD, and the Editor Screen covers it.
+shows in Focus too, where the rest of the HUD is hidden. `F1` hides it with the HUD.
 
 Players with GDinMC within 16 blocks of you (the server's `watchRange`), in the same dimension, see your monitor where it floats in
-front of you, also while you are in Focus. They see nothing while `H` hides it or the Editor Screen covers it, or while you are a
+front of you, also while you are in Focus. They see nothing while `H` hides it, or while you are a
 spectator or invisible. Blocks hide other players' monitors. Viewers cannot control your editor. While you are in Focus, Viewers
 see a blue frame round your monitor.
 
@@ -430,7 +430,7 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture fills the Editor Screen. Then, with the Editor Monitor out, `F5` in the editor starts the game in two
+until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
 instances, as the test project's Run Instances asks, and the run waits for the sample scene's 75 Game Objects in each. In each
 game the sample's `Origin` marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. In each game the sample's `InMinecraft`
@@ -464,7 +464,7 @@ server then sends no packets that unload chunks, and sets the render distance to
 no unload event. In each game an object that rested on the floor must fall more than 3 blocks. The run respawns the Owner, sets
 the render distance back, brings the Owner home and takes a picture. `F8` in Focus stops both games and leaves no
 object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks
-that the screen reports a normal close, and closes the game.
+that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,

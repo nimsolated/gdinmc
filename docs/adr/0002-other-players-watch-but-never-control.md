@@ -19,3 +19,7 @@ Version 1 is client-side only. A later milestone lets other players watch an edi
 - Players with GDinMC within 16 blocks of the Owner, in the same dimension, see the Owner's Editor Monitor while it floats in the world. Nobody sees it while the Owner hides it, covers it with the Editor Screen, or is a spectator or invisible.
 - Viewers get the editor's picture as a JPEG of at most 640x360 and 32 KB, up to five times a second, and only while someone is near.
 - Viewers still never control the editor. No payload carries a Viewer's input. The only payload about the Owner's own editor that reaches the Owner's client is the server's request for the next picture.
+
+## Amended on 2026-12-18, when the Editor Screen was removed
+
+- The editor shows only on the Editor Monitor, so the Owner can no longer cover the monitor with a full-screen view. Viewers see it in Focus too, with the blue frame.

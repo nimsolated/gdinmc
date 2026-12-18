@@ -34,7 +34,7 @@ import org.slf4j.LoggerFactory;
 /**
  * One Editor Process and its connection. The mod listens on a loopback port and the Bridge connects out, proving with the session
  * token that GDinMC started it. A reader thread fills the back frame buffer and swaps it with the front one, which the render thread
- * uploads. Frames are paced by credits: the Bridge sends one only after the mod asked, so a closed Editor Screen costs the editor nothing.
+ * uploads. Frames are paced by credits: the Bridge sends one only after the mod asked, so a monitor out of view costs the editor nothing.
  *
  * <p>The frame buffers are direct buffers owned by this object, so they are freed with it and never while a thread still uses them.
  */

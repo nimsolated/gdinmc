@@ -92,8 +92,8 @@ public final class Watching {
     }
 
     /**
-     * While Watching is on, an Ender Eye and the count of Viewers in the top-left corner. The Editor Screen covers it; Focus hides
-     * the rest of the HUD and draws it alone.
+     * While Watching is on, an Ender Eye and the count of Viewers in the top-left corner. Focus hides the rest of the HUD and
+     * draws it alone.
      */
     static void drawSign(GuiGraphics graphics) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -170,7 +170,7 @@ public final class Watching {
     }
 
     /**
-     * Viewers see the panel at rest, in Focus too, but not while it is hidden, covered by the Editor Screen or its editor ended. Focus
+     * Viewers see the panel at rest, in Focus too, but not while it is hidden or its editor ended. Focus
      * is the screen, not the eased move, so it goes out once when it starts and once when it ends.
      */
     private static MonitorStatePayload state(Minecraft minecraft) {

@@ -236,8 +236,7 @@ public final class GamePlay {
             placement = Placement.ahead(eyes.x, eyes.y, eyes.z, yaw, ClientConfig.MONITOR_DISTANCE.get());
             paused = false;
             hidesMonitor = EditorMonitor.isOut();
-            // Also Focus, whose screen is an EditorScreen.
-            if (minecraft.screen instanceof EditorScreen) {
+            if (minecraft.screen instanceof MonitorFocusScreen) {
                 minecraft.setScreen(null);
             }
             ServerValues.subscribe();
