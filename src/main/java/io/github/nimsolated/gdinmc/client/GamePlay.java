@@ -144,7 +144,17 @@ public final class GamePlay {
 
     private static void chunkChanged(ChunkEvent event) {
         // The integrated server's levels post these too, on its own thread.
-        if (!event.getLevel().isClientSide() || playingOn == null) {
+        if (event.getLevel().isClientSide()) {
+            chunksChanged();
+        }
+    }
+
+    /**
+     * Has the games read all their blocks again, after the client's chunks came or went. Also called when the client's view radius
+     * changes, which drops the chunks outside it with no unload event.
+     */
+    public static void chunksChanged() {
+        if (playingOn == null) {
             return;
         }
         for (GameBlocks game : GAMES) {

@@ -102,7 +102,8 @@ Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterB
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
 sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Minecraft reads a
-block again only when it changes, when a body's region moves over it, or when a chunk loads or unloads. Moving pistons and shulker
+block again only when it changes, when a body's region moves over it, when a chunk loads or unloads, or when the render distance
+changes. Moving pistons and shulker
 boxes change shape without a block change, so Minecraft reads those every tick. Up to 32768 blocks around the game's bodies are
 solid, counted body by body. Only blocks inside the world's height count, so a body that falls out of the world uses none of them.
 The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
@@ -455,7 +456,11 @@ takes a picture. Then the saved data. The `Saved` marker must rise once the prob
 `Health` as a float and its `UUID` as the pig's 4 ints. The probe then asks 50 times in one frame, past the limit, and the
 `SavedBurst` marker must rise once all 50 `await`s ended, at least one with data and at least one with null. It takes a
 picture. The run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and
-before it stops, so the kept world holds no pig, no item and no filled slot. `F8` in Focus stops both games and leaves no
+before it stops, so the kept world holds no pig, no item and no filled slot. Then the render distance. The run sets it to 12,
+takes the Owner 128 blocks south of the games and waits until every chunk there has arrived. It kills the Owner, since the
+server then sends no packets that unload chunks, and sets the render distance to 2, so the client drops the games' chunks with
+no unload event. In each game an object that rested on the floor must fall more than 3 blocks. The run respawns the Owner, sets
+the render distance back, brings the Owner home and takes a picture. `F8` in Focus stops both games and leaves no
 object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks
 that the screen reports a normal close, and closes the game.
 
