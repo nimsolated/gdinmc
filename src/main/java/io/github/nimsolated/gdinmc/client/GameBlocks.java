@@ -224,6 +224,16 @@ final class GameBlocks {
         }
 
         @Override
+        public int minBuildHeight() {
+            return level.getMinBuildHeight();
+        }
+
+        @Override
+        public int maxBuildHeight() {
+            return level.getMaxBuildHeight();
+        }
+
+        @Override
         public double[] boxes(Object shape) {
             List<AABB> boxes = ((VoxelShape) shape).toAabbs();
             double[] values = new double[boxes.size() * 6];
