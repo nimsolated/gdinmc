@@ -2,6 +2,7 @@ extends GdUnitTestSuite
 ## The world's values, the point queries and the entities' handles once the game autoload set a world, fed Minecraft's
 ## messages from game_protocol_examples.txt and built here.
 
+const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const GameConnection := preload("res://addons/gdinmc_bridge/game/game_connection.gd")
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const MinecraftWorld := preload("res://addons/gdinmc_bridge/game/minecraft_world.gd")
@@ -53,6 +54,22 @@ func test_a_fed_world_sets_every_getter_and_names_its_dimension_from_an_earlier_
 	assert_float(Minecraft.get_rain()).is_equal(0.5)
 	assert_float(Minecraft.get_thunder()).is_equal(0.25)
 	assert_that(Minecraft.get_dimension()).is_equal(&"minecraft:overworld")
+
+
+func test_strings_split_over_several_messages_fill_the_table_at_the_right_indices() -> void:
+	# As the mod sends 100 texts of 60,000 bytes: a message ends after the text that takes its texts past 256 KiB,
+	# the fifth.
+	for first in range(1, 101, 5):
+		var bytes := PackedByteArray([0, 0, 0, 0, GameProtocol.MessageType.STRINGS, 0, 0, 0, 0, 5, 0, 0, 0])
+		bytes.encode_u32(GameProtocol.HEADER_BYTES, first)
+		for index in range(first, first + 5):
+			bytes.append_array(_text(_long_text(index)))
+		bytes.encode_u32(0, bytes.size() - 4)
+		assert_int(BridgeProtocol.complete_message_size(bytes, GameConnection.MAX_INCOMING_MESSAGE_BYTES)) \
+				.is_equal(bytes.size())
+		_world.take(GameProtocol.decode(bytes))
+	for index in range(1, 101):
+		assert_that(_world._text(index)).is_equal(StringName(_long_text(index)))
 
 
 func test_a_fed_answer_ends_the_right_await_among_three() -> void:
@@ -490,6 +507,11 @@ func _text(text: String) -> PackedByteArray:
 	var bytes := PackedByteArray([0, 0])
 	bytes.encode_u16(0, utf8.size())
 	return bytes + utf8
+
+
+## A text of 60,000 bytes, its [param index] as three digits again and again.
+func _long_text(index: int) -> String:
+	return ("%03d" % index).repeat(20000)
 
 
 ## Keeps what the world sends instead of sending it.

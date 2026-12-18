@@ -326,7 +326,7 @@ class EntityStatesTest {
         }
         assertEquals(3, sizes.size());
         for (int size : sizes) {
-            assertTrue(size <= GameMessages.ENTITIES_SPLIT_BYTES + 2000, "a message of " + size + " bytes");
+            assertTrue(size <= GameMessages.SPLIT_BYTES + 2000, "a message of " + size + " bytes");
         }
         assertEquals(1500, masks(messages.rewind()).size());
     }

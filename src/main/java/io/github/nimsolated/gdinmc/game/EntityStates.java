@@ -211,7 +211,7 @@ public final class EntityStates {
 
     /**
      * Reads every entity through {@code reader} and appends ENTITIES messages of what changed since the last scan to {@code into},
-     * which is in write mode, each message ending past {@link GameMessages#ENTITIES_SPLIT_BYTES}. An entity is near when its hitbox
+     * which is in write mode, each message ending past {@link GameMessages#SPLIT_BYTES}. An entity is near when its hitbox
      * touches one of the {@code cells}' regions. Returns {@code into}, or a bigger copy when it had no room; nothing is appended when
      * nothing changed.
      */
@@ -618,7 +618,7 @@ public final class EntityStates {
 
     private void entryWritten() {
         entries++;
-        if (out.position() - messageStart > GameMessages.ENTITIES_SPLIT_BYTES) {
+        if (out.position() - messageStart > GameMessages.SPLIT_BYTES) {
             end();
             begin();
         }

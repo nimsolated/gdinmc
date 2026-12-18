@@ -47,7 +47,7 @@ public final class StringTable {
         return sent < texts.size();
     }
 
-    /** The STRINGS message of the texts that got an index since the last call, which counts them as sent. */
+    /** The STRINGS messages of the texts that got an index since the last call, back to back, which counts them as sent. */
     public ByteBuffer takeUnsent() {
         ByteBuffer message = GameMessages.encodeStrings(texts, sent);
         sent = texts.size();

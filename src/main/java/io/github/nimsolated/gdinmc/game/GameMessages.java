@@ -95,8 +95,8 @@ public final class GameMessages {
     public static final int KNOWN_STATS = 1;
     public static final int KNOWN_SLOT = 2;
 
-    /** [P] The mod starts a new ENTITIES past this many bytes, far below the 2 MiB the game takes in one message. */
-    public static final int ENTITIES_SPLIT_BYTES = 256 << 10;
+    /** [P] The mod starts a new ENTITIES or STRINGS past this many bytes, far below the 2 MiB the game takes in one message. */
+    public static final int SPLIT_BYTES = 256 << 10;
     /** A text's byte count is a u16. */
     public static final int MAX_TEXT_BYTES = 0xFFFF;
     /**
@@ -108,7 +108,7 @@ public final class GameMessages {
      * STATE 18, LINKS 9 + 4 x 255 passengers, NAME 5 + 2 x 256, LIVING 17, EQUIPMENT 1 + 6 items, ATTRIBUTES 2 + 12 x 1024,
      * PLAYER 24 + 256, INVENTORY 1 + 36 x (1 + an item), and EFFECTS 2 + 9 x 1024. A player has no TARGET, and a mob, which has,
      * has no PLAYER or INVENTORY. The largest item is 21 + 256 + 8 x 255 enchantments + 20 x 255 modifiers = 7417 bytes, so the
-     * entry is at most 334,987 bytes. A message ends after the entry that passes {@link #ENTITIES_SPLIT_BYTES}, so it stays under
+     * entry is at most 334,987 bytes. A message ends after the entry that passes {@link #SPLIT_BYTES}, so it stays under
      * 262,144 + 334,987 = 597,131 bytes, below the 2 MiB that the game's {@code game_connection.gd} takes in one message.
      */
     public static final int MAX_NAME_BYTES = 256;
@@ -448,19 +448,34 @@ public final class GameMessages {
         }
     }
 
-    /** A STRINGS message of {@code texts} from index {@code from} on, each as a u16 byte count and UTF-8. */
+    /**
+     * STRINGS messages of {@code texts} from index {@code from} on, each text as a u16 byte count and UTF-8, back to back in index
+     * order. A message ends after the text that takes its texts past {@link #SPLIT_BYTES}, so it holds at most 262,144 + 2 + 65,535
+     * bytes of texts and its 13-byte header, 327,694 bytes, below the 2 MiB that the game's {@code game_connection.gd} takes in one
+     * message. The game numbers texts in the order they arrive, so the split keeps every index.
+     */
     public static ByteBuffer encodeStrings(List<String> texts, int from) {
         byte[][] utf8 = new byte[texts.size() - from][];
-        int bytes = 8;
+        int bytes = 0;
         for (int i = 0; i < utf8.length; i++) {
             utf8[i] = cut(texts.get(from + i).getBytes(StandardCharsets.UTF_8), MAX_TEXT_BYTES);
             bytes += 2 + utf8[i].length;
         }
-        ByteBuffer message = message(STRINGS, bytes).putInt(from).putInt(utf8.length);
-        for (byte[] text : utf8) {
-            message.putShort((short) text.length).put(text);
-        }
-        return message.flip();
+        // Every message but the last holds more than SPLIT_BYTES of texts, so there are at most bytes / SPLIT_BYTES + 1 headers.
+        ByteBuffer out = ByteBuffer.allocate(bytes + (bytes / SPLIT_BYTES + 1) * (Messages.HEADER_BYTES + 8)).order(ByteOrder.LITTLE_ENDIAN);
+        int next = 0;
+        do {
+            int start = out.position();
+            out.putInt(0).put(STRINGS).putInt(from + next).putInt(0);
+            int first = next;
+            int textsStart = out.position();
+            while (next < utf8.length && out.position() - textsStart <= SPLIT_BYTES) {
+                out.putShort((short) utf8[next].length).put(utf8[next]);
+                next++;
+            }
+            out.putInt(start, out.position() - start - Messages.LENGTH_BYTES).putInt(start + Messages.HEADER_BYTES + 4, next - first);
+        } while (next < utf8.length);
+        return out.flip();
     }
 
     /** {@code name} as UTF-8, cut to {@link #MAX_NAME_BYTES}, for a name sent inline. */
