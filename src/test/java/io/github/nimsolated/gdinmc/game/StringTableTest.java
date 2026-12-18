@@ -12,6 +12,32 @@ import org.junit.jupiter.api.Test;
 
 class StringTableTest {
 
+    /** The game's MAX_INCOMING_MESSAGE_BYTES in game_connection.gd, which a message's length after its own 4 bytes must not pass. */
+    private static final int GAME_MAX_MESSAGE_BYTES = 1 << 21;
+
+    @Test
+    void manyLongTextsGoOutInSeveralMessagesUnderTheGamesCapInIndexOrder() {
+        StringTable table = new StringTable();
+        for (int i = 1; i <= 100; i++) {
+            assertEquals(i, table.index("%03d".formatted(i).repeat(20000)), "60,000 bytes each");
+        }
+        ByteBuffer messages = table.takeUnsent();
+        int count = 0;
+        int next = 1;
+        while (messages.hasRemaining()) {
+            int start = messages.position();
+            int length = messages.getInt(start);
+            assertTrue(length <= GAME_MAX_MESSAGE_BYTES, "a message of " + length + " bytes");
+            assertEquals(GameMessages.STRINGS, messages.get(start + Messages.LENGTH_BYTES));
+            assertEquals(next, messages.getInt(start + Messages.HEADER_BYTES), "first index");
+            next += messages.getInt(start + Messages.HEADER_BYTES + 4);
+            messages.position(start + Messages.LENGTH_BYTES + length);
+            count++;
+        }
+        assertTrue(count > 1, count + " message");
+        assertEquals(101, next, "every text, once");
+    }
+
     @Test
     void aTextGetsOneIndexAndGoesOutOnce() {
         StringTable table = new StringTable();
