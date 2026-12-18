@@ -8,6 +8,8 @@ import io.github.nimsolated.gdinmc.network.WatchPayloads.MonitorTilesPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.PictureCreditPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowListPayload;
 import io.github.nimsolated.gdinmc.network.WatchPayloads.WatchAllowRulesPayload;
+import io.github.nimsolated.gdinmc.watch.PictureCredit;
+import io.github.nimsolated.gdinmc.watch.PictureSize;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -23,7 +25,6 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * Watching, on the Owner's side: {@code J} lets the players near the Owner see their Editor Monitor while it is in the world. It is
@@ -35,8 +36,8 @@ public final class Watching {
 
     private static boolean on;
     private static MonitorStatePayload lastSent = MonitorStatePayload.HIDDEN;
-    /** The server asked for a picture within these limits: a Viewer is near. Null without a credit. */
-    private static @Nullable PictureCreditPayload credit;
+    /** The server asked for a picture within its limits: a Viewer is near. */
+    private static final PictureCredit CREDIT = new PictureCredit();
     private static PictureEncoder encoder = new PictureEncoder();
     /** The server forgets the list and the team option at logout, so they go again after each join. */
     private static List<? extends String> allowedSent = List.of();
@@ -55,7 +56,7 @@ public final class Watching {
 
     /** The server's credit, on the client thread. */
     public static void credit(PictureCreditPayload payload) {
-        credit = payload;
+        CREDIT.give(payload.maxSize(), payload.maxBytes());
     }
 
     /** The server's count of the Viewers who see the monitor, on the client thread. */
@@ -76,7 +77,7 @@ public final class Watching {
     private static void turnOff() {
         on = false;
         lastSent = MonitorStatePayload.HIDDEN;
-        credit = null;
+        CREDIT.drop();
         allowedSent = List.of();
         teamSent = false;
         watchers = "0";
@@ -149,18 +150,20 @@ public final class Watching {
         }
         EditorSession session = EditorSessions.current();
         if (!state.visible() || session == null) {
-            credit = null;
-        } else if (credit != null) {
+            CREDIT.drop();
+        } else if (CREDIT.held()) {
             // The Owner's own panel asks for frames only while they look at it, and Viewers need them either way.
             session.requestFrame();
             PictureEncoder current = encoder;
-            current.encode(session, credit.maxSize(), credit.maxBytes(), picture -> {
-                if (credit == null || !lastSent.visible() || current != encoder) {
+            PictureSize maxSize = CREDIT.maxSize();
+            int maxBytes = CREDIT.maxBytes();
+            current.encode(session, maxSize, maxBytes, picture -> {
+                // A credit with other limits that came during the encode waits for the next one, for the limits the server checks.
+                if (!lastSent.visible() || current != encoder || !CREDIT.take(maxSize, maxBytes)) {
                     return false;
                 }
                 // Sent even without tiles, which hands the credit back: an unchanged editor is checked again at the next credit.
                 PacketDistributor.sendToServer(new MonitorTilesPayload(picture.size().width(), picture.size().height(), picture.tiles()));
-                credit = null;
                 return true;
             });
         }
