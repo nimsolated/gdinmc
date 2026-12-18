@@ -325,9 +325,9 @@ selected scenes" and "Export selected resources" leave out a script that your sc
 modes the Bridge adds the six scripts, and the Bridge scripts they preload, to the export itself. It does that only while the
 Bridge is enabled in the editor you export from.
 
-A project with its own class named like one of the six gets a parse error from Godot in the scripts that use that name. When
-the project opens, the Bridge writes a warning with your script's path to the editor's Output. Rename your class, since the
-Bridge has no option to rename its own.
+A project with its own class named like one of the six gets a parse error from Godot in the scripts that use that name. The
+Bridge writes a warning with your script's path to the editor's Output when the project opens and as soon as you save such a
+class. Rename your class, since the Bridge has no option to rename its own.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
 handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, and the server configs
