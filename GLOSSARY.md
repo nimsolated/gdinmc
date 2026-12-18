@@ -17,12 +17,16 @@ _Avoid_: plugin, connector, agent
 ### The game
 
 **Game Process**:
-The Owner's Godot game, started with one of Godot's Play buttons in the Editor Process and run by Godot as its own program. While it runs, its Game Objects appear in the Minecraft world. It ends with Stop, or when the Editor Process closes or the Owner leaves the world.
+The Owner's Godot game, started with one of Godot's Play buttons in the Editor Process and run by Godot as its own program, with its window behind Minecraft's. While it runs, its Game View appears in the Minecraft world and its sound plays. It ends with Stop, or when the Editor Process closes or the Owner leaves the world.
 _Avoid_: running game, game window, F5 game, play mode
 
 **Game Object**:
-One visible 3D object of the Game Process, drawn in the Minecraft world where the Game Process puts it.
+One visible node of the Game Process, seen in the Minecraft world where the Game Process puts it.
 _Avoid_: entity, game entity, model, prop
+
+**Game View**:
+The Game Process's picture of its world, drawn from Minecraft's camera and placed into the Minecraft world with its depth, so that blocks and Game Objects hide each other.
+_Avoid_: overlay, game screen, render
 
 **Minecraft Entity**:
 Any entity of the Minecraft world, such as a player, a mob or a dropped item, as opposed to a Game Object. The Game Process can read it but never changes it.

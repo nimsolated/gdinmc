@@ -14,3 +14,7 @@ When the Owner presses Play, the game has to come alive in the Minecraft world a
 - The Game Process runs headless, so it makes no sound and its viewport textures stay empty.
 - The game behaves as Godot's physics makes it behave. Godot does not promise identical results between runs, so two Plays of the same scene can end differently.
 - GDinMC's game-side script joins the project only while the game plays, so an exported game never carries it.
+
+## Amended on 2026-12-18, by ADR 0008
+
+The Game Process now runs with a window and draws the game itself, and Minecraft composites its picture into the world, so the first two consequences no longer hold. The physics with blocks and the Owner's body stays as this record says.
