@@ -10,11 +10,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Copies GDinMC's Bridge into a Godot project and enables it: the only change GDinMC makes to a player's project. */
 public final class BridgeInstaller {
 
     public static final String BRIDGE_FOLDER = "gdinmc_bridge";
+    private static final Logger LOGGER = LoggerFactory.getLogger(BridgeInstaller.class);
 
     private BridgeInstaller() {
     }
@@ -30,8 +33,18 @@ public final class BridgeInstaller {
      */
     public static void install(Path source, Path project) throws IOException {
         Path target = bridgeFolder(project);
+        List<Path> sourceFiles = files(source);
+        // The cleanup below deletes from the player's project, so the log keeps what the mod's copy held each time (#143).
+        LOGGER.info("Bringing the Bridge in {} up to date from {} on {}, which has {} files", project, source,
+                source.getFileSystem().getClass().getName(), sourceFiles.size());
+        if (LOGGER.isDebugEnabled()) {
+            try (Stream<Path> paths = Files.walk(source)) {
+                paths.forEach(path -> LOGGER.debug("The mod's Bridge has the {} {}",
+                        Files.isDirectory(path) ? "folder" : Files.isRegularFile(path) ? "file" : "entry", source.relativize(path)));
+            }
+        }
         Set<String> wanted = new HashSet<>();
-        for (Path file : files(source)) {
+        for (Path file : sourceFiles) {
             // The mod's copy sits in its jar, so names are joined with "/" on every system.
             String name = source.relativize(file).toString().replace('\\', '/');
             wanted.add(name);
@@ -44,7 +57,9 @@ public final class BridgeInstaller {
         }
         // Files an older Bridge had and this one dropped.
         for (Path file : files(target)) {
-            if (!wanted.contains(target.relativize(file).toString().replace('\\', '/'))) {
+            String name = target.relativize(file).toString().replace('\\', '/');
+            if (!wanted.contains(name)) {
+                LOGGER.info("Removing {} from the Bridge in {}: the mod's Bridge does not have it", name, project);
                 Files.delete(file);
             }
         }
