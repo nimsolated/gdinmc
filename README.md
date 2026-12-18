@@ -433,40 +433,11 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
 instances, as the test project's Run Instances asks, and the run waits for the sample scene's 75 Game Objects in each. In each
 game the sample's `Origin` marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. In each game the sample's `InMinecraft`
-marker must rise by 1, which it does once `Minecraft.is_in_minecraft()` is true, so the Minecraft
-classes resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games. Then the sample's
-`MinecraftProbe` reads the world in both games. Its `_ready` must already read the overworld. Its markers must follow `time set
-13000`, `time set noon`, `weather rain` and `weather clear`, and read plains and sky light 15. The run sets oak stairs facing west,
-then east, in the block one point of game 0's space falls in, where only game 0's probe may see them, then in the block 16 blocks
-east, where game 1's probe must. It takes four pictures and removes the stairs. Then the entities, in both games. The game's
-y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor. The probe's `Owner` marker must float 3 blocks
-above the Owner. The run summons a pig with no AI and a fixed uuid, and the `Pig` marker must float above it and
-`Entered` rise by 1. It teleports the pig 2 blocks, the `Pig` marker follows, and the log tells in how many frames it stood in
-between. Killing the pig raises `Died` and `Exited`, and a pig summoned again with the same uuid raises `SameHandle`, as the game
-gets the old handle back. It takes four pictures. Then the entities' bodies. The run summons a dropped item that never despawns.
-In each game the probe drops one ball onto the pig, where it rests on the pig's solid body, and one through the item's area to
-the floor. A ray that meets areas must lead to the item's handle and one onto the Owner to the Owner's, and each game must hold
-no more Game Objects than the sample's. It takes four pictures. Then the items, in both games. The run puts a diamond sword with
-sharpness 3 in the Owner's main hand, and the `Held` marker must rise only when the game reads its id, the enchantment's level and
-its attack damage modifier. The `Mode` marker must read creative. It puts 7 stone in hotbar slot 4, drops 3 apples and summons a
-pig with 5 health, and the `Slot`, `Dropped` and `Health` markers must read 7, 3 on a dropped item's stack, and 5. It takes a
-picture. Then the server's values, which the world's own server sends. The `ServerValues` marker must rise for
-`Minecraft.has_server_values()`, and the `Attribute` marker for the hurt pig's follow range, which Minecraft sends no client. The
-run gives the hurt pig slowness III for 30 seconds, and the `Effect` marker must read level 3 with 500 to 600 ticks left. It
-takes a picture. Then the saved data. The `Saved` marker must rise once the probe has read the hurt pig's saved data, with its
-`Health` as a float and its `UUID` as the pig's 4 ints. The probe then asks 50 times in one frame, past the limit, and the
-`SavedBurst` marker must rise once all 50 `await`s ended, at least one with data and at least one with null. It takes a
-picture. The run kills every entity but players and empties the Owner's main hand and hotbar slot 4 as it starts and
-before it stops, so the kept world holds no pig, no item and no filled slot. Then the render distance. The run sets it to 12,
-takes the Owner 128 blocks south of the games and waits until every chunk there has arrived. It kills the Owner, since the
-server then sends no packets that unload chunks, and sets the render distance to 2, so the client drops the games' chunks with
-no unload event. In each game an object that rested on the floor must fall more than 3 blocks. The run respawns the Owner, sets
-the render distance back, brings the Owner home and takes a picture. `F8` in Focus stops both games and leaves no
-object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last, it asks the editor to quit, checks
-that the connection reports a normal close, and closes the game.
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Then `G` brings Focus back, and `F8`
+stops both games and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last,
+it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 4 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 5 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
@@ -481,7 +452,9 @@ players' monitors, the allow list, the Watching sign in the HUD and in Focus, th
 tiles on a second player's panel. Milestone 4's: pictures of every kind of Game Object from four views, the window's centre on
 a sphere, a hidden box, a half-transparent box, a sprite and a box with a ShaderMaterial, Minecraft's pause holding the game
 still, `F5` in Focus restarting the game, and leaving the world stopping it. After them: the Spinner's turns drawn between its
-transforms, and each run instance's Spinner where its placement puts it. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+transforms, and each run instance's Spinner where its placement puts it. Milestone 5's and the fixes after it: the Minecraft classes
+in a fresh project, the world's time, weather, biome, light and blocks, the entities' handles and bodies, the items, the
+server's values and saved data, and the games' objects falling where the client dropped chunks. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.

@@ -58,8 +58,6 @@ public final class GamePlay {
     private static boolean hidesMonitor;
     /** Where game 0's space sits in the world, fixed at Play, or null while no game runs. */
     private static @Nullable Placement placement;
-    /** Games started since Minecraft started, so the test run can tell a restart from the game before. */
-    private static int starts;
 
     private GamePlay() {
     }
@@ -75,10 +73,6 @@ public final class GamePlay {
 
     static void showMonitor() {
         hidesMonitor = false;
-    }
-
-    static int starts() {
-        return starts;
     }
 
     /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
@@ -250,7 +244,6 @@ public final class GamePlay {
         GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
         GAMES[slot] = new GameBlocks(game, at, objects);
         WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
-        starts++;
     }
 
     /** Frees what {@code game} left, if the Play still holds it, and ends the Play with its last game. */
