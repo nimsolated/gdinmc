@@ -18,7 +18,10 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class BlockCells {
 
-    /** The most cells the regions cover: whole regions while they fit, the first that does not cut to whole x slices, none after. */
+    /**
+     * The most cells the regions cover inside the world's height: whole regions while they fit, the first that does not cut to whole x
+     * slices, none after.
+     */
     public static final int MAX_BLOCK_CELLS = 32768;
 
     /** Reads the world, in the world's block coordinates. */
@@ -34,6 +37,12 @@ public final class BlockCells {
 
         /** The boxes of a shape, min x, y, z then max x, y, z each, in its block's space, where the block is 0 to 1. */
         double[] boxes(Object shape);
+
+        /** The lowest y a block can have in the world. */
+        int minBuildHeight();
+
+        /** One past the highest y a block can have in the world. */
+        int maxBuildHeight();
     }
 
     private final Placement placement;
@@ -125,7 +134,7 @@ public final class BlockCells {
         boolean moved = regionsMoved;
         if (moved) {
             regionsMoved = false;
-            cutRegions();
+            cutRegions(reader.minBuildHeight(), reader.maxBuildHeight());
         }
         // First, so a cell the reads below add is not read twice.
         readVolatiles(reader);
@@ -187,7 +196,10 @@ public final class BlockCells {
         return keptList.size();
     }
 
-    /** How many cells the regions over the cell column x, z cover, a cell in two regions twice, as the cap counts. For the client run. */
+    /**
+     * How many cells the regions over the cell column x, z cover, a cell in two regions twice as the cap counts, and above and below the
+     * world too. For the client run.
+     */
     public long cellsOver(int x, int z) {
         long cells = 0;
         for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
@@ -221,8 +233,11 @@ public final class BlockCells {
         return false;
     }
 
-    /** Turns the taken regions into the world's boxes, keeping those of the last scan to tell which cells are new. */
-    private void cutRegions() {
+    /**
+     * Turns the taken regions into the world's boxes between {@code minY} and {@code maxY}, keeping those of the last scan to tell which
+     * cells are new.
+     */
+    private void cutRegions(int minY, int maxY) {
         int[] spare = oldBoxes;
         oldBoxes = boxes;
         oldBoxCount = boxCount;
@@ -240,6 +255,9 @@ public final class BlockCells {
             for (int i = 0; i < 6; i++) {
                 boxes[box + i] = (int) region[i];
             }
+            // No block is above or below the world, so a body that fell out of it takes none of the cap from the others.
+            boxes[box + 1] = Math.max(boxes[box + 1], minY);
+            boxes[box + 4] = Math.min(boxes[box + 4], maxY);
             long slice = extent(boxes[box + 1], boxes[box + 4]) * extent(boxes[box + 2], boxes[box + 5]);
             long width = extent(boxes[box], boxes[box + 3]);
             if (slice * width > room) {
