@@ -2,6 +2,7 @@ package io.github.nimsolated.gdinmc.editor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -66,10 +67,38 @@ class BridgeInstallerTest {
         assertEquals(PROJECT_FILE + "\n" + enabled, Files.readString(project.resolve("project.godot")));
     }
 
+    @Test
+    void anOlderModKeepsTheFilesOfANewerBridge() throws IOException {
+        Path project = project();
+        assertNull(BridgeInstaller.install(bridgeIn("newer", "plugin.cfg", "[plugin]\nversion=\"0.1.0.202612181030\"\n",
+                "game/game.gd", "game\n"), project));
+
+        String kept = BridgeInstaller.install(bridgeIn("older", "plugin.cfg", "[plugin]\nversion=\"0.1.0.202612140900\"\n"), project);
+
+        assertEquals("0.1.0.202612181030", kept);
+        assertEquals("game\n", Files.readString(project.resolve("addons/gdinmc_bridge/game/game.gd")));
+        assertTrue(Files.readString(project.resolve("addons/gdinmc_bridge/plugin.cfg")).contains("202612181030"));
+    }
+
+    @Test
+    void versionsCompareByNumberPartByPart() {
+        assertTrue(BridgeInstaller.compareVersions("0.1.0.202612181030", "0.1.0") > 0);
+        assertTrue(BridgeInstaller.compareVersions("0.1.0.202612140900", "0.1.0.202612181030") < 0);
+        assertTrue(BridgeInstaller.compareVersions("0.1.10", "0.1.9") > 0);
+        assertEquals(0, BridgeInstaller.compareVersions("0.1.0", "0.1.0.0"));
+        assertTrue(BridgeInstaller.compareVersions("", "0.1.0") < 0, "a Bridge with no version is older than any");
+    }
+
     private Path bridge(String... namesAndTexts) throws IOException {
-        Path source = Files.createDirectories(folder.resolve("mod").resolve(BridgeInstaller.BRIDGE_FOLDER));
+        return bridgeIn("mod", namesAndTexts);
+    }
+
+    private Path bridgeIn(String modFolder, String... namesAndTexts) throws IOException {
+        Path source = Files.createDirectories(folder.resolve(modFolder).resolve(BridgeInstaller.BRIDGE_FOLDER));
         for (int i = 0; i < namesAndTexts.length; i += 2) {
-            Files.writeString(source.resolve(namesAndTexts[i]), namesAndTexts[i + 1]);
+            Path file = source.resolve(namesAndTexts[i]);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, namesAndTexts[i + 1]);
         }
         return source;
     }

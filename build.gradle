@@ -6,6 +6,18 @@ plugins {
 version = mod_version
 group = mod_group_id
 
+// Each build carries its commit's time in its version, so NeoForge loads the newest of several GDinMC jars and the installer knows
+// a newer Bridge in a project when it sees one (#144).
+String commitTime
+try {
+    var seconds = providers.exec { commandLine 'git', 'log', '-1', '--format=%ct' }.standardOutput.asText.get().trim()
+    commitTime = java.time.format.DateTimeFormatter.ofPattern('yyyyMMddHHmm').withZone(java.time.ZoneOffset.UTC)
+            .format(java.time.Instant.ofEpochSecond(seconds.toLong()))
+} catch (Exception ignored) {
+    commitTime = '0'
+}
+var buildVersion = "${mod_version}.${commitTime}".toString()
+
 base {
     archivesName = mod_id
 }
@@ -119,8 +131,12 @@ tasks.named('jar') {
 
 // The mod copies the Bridge into a player's project, so it travels inside the jar.
 tasks.named('processResources', ProcessResources) {
+    inputs.property('buildVersion', buildVersion)
     from('bridge/addons') {
         include 'gdinmc_bridge/**'
+        filesMatching('gdinmc_bridge/plugin.cfg') {
+            filter { String line -> line.startsWith('version=') ? "version=\"${buildVersion}\"".toString() : line }
+        }
     }
 }
 
@@ -213,7 +229,7 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_license            : mod_license,
-            mod_version            : mod_version,
+            mod_version            : buildVersion,
             mod_authors            : mod_authors,
             mod_description        : mod_description
     ]
