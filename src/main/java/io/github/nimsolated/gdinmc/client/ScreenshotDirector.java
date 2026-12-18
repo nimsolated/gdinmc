@@ -28,10 +28,13 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -100,11 +103,19 @@ import org.slf4j.Logger;
  * one frame, past the Owner's limit of 8 at once that both games share, until a burst got both data and nulls. The Saved marker
  * must rise by 1 in each game for a Dictionary whose {@code Health} is a float and whose {@code UUID} is 4 ints, and the SavedBurst
  * marker by 1 once all 50 awaits of a burst ended, at least one with data and at least one with null. The run takes a picture,
- * then kills every entity but players, empties both slots again and waits for the markers to fall. F8 in Focus stops both games
- * and leaves no object, buffer or texture behind, and the game's autoload is gone from the project afterwards. Last, the run asks
- * the editor to quit and checks that the connection ends with a normal close. The checks of milestones 1 to 4 and of the work merged
- * between them, and the questions to the Bridge's test probe, the input calls and the picture taking they use, are in the git history
- * of this file and come back when that work changes.
+ * then kills every entity but players, empties both slots again and waits for the markers to fall.
+ *
+ * <p>Then the render distance. The run sets it to 12, takes the Owner 128 blocks south, 8 chunks from the games, and waits until
+ * the client holds every chunk the server sends there, the games' included, so no chunk loads later. It kills the Owner, because
+ * the server sends a dead player no packets that unload chunks, and sets the render distance to 2. The client then keeps only the 5
+ * chunks round the Owner and drops the games' chunks with no unload event. Blocks in unloaded chunks are air, so in each game an
+ * object that rested on the floor must fall more than 3 blocks below the lowest object at the shrink. The run respawns the Owner,
+ * sets the render distance back, brings the Owner home and takes a picture.
+ *
+ * <p>Then F8 in Focus stops both games and leaves no object, buffer or texture behind, and the game's autoload is gone from the
+ * project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks of
+ * milestones 1 to 4 and of the work merged between them, and the questions to the Bridge's test probe, the input calls and the
+ * picture taking they use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -193,6 +204,12 @@ public final class ScreenshotDirector {
     private static final double[] BLOCK_SPOT = {-0.5, 0.5, -5.5};
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
+    /** How far south of the games the Owner goes: 8 chunks, past the 5 the client keeps at the short render distance. */
+    private static final int FAR_SOUTH = 128;
+    private static final int LONG_RENDER_DISTANCE = 12;
+    private static final int SHORT_RENDER_DISTANCE = 2;
+    /** How far below the lowest object at the shrink an object must fall once its floor is air. */
+    private static final double FALL = 3;
     private record View(String shot, CameraType camera, float pitch) {
     }
 
@@ -212,6 +229,7 @@ public final class ScreenshotDirector {
     private static final View ITEMS_VIEW = views("items").get(0);
     private static final View SERVER_VALUES_VIEW = views("server_values").get(0);
     private static final View SAVED_DATA_VIEW = views("saved_data").get(0);
+    private static final View RENDER_DISTANCE_VIEW = views("render_distance").get(0);
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
@@ -221,8 +239,9 @@ public final class ScreenshotDirector {
         REMOVING_THE_STAIRS, CHECKING_THE_OWNER, SUMMONING_THE_PIG, TELEPORTING_THE_PIG, KILLING_THE_PIG, SUMMONING_THE_PIG_AGAIN,
         TAKING_THE_ENTITY_PICTURES, SUMMONING_THE_ITEM, TAKING_THE_BODY_PICTURES, KILLING_THE_ENTITIES, HOLDING_THE_SWORD,
         FILLING_HOTBAR_SLOT_4, DROPPING_THE_APPLES, SUMMONING_THE_HURT_PIG, TAKING_THE_ITEMS_PICTURE, READING_THE_SERVER_VALUES,
-        TAKING_THE_SERVER_VALUES_PICTURE, READING_THE_SAVED_DATA, TAKING_THE_SAVED_DATA_PICTURE, CLEARING_THE_ITEMS, FOCUS_TO_STOP,
-        STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        TAKING_THE_SERVER_VALUES_PICTURE, READING_THE_SAVED_DATA, TAKING_THE_SAVED_DATA_PICTURE, CLEARING_THE_ITEMS,
+        GOING_FAR_FROM_THE_GAMES, DYING_FAR_FROM_THE_GAMES, SHRINKING_THE_RENDER_DISTANCE, RESPAWNING, COMING_HOME,
+        TAKING_THE_RENDER_DISTANCE_PICTURE, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -248,6 +267,11 @@ public final class ScreenshotDirector {
     private static int ticksAtRest;
     /** The frames in which game 0's Pig marker stood between the pig's two places while it was teleported. */
     private static int framesInBetween;
+    /** Where the Owner stood before going far from the games, and the render distance then. */
+    private static Vec3 home;
+    private static int renderDistanceBefore;
+    /** Per game, the height of its lowest object when the render distance shrank. */
+    private static final double[] LOWEST_AT_SHRINK = new double[GAMES];
 
     private ScreenshotDirector() {
     }
@@ -294,7 +318,10 @@ public final class ScreenshotDirector {
                 }
             }
             case OPENING_THE_WORLD -> {
-                if (minecraft.level != null && minecraft.player != null && minecraft.screen == null) {
+                if (minecraft.player != null && minecraft.player.isDeadOrDying()) {
+                    // A failed run can leave the Owner dead in the kept world, and the death screen would hold the run.
+                    minecraft.player.respawn();
+                } else if (minecraft.level != null && minecraft.player != null && minecraft.screen == null) {
                     enter(Phase.SETTLING_IN_THE_WORLD);
                 }
             }
@@ -634,6 +661,65 @@ public final class ScreenshotDirector {
                         "both games to see the items and the pig gone", "kill @e[type=!player]",
                         "item replace entity @p weapon.mainhand with minecraft:air", "item replace entity @p hotbar.4 with minecraft:air")) {
                     LOGGER.info("[screenshots] Both games saw the items and the pig gone, and the Owner's slots empty");
+                    enter(Phase.GOING_FAR_FROM_THE_GAMES);
+                }
+            }
+            case GOING_FAR_FROM_THE_GAMES -> {
+                if (ticksInPhase == 1) {
+                    home = minecraft.player.position();
+                    renderDistanceBefore = minecraft.options.renderDistance().get();
+                    minecraft.options.renderDistance().set(LONG_RENDER_DISTANCE);
+                    runCommands(minecraft, List.of("tp @p " + at(home.x, home.y, home.z + FAR_SOUTH)));
+                }
+                // Every chunk in, since a chunk that loads later has the games read all their blocks again and hides the drop.
+                if (waitUntil(minecraft.player.getZ() > home.z + FAR_SOUTH - 1 && gamesChunksLoaded(minecraft)
+                        && allChunksArrived(minecraft), "the Owner %d blocks south of the games, with every chunk loaded".formatted(FAR_SOUTH))) {
+                    LOGGER.info("[screenshots] The Owner stands {} blocks south of the games, and the client holds their chunks", FAR_SOUTH);
+                    enter(Phase.DYING_FAR_FROM_THE_GAMES);
+                }
+            }
+            case DYING_FAR_FROM_THE_GAMES -> {
+                // The server forgets a dead player's chunks without telling the client, so the shrink posts no unload event.
+                if (afterCommands(minecraft, minecraft.player.isDeadOrDying(), "the Owner to die", "kill @p")) {
+                    enter(Phase.SHRINKING_THE_RENDER_DISTANCE);
+                }
+            }
+            case SHRINKING_THE_RENDER_DISTANCE -> {
+                if (ticksInPhase == 1) {
+                    for (int slot = 0; slot < GAMES; slot++) {
+                        LOWEST_AT_SHRINK[slot] = lowestObject(slot);
+                    }
+                    minecraft.options.renderDistance().set(SHORT_RENDER_DISTANCE);
+                }
+                if (waitUntil(lowestObject(0) < LOWEST_AT_SHRINK[0] - FALL && lowestObject(1) < LOWEST_AT_SHRINK[1] - FALL,
+                        "an object to fall where the dropped chunks were, in both games")) {
+                    LOGGER.info("[screenshots] At render distance {} the client dropped the games' chunks, and an object fell more than {} "
+                            + "blocks in both games: {} and {}", SHORT_RENDER_DISTANCE, FALL, lowestObject(0), lowestObject(1));
+                    enter(Phase.RESPAWNING);
+                }
+            }
+            case RESPAWNING -> {
+                if (ticksInPhase == 1) {
+                    minecraft.options.renderDistance().set(renderDistanceBefore);
+                    minecraft.player.respawn();
+                }
+                if (waitUntil(!minecraft.player.isDeadOrDying(), "the Owner to respawn")) {
+                    runCommands(minecraft, List.of("tp @p " + at(home.x, home.y, home.z)));
+                    enter(Phase.COMING_HOME);
+                }
+            }
+            case COMING_HOME -> {
+                if (waitUntil(minecraft.player.position().distanceTo(home) < 0.1
+                        && minecraft.levelRenderer.isSectionCompiled(BlockPos.containing(home).below()), "the Owner to come home")) {
+                    // The Owner's death message would be in the picture.
+                    minecraft.gui.getChat().clearMessages(false);
+                    enter(Phase.TAKING_THE_RENDER_DISTANCE_PICTURE);
+                }
+            }
+            case TAKING_THE_RENDER_DISTANCE_PICTURE -> {
+                camera = RENDER_DISTANCE_VIEW.camera();
+                pitch = RENDER_DISTANCE_VIEW.pitch();
+                if (shotSaved(RENDER_DISTANCE_VIEW.shot())) {
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -746,6 +832,45 @@ public final class ScreenshotDirector {
             games += objects != null && objects.count() == SAMPLE_OBJECTS ? 1 : 0;
         }
         return games;
+    }
+
+    /** The height of the lowest live object in the game in {@code slot}, in the game's space. */
+    private static double lowestObject(int slot) {
+        GameObjects objects = GameObjectRenderer.objects(slot);
+        double lowest = Double.POSITIVE_INFINITY;
+        for (int id = 0; objects != null && id < objects.capacity(); id++) {
+            if (objects.live(id)) {
+                lowest = Math.min(lowest, objects.transform(id, 10));
+            }
+        }
+        return lowest;
+    }
+
+    /** Whether the client holds the chunk that each game's origin is in. */
+    private static boolean gamesChunksLoaded(Minecraft minecraft) {
+        for (int slot = 0; slot < GAMES; slot++) {
+            double[] origin = {0, 0, 0};
+            GamePlay.placement(slot).toWorld(origin);
+            if (minecraft.level.getChunkSource().getChunk(SectionPos.blockToSectionCoord(origin[0]),
+                    SectionPos.blockToSectionCoord(origin[2]), false) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether the client holds every chunk the server sends the Owner at the long render distance. */
+    private static boolean allChunksArrived(Minecraft minecraft) {
+        ChunkPos centre = minecraft.player.chunkPosition();
+        ChunkTrackingView view = ChunkTrackingView.of(centre, LONG_RENDER_DISTANCE);
+        for (int x = centre.x - LONG_RENDER_DISTANCE - 1; x <= centre.x + LONG_RENDER_DISTANCE + 1; x++) {
+            for (int z = centre.z - LONG_RENDER_DISTANCE - 1; z <= centre.z + LONG_RENDER_DISTANCE + 1; z++) {
+                if (view.contains(x, z) && minecraft.level.getChunkSource().getChunk(x, z, false) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /** How far the marker with {@code scale} stands above where main.tscn puts it in the game in {@code slot}, or NaN without it. */
