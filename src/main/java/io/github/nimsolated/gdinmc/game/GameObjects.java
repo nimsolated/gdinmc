@@ -43,9 +43,15 @@ public final class GameObjects {
     /** The box of the unit quad every sprite draws, in the quad's own space. */
     private static final float[] UNIT_QUAD = {0, 0, 0, 1, 1, 0};
     private static final int[] NO_MATERIALS = {};
-    /** A basis whose volume is at most this share of its columns' lengths multiplied flattens space, for {@link #normalMatrix}. */
+    /**
+     * A basis whose volume is at most this share of its columns' lengths multiplied flattens space, for {@link #normalMatrix}.
+     * game_object.vsh keeps the same value for a MultiMesh instance's basis, since GLSL cannot read a Java constant.
+     */
     private static final float FLAT_VOLUME = 1e-6f;
-    /** A column left with at most this share of its length once the columns before it are taken out spans nothing new. */
+    /**
+     * A column left with at most this share of its length once the columns before it are taken out spans nothing new. game_object.vsh
+     * keeps the same value.
+     */
     private static final float FLAT_COLUMN = 1e-3f;
 
     private boolean[] live = new boolean[FIRST_CAPACITY];
