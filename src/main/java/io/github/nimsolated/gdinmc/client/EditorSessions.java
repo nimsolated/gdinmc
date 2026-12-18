@@ -182,14 +182,20 @@ public final class EditorSessions {
     }
 
     private static void start(Minecraft minecraft, Path godot, Path project) {
+        String newerBridge;
         try {
             // Also brings an older copy up to date, so the two sides speak the same protocol.
-            BridgeInstaller.install(bridgeSource(), project);
+            newerBridge = BridgeInstaller.install(bridgeSource(), project);
         } catch (IOException | RuntimeException e) {
             LOGGER.error("The GDinMC Bridge could not be added to {}", project, e);
             minecraft.setScreen(null);
             minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.install_failed", String.valueOf(e.getMessage())));
             return;
+        }
+        if (newerBridge != null) {
+            String modVersion = ModList.get().getModContainerById(ModIdentity.MOD_ID)
+                    .map(container -> container.getModInfo().getVersion().toString()).orElse("?");
+            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.bridge_newer", newerBridge, modVersion));
         }
         try {
             current = EditorSession.start(godot, project, minecraft.gameDirectory.toPath().resolve("gdinmc").resolve("godot.log"), TEST_RUN);

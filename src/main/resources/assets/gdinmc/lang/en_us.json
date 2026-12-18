@@ -34,6 +34,7 @@
   "gdinmc.configuration.ticksBetweenPictures": "Ticks between pictures",
   "gdinmc.configuration.ticksBetweenPictures.tooltip": "The fewest ticks between two pictures of one editor. 4 is five pictures a second.",
   "gdinmc.message.install_failed": "GDinMC: the Bridge could not be added to the project: %s",
+  "gdinmc.message.bridge_newer": "GDinMC: this project's Bridge %s is newer than this GDinMC %s, so it was left as it is. Update GDinMC if the editor misbehaves.",
   "gdinmc.picker.title": "Godot projects",
   "gdinmc.picker.open": "Open in the editor",
   "gdinmc.picker.empty": "Godot's project list is empty. Add your projects in Godot's Project Manager.",
