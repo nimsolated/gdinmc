@@ -320,10 +320,10 @@ may belong to another entity later: keep the handle, not the node.
 
 Every entity that moves costs the game a little each tick, so thousands of moving mobs near you can lower the game's frame rate.
 
-The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them. With the export mode "Export all
-resources in the project", Godot's default, that needs nothing from you. With "Export selected scenes" or "Export selected
-resources", Godot leaves out a script that your scenes use only by its class name, and every script that uses the classes fails
-to parse. Add `addons/gdinmc_bridge/*` to the preset's "Filters to export non-resource files/folders".
+The six scripts are in `addons/gdinmc_bridge/minecraft/`, and an exported game keeps them in every export mode. "Export
+selected scenes" and "Export selected resources" leave out a script that your scenes use only by its class name. With those
+modes the Bridge adds the six scripts, and the Bridge scripts they preload, to the export itself. It does that only while the
+Bridge is enabled in the editor you export from.
 
 A project with its own class named like one of the six gets a parse error from Godot in the scripts that use that name. When
 the project opens, the Bridge writes a warning with your script's path to the editor's Output. Rename your class, since the

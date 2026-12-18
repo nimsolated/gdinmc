@@ -11,6 +11,7 @@ const FrameCapture := preload("frame_capture.gd")
 const GameDebugger := preload("game_debugger.gd")
 const GameRun := preload("game_run.gd")
 const InputInjector := preload("input_injector.gd")
+const MinecraftExport := preload("minecraft_export.gd")
 const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
 const WindowPlacement := preload("window_placement.gd")
@@ -25,6 +26,7 @@ var _connection: BridgeConnection
 var _frame_capture: FrameCapture
 var _game_debugger: GameDebugger
 var _input_injector := InputInjector.new()
+var _minecraft_export := MinecraftExport.new()
 var _test_probe: TestProbe
 var _test_scene_pending := false
 ## What the mod last heard about Godot's mouse capture.
@@ -40,6 +42,8 @@ var _own_window: WindowPlacement
 func _enter_tree() -> void:
 	# Left in project.godot when Minecraft or the editor was killed during a game. Plain Godot cleans it too.
 	GameRun.set_autoload(false)
+	# The players export in their own editor sessions too.
+	add_export_plugin(_minecraft_export)
 	for path in GameRun.class_name_clashes(ProjectSettings.get_global_class_list()):
 		push_warning(("GDinMC Bridge: %s takes the name of one of the Bridge's Minecraft classes, so scripts that use the"
 				+ " name fail to parse. Rename its class_name.") % path)
@@ -77,6 +81,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	remove_export_plugin(_minecraft_export)
 	if _test_probe:
 		remove_control_from_container(CONTAINER_TOOLBAR, _test_probe.text_field)
 		_test_probe.text_field.queue_free()
