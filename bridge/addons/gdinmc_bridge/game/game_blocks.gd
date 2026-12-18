@@ -199,8 +199,10 @@ func _poll() -> void:
 		i += 1
 		_apply_mask(node)
 		if (node is RigidBody3D or node is CharacterBody3D) and (node as CollisionObject3D).collision_mask != 0:
+			# A character's real velocity: stuck in blocks, one whose script adds gravity every frame gains velocity without
+			# moving, and its region would grow until it took every cell Minecraft sends.
 			var velocity: Vector3 = (node as RigidBody3D).linear_velocity if node is RigidBody3D \
-					else (node as CharacterBody3D).velocity
+					else (node as CharacterBody3D).get_real_velocity()
 			var region := BlockRegions.region(_in_cells(_bounds(node as CollisionObject3D)), velocity.length())
 			_write_region(count, region, node.get_instance_id())
 			count += 1

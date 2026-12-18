@@ -105,7 +105,8 @@ Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block
 block again only when it changes, when a body's region moves over it, when a chunk loads or unloads, or when the render distance
 changes. Moving pistons and shulker
 boxes change shape without a block change, so Minecraft reads those every tick. Up to 32768 blocks around the game's bodies are
-solid, counted body by body. The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
+solid, counted body by body. Only blocks inside the world's height count, so a body that falls out of the world uses none of them.
+The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
 it get none. Past the limit, Minecraft writes one warning to its log and the other blocks are air.
 
 Around each SoftBody3D whose collision mask is not 0, Minecraft sends the blocks within 2 blocks of its points, plus the distance

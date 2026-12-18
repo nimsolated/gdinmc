@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntPredicate;
+import java.util.function.Supplier;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -56,10 +57,14 @@ import org.slf4j.Logger;
  * Gradle task). It opens a flat test world by itself, opens a real Godot editor in the Editor Screen, runs the checks of the work in
  * progress and closes the game, so a change is checked by what the real client does and by its pictures instead of by hand.
  *
+ * <p>A check that waits in vain takes a picture named after its phase, such as {@code failed_summoning_the_item.png}, before it fails
+ * the run, and the entity bodies and stairs checks also say what each game shows instead.
+ *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 75 Game Objects in each. In each game the sample's
+ * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
+ * presses F5 again every 5 seconds until a game starts. It waits for the sample's 75 Game Objects in each game. In each game the sample's
  * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
  * it floated at rest at Play, game 1's 16 blocks east of it. In each game the sample's InMinecraft marker must rise by 1, which it
  * does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007) resolve in the fresh project the run
@@ -70,7 +75,8 @@ import org.slf4j.Logger;
  * {@code time set 13000} and {@code time set noon}, and its Rain marker {@code weather rain} and {@code weather clear}. Its Biome and
  * Light markers must show plains and sky light 15. Its Block marker reads oak stairs in the block that one point of the game's space
  * falls in: the run sets them facing west, then east, in that block in game 0's placement, where game 1's marker must not see them,
- * then in the block 16 blocks east, where game 1's must. The run takes four pictures and removes the stairs.
+ * then in the block of that point in game 1's placement, where game 1's must. That block is 16 blocks east, or 17 when the point lies
+ * on a block's face and rounding takes it across. The run takes four pictures and removes the stairs.
  *
  * <p>Then the entities' handles, in both games. The run starts by killing every entity but players, should a failed run have left one.
  * The game's y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor, at the centre of the block under its
@@ -133,8 +139,12 @@ public final class ScreenshotDirector {
             "gamerule doMobSpawning false", "gamerule doMobLoot false", "time set noon", "weather clear", "kill @e[type=!player]",
             "item replace entity @p weapon.mainhand with minecraft:air", "item replace entity @p hotbar.4 with minecraft:air");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    /** What a failed check that names nothing more says about what it found. */
+    private static final Supplier<String> NOTHING_MORE = () -> "";
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
+    /** How long the run waits for a game after F5 before it presses F5 again. A game connects about 1.5 seconds after F5 on CI. */
+    private static final int TICKS_BEFORE_PLAYING_AGAIN = 100;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
@@ -189,6 +199,9 @@ public final class ScreenshotDirector {
     /** How near its resting place a ball must stand, and for how many ticks: Jolt and GodotPhysics3D rest it a hundredth apart. */
     private static final double AT_REST = 0.05;
     private static final int TICKS_TO_HOLD_STILL = 20;
+    /** Where main.tscn holds the probe's PigBall and ItemBall in the game's space until the item comes. */
+    private static final double[] PIG_BALL_HELD = {-1, 32, -6};
+    private static final double[] ITEM_BALL_HELD = {1, 32, -6};
     /** A diamond sword with sharpness 3, as a command gives it. */
     private static final String SHARP_SWORD = "minecraft:diamond_sword[minecraft:enchantments={levels:{\"minecraft:sharpness\":3}}]";
     /** The probe's HURT_PIG_UUID and APPLES_UUID, as the summon commands give them. */
@@ -241,13 +254,15 @@ public final class ScreenshotDirector {
         FILLING_HOTBAR_SLOT_4, DROPPING_THE_APPLES, SUMMONING_THE_HURT_PIG, TAKING_THE_ITEMS_PICTURE, READING_THE_SERVER_VALUES,
         TAKING_THE_SERVER_VALUES_PICTURE, READING_THE_SAVED_DATA, TAKING_THE_SAVED_DATA_PICTURE, CLEARING_THE_ITEMS,
         GOING_FAR_FROM_THE_GAMES, DYING_FAR_FROM_THE_GAMES, SHRINKING_THE_RENDER_DISTANCE, RESPAWNING, COMING_HOME,
-        TAKING_THE_RENDER_DISTANCE_PICTURE, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, DONE
+        TAKING_THE_RENDER_DISTANCE_PICTURE, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
     private static String pendingShot;
+    /** Why the run fails, kept while it takes the picture of the failure. */
+    private static String failure;
     /** {@link GamePlay#starts()} before a Play, so a restart is told from the game that already ran. */
     private static int startsBefore;
     private static CameraType camera = CameraType.FIRST_PERSON;
@@ -256,8 +271,9 @@ public final class ScreenshotDirector {
     private static int view;
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
-    /** The world's block that holds the probe's BLOCK_SPOT in game 0. */
+    /** The world's blocks that hold the probe's BLOCK_SPOT in game 0 and in game 1. */
     private static BlockPos stairs;
+    private static BlockPos game1Stairs;
     /** PIG_SPOT and ITEM_SPOT in the world. */
     private static double[] pigSpot;
     private static double[] itemSpot;
@@ -265,6 +281,8 @@ public final class ScreenshotDirector {
     private static double[] pigInGame0;
     /** The ticks in a row both games' balls stood at rest. */
     private static int ticksAtRest;
+    /** Per game, the ids of the PigBall's and the ItemBall's objects, or -1. */
+    private static final int[][] BALLS = new int[GAMES][2];
     /** The frames in which game 0's Pig marker stood between the pig's two places while it was teleported. */
     private static int framesInBetween;
     /** Where the Owner stood before going far from the games, and the render distance then. */
@@ -368,6 +386,11 @@ public final class ScreenshotDirector {
                 }
             }
             case STARTING_THE_GAMES -> {
+                // On CI the first scan can outlast TICKS_FOR_THE_FIRST_SCAN, and an F5 inside it starts no game and is not kept.
+                if (!GamePlay.playing() && ticksInPhase % TICKS_BEFORE_PLAYING_AGAIN == 0 && minecraft.screen instanceof EditorScreen) {
+                    LOGGER.info("[screenshots] No game started {} ticks after F5, so the run presses it again", TICKS_BEFORE_PLAYING_AGAIN);
+                    play(minecraft, GLFW.GLFW_KEY_F5);
+                }
                 if (waitUntil(GamePlay.playing(), "the games to start")) {
                     panelCentre = restingPanelCentre(minecraft);
                     enter(Phase.WAITING_FOR_THE_OBJECTS);
@@ -436,33 +459,33 @@ public final class ScreenshotDirector {
             case READING_THE_BIOME_AND_LIGHT -> {
                 if (waitUntil(bothShow(BIOME_SCALE, 1) && bothShow(LIGHT_SCALE, 1), "both games to read plains and sky light 15")) {
                     LOGGER.info("[screenshots] Both games read plains and sky light 15");
-                    double[] spot = BLOCK_SPOT.clone();
-                    GamePlay.placement(0).toWorld(spot);
-                    stairs = BlockPos.containing(spot[0], spot[1], spot[2]);
+                    stairs = blockOfTheSpot(0);
+                    game1Stairs = blockOfTheSpot(1);
                     enter(Phase.PLACING_WEST_STAIRS);
                 }
             }
             case PLACING_WEST_STAIRS -> {
                 // Game 1's block first, should a failed run have left stairs there.
                 if (afterCommands(minecraft, shows(0, BLOCK_SCALE, 1) && shows(1, BLOCK_SCALE, 0),
-                        "game 0 alone to read oak stairs facing west at " + stairs, setBlock(stairs.east(GAME_1_EAST), "air"),
-                        setBlock(stairs, "oak_stairs[facing=west]"))) {
+                        "game 0 alone to read oak stairs facing west at " + stairs, ScreenshotDirector::blockReads,
+                        setBlock(game1Stairs, "air"), setBlock(stairs, "oak_stairs[facing=west]"))) {
                     LOGGER.info("[screenshots] Game 0 reads oak stairs not facing east at {}, and game 1 reads no stairs", stairs);
                     enter(Phase.TURNING_THE_STAIRS_EAST);
                 }
             }
             case TURNING_THE_STAIRS_EAST -> {
                 if (afterCommands(minecraft, shows(0, BLOCK_SCALE, 2) && shows(1, BLOCK_SCALE, 0),
-                        "game 0 alone to read oak stairs facing east", setBlock(stairs, "oak_stairs[facing=east]"))) {
+                        "game 0 alone to read oak stairs facing east", ScreenshotDirector::blockReads,
+                        setBlock(stairs, "oak_stairs[facing=east]"))) {
                     LOGGER.info("[screenshots] Game 0 reads oak stairs facing east, and game 1 reads no stairs");
                     enter(Phase.PLACING_GAME_1_S_STAIRS);
                 }
             }
             case PLACING_GAME_1_S_STAIRS -> {
-                if (afterCommands(minecraft, shows(1, BLOCK_SCALE, 2), "game 1 to read oak stairs facing east 16 blocks east",
-                        setBlock(stairs.east(GAME_1_EAST), "oak_stairs[facing=east]"))) {
-                    LOGGER.info("[screenshots] Game 1 reads oak stairs facing east at {}, {} blocks east of game 0's",
-                            stairs.east(GAME_1_EAST), GAME_1_EAST);
+                if (afterCommands(minecraft, shows(1, BLOCK_SCALE, 2), "game 1 to read oak stairs facing east at " + game1Stairs,
+                        ScreenshotDirector::blockReads, setBlock(game1Stairs, "oak_stairs[facing=east]"))) {
+                    LOGGER.info("[screenshots] Game 1 reads oak stairs facing east at {}, {} blocks east of game 0's", game1Stairs,
+                            game1Stairs.getX() - stairs.getX());
                     view = 0;
                     enter(Phase.TAKING_THE_WORLD_PICTURES);
                 }
@@ -483,8 +506,8 @@ public final class ScreenshotDirector {
             }
             case REMOVING_THE_STAIRS -> {
                 // The shots world is kept, so the run leaves it as it found it.
-                if (afterCommands(minecraft, bothShow(BLOCK_SCALE, 0), "both games to read the stairs gone", setBlock(stairs, "air"),
-                        setBlock(stairs.east(GAME_1_EAST), "air"))) {
+                if (afterCommands(minecraft, bothShow(BLOCK_SCALE, 0), "both games to read the stairs gone", ScreenshotDirector::blockReads,
+                        setBlock(stairs, "air"), setBlock(game1Stairs, "air"))) {
                     LOGGER.info("[screenshots] Both games read the stairs gone");
                     enter(Phase.CHECKING_THE_OWNER);
                 }
@@ -551,10 +574,14 @@ public final class ScreenshotDirector {
                 enter(Phase.SUMMONING_THE_ITEM);
             }
             case SUMMONING_THE_ITEM -> {
+                if (ticksInPhase == 1) {
+                    findTheBalls();
+                }
                 // ballsRest first, since it counts the ticks and must run on every one.
                 if (afterCommands(minecraft, ballsRest() && bothShow(RAY_ITEM_SCALE, 1) && bothShow(RAY_OWNER_SCALE, 1)
                         && gamesWithTheSample() == GAMES, "a ball to rest on the pig and one to fall through the item, the RayItem and "
                         + "RayOwner markers to rise by 1, and no more Game Objects than the sample's, in both games",
+                        ScreenshotDirector::bodyChecks,
                         "summon minecraft:item %s {UUID:[I;5,6,7,8],Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767,Age:-32768}"
                                 .formatted(at(itemSpot[0], itemSpot[1], itemSpot[2])))) {
                     LOGGER.info("[screenshots] Both games' balls rest on the pig's solid body and through the item's detected one, and "
@@ -759,6 +786,12 @@ public final class ScreenshotDirector {
                     throw failed("The editor did not quit when asked");
                 }
             }
+            case FAILING -> {
+                // A picture the screen never draws must not hold the failure back.
+                if (pendingShot == null || ticksInPhase > TICKS_BEFORE_THE_SHOT) {
+                    throw failed(failure);
+                }
+            }
             case DONE -> {
             }
         }
@@ -920,13 +953,63 @@ public final class ScreenshotDirector {
 
     /** Whether a live object stands within AT_REST of {@code height} above the world's {@code spot} in the game in {@code slot}. */
     private static boolean objectAt(int slot, double[] spot, double height) {
-        GameObjects objects = GameObjectRenderer.objects(slot);
+        return objectNear(slot, inGame(slot, spot, height)) >= 0;
+    }
+
+    /** {@code height} above the world's {@code spot}, in the game in {@code slot}'s space. */
+    private static double[] inGame(int slot, double[] spot, double height) {
         double[] point = spot.clone();
         GamePlay.placement(slot).toGame(point);
         point[1] += height;
-        return objects != null && firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < AT_REST
+        return point;
+    }
+
+    /** The first live object within AT_REST of the game's {@code point} in the game in {@code slot}, or -1. */
+    private static int objectNear(int slot, double[] point) {
+        GameObjects objects = GameObjectRenderer.objects(slot);
+        return objects == null ? -1 : firstObject(objects, id -> Math.abs(objects.transform(id, 9) - point[0]) < AT_REST
                 && Math.abs(objects.transform(id, 10) - point[1]) < AT_REST
-                && Math.abs(objects.transform(id, 11) - point[2]) < AT_REST) >= 0;
+                && Math.abs(objects.transform(id, 11) - point[2]) < AT_REST);
+    }
+
+    /** Finds each game's two balls where main.tscn holds them, before the item comes and the probe drops them. */
+    private static void findTheBalls() {
+        for (int slot = 0; slot < GAMES; slot++) {
+            BALLS[slot][0] = objectNear(slot, PIG_BALL_HELD);
+            BALLS[slot][1] = objectNear(slot, ITEM_BALL_HELD);
+        }
+    }
+
+    /** For a failed entity bodies check: in each game, where its balls are against where they should rest, and what else fails. */
+    private static String bodyChecks() {
+        StringBuilder text = new StringBuilder();
+        for (int slot = 0; slot < GAMES; slot++) {
+            GameObjects objects = GameObjectRenderer.objects(slot);
+            text.append(slot == 0 ? "; game " : " game ").append(slot).append(':');
+            ballCheck(text, slot, objects, 0, "pig's", pigSpot, PIG_HEIGHT + BALL_RADIUS);
+            ballCheck(text, slot, objects, 1, "item's", itemSpot, BALL_RADIUS);
+            if (!shows(slot, RAY_ITEM_SCALE, 1)) {
+                text.append(" RayItem stands ").append(markerHeight(slot, RAY_ITEM_SCALE)).append(" high, not 1;");
+            }
+            if (!shows(slot, RAY_OWNER_SCALE, 1)) {
+                text.append(" RayOwner stands ").append(markerHeight(slot, RAY_OWNER_SCALE)).append(" high, not 1;");
+            }
+            int count = objects == null ? 0 : objects.count();
+            if (count != SAMPLE_OBJECTS) {
+                text.append(' ').append(count).append(" Game Objects, not ").append(SAMPLE_OBJECTS).append(';');
+            }
+        }
+        return text.toString();
+    }
+
+    private static void ballCheck(StringBuilder text, int slot, GameObjects objects, int ball, String name, double[] spot,
+            double height) {
+        int id = BALLS[slot][ball];
+        double[] rest = inGame(slot, spot, height);
+        text.append(" the ").append(name).append(" ball ").append(objectAt(slot, spot, height) ? "rests at " : "is at ")
+                .append(objects == null || id < 0 || !objects.live(id) ? "no place"
+                        : at(objects.transform(id, 9), objects.transform(id, 10), objects.transform(id, 11)))
+                .append(", its rest at ").append(at(rest[0], rest[1], rest[2])).append(';');
     }
 
     /** A command's coordinates of {@link #onTheFloor}. */
@@ -946,6 +1029,31 @@ public final class ScreenshotDirector {
         world[1] = Minecraft.getInstance().player.getY();
         world[2] = Math.floor(world[2]) + 0.5;
         return world;
+    }
+
+    /**
+     * The world's block that holds the probe's BLOCK_SPOT in the game in {@code slot}, as the game's query finds it. The Owner stands
+     * at a block's centre, so the spot falls on a block's face, and rounding can put game 1's block 17 blocks east of game 0's.
+     */
+    private static BlockPos blockOfTheSpot(int slot) {
+        double[] spot = BLOCK_SPOT.clone();
+        GamePlay.placement(slot).toWorld(spot);
+        return BlockPos.containing(spot[0], spot[1], spot[2]);
+    }
+
+    /** For a failed stairs check: what each game's Block marker reads, and what the world holds in its block. */
+    private static String blockReads() {
+        StringBuilder text = new StringBuilder();
+        BlockPos[] blocks = {stairs, game1Stairs};
+        for (int slot = 0; slot < GAMES; slot++) {
+            double height = markerHeight(slot, BLOCK_SCALE);
+            String read = Double.isNaN(height) ? "no Block marker" : shows(slot, BLOCK_SCALE, 0) ? "no stairs"
+                    : shows(slot, BLOCK_SCALE, 1) ? "stairs not facing east" : shows(slot, BLOCK_SCALE, 2) ? "stairs facing east"
+                    : "a Block marker " + height + " high";
+            text.append("; game ").append(slot).append(" reads ").append(read).append(" at ").append(blocks[slot])
+                    .append(", where the world holds ").append(Minecraft.getInstance().level.getBlockState(blocks[slot]));
+        }
+        return text.toString();
     }
 
     /** The centre of the Editor Monitor's panel where it floats at rest now, as the monitor draws it. Its size does not move it. */
@@ -994,10 +1102,15 @@ public final class ScreenshotDirector {
 
     /** Runs {@code commands} on the phase's first tick, then tells whether {@code shown} holds yet, failing the run once Godot has had its time. */
     private static boolean afterCommands(Minecraft minecraft, boolean shown, String what, String... commands) {
+        return afterCommands(minecraft, shown, what, NOTHING_MORE, commands);
+    }
+
+    /** As above, and a failure also says what {@code found} finds. */
+    private static boolean afterCommands(Minecraft minecraft, boolean shown, String what, Supplier<String> found, String... commands) {
         if (ticksInPhase == 1) {
             runCommands(minecraft, List.of(commands));
         }
-        return waitUntil(shown, what);
+        return waitUntil(shown, what, found);
     }
 
     private static String setBlock(BlockPos pos, String block) {
@@ -1048,9 +1161,21 @@ public final class ScreenshotDirector {
 
     /** Whether {@code condition} holds yet, failing the run once Godot has had its time. */
     private static boolean waitUntil(boolean condition, String what) {
+        return waitUntil(condition, what, NOTHING_MORE);
+    }
+
+    /**
+     * Whether {@code condition} holds yet. Once Godot has had its time, the run takes a picture named after the phase and fails, saying
+     * also what {@code found} finds.
+     */
+    private static boolean waitUntil(boolean condition, String what, Supplier<String> found) {
         if (!condition && ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
             Screen screen = Minecraft.getInstance().screen;
-            throw failed("Waited in vain for " + what + ", the screen is " + (screen == null ? "none" : screen.getClass().getSimpleName()));
+            failure = "Waited in vain for " + what + ", the screen is " + (screen == null ? "none" : screen.getClass().getSimpleName())
+                    + found.get();
+            pendingShot = "failed_" + phase.name().toLowerCase(Locale.ROOT) + ".png";
+            enter(Phase.FAILING);
+            return false;
         }
         return condition;
     }
