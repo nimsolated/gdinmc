@@ -27,20 +27,24 @@ final class Win32Windows {
         }
     }
 
-    static void keepBehind(long minecraftWindow, long editorWindow) {
-        if (!isBehind(minecraftWindow, editorWindow)) {
-            User32.INSTANCE.SetWindowPos(hwnd(editorWindow), minecraft(minecraftWindow), 0, 0, 0, 0, RESTACK_ONLY);
+    static void keepBehind(long minecraftWindow, long[] windows, int count) {
+        HWND above = minecraft(minecraftWindow);
+        for (int i = 0; i < count; i++) {
+            HWND below = hwnd(windows[i]);
+            if (!isBehind(above, below)) {
+                User32.INSTANCE.SetWindowPos(below, above, 0, 0, 0, 0, RESTACK_ONLY);
+            }
+            above = below;
         }
     }
 
     /** Windows keeps hidden windows a program owns above it. */
-    private static boolean isBehind(long minecraftWindow, long editorWindow) {
-        HWND editor = hwnd(editorWindow);
-        HWND next = User32.INSTANCE.GetWindow(minecraft(minecraftWindow), NEXT);
-        for (int i = 0; i < MOST_HIDDEN_WINDOWS && next != null && !next.equals(editor) && !User32.INSTANCE.IsWindowVisible(next); i++) {
+    private static boolean isBehind(HWND above, HWND below) {
+        HWND next = User32.INSTANCE.GetWindow(above, NEXT);
+        for (int i = 0; i < MOST_HIDDEN_WINDOWS && next != null && !next.equals(below) && !User32.INSTANCE.IsWindowVisible(next); i++) {
             next = User32.INSTANCE.GetWindow(next, NEXT);
         }
-        return editor.equals(next);
+        return below.equals(next);
     }
 
     static int[] pointer() {

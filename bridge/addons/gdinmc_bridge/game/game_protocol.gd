@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 5
+const GAME_PROTOCOL_VERSION := 6
 const HEADER_BYTES := 5
 
 ## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
@@ -74,6 +74,8 @@ enum MessageType {
 	BODY = 11,
 	POINTS = 12,
 	QUERY = 13,
+	## The first message of the game's second connection, its view link, which carries its pictures.
+	VIEW_HELLO = 14,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
@@ -179,6 +181,21 @@ enum FreeKind {
 	MATERIAL = 3,
 	OBJECT = 4,
 }
+
+
+## [param window] is the game window's native handle, which the mod keeps behind Minecraft's, and [param process] the game's
+## process id. [param game] is the id the game's WELCOME gave it.
+static func encode_view_hello(token: String, game: int, window: int, process: int) -> PackedByteArray:
+	var bytes := token.to_utf8_buffer()
+	var message := StreamPeerBuffer.new()
+	message.put_u32(1 + 2 + bytes.size() + 4 + 8 + 4)
+	message.put_u8(MessageType.VIEW_HELLO)
+	message.put_u16(bytes.size())
+	message.put_data(bytes)
+	message.put_u32(game)
+	message.put_u64(window)
+	message.put_u32(process)
+	return message.data_array
 
 
 static func encode_hello(token: String) -> PackedByteArray:
@@ -421,7 +438,8 @@ static func write_saved_data_query(bytes: PackedByteArray, request: int, id: int
 
 
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
-## it is malformed or of a type this game does not read. BLOCK_SHAPES has [code]&"shapes"[/code], its box
+## it is malformed or of a type this game does not read. WELCOME has [code]&"game"[/code], the id the game's view
+## link gives. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
 ## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes. STRINGS has [code]&"first"[/code], the index of
 ## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index. PLACEMENT has
@@ -437,9 +455,9 @@ static func decode(message: PackedByteArray) -> Dictionary:
 	var type := message[4]
 	match type:
 		MessageType.WELCOME:
-			if message.size() != HEADER_BYTES:
+			if message.size() != HEADER_BYTES + 4:
 				return {}
-			return {&"type": type}
+			return {&"type": type, &"game": message.decode_u32(HEADER_BYTES)}
 		MessageType.BLOCK_SHAPES:
 			return _decode_block_shapes(message)
 		MessageType.BLOCK_CELLS:

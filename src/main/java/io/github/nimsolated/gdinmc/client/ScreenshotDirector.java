@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -31,6 +32,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -59,9 +62,17 @@ import org.slf4j.Logger;
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture arrives in Focus at the window's size. Then F5 in the editor starts the game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
- * presses F5 again every 5 seconds until a game starts. It waits for the sample's 75 Game Objects in each game. In each game the sample's
+ * presses F5 again every 5 seconds until a game starts. It waits for the sample's 76 Game Objects in each game. In each game the sample's
  * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
  * it floated at rest at Play, game 1's 16 blocks east of it.
+ *
+ * <p>Then it checks the games' own pictures in the world (ADR 0008), with the GUI hidden so no crosshair or hand covers them. The
+ * sample's ShaderBox, which only Godot can draw, must show its shader's green. The TiltedBox's left face, which no light of the
+ * sample reaches, must be lit as plain Godot lights a world with no Environment. The Origin marker must show in front of a block behind
+ * it, hide behind a block placed in front of it, show again once that block is gone, and hide behind a pig in front of it, so
+ * Minecraft's depth and the game's meet. The sample's sound probe plays a tone from the Owner's right and tells which ear hears it
+ * louder: the right, and the left once the Owner turns round. Then it takes pictures from four views ({@code view_*.png}) and logs
+ * how many pictures a second arrive and how far behind the camera they are. A local run on another renderer measures 1080p too.
  *
  * <p>Then F8 in Focus stops both games and leaves no object, buffer or texture behind, and the game's autoload is gone from the
  * project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks of
@@ -90,7 +101,7 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 75;
+    private static final int SAMPLE_OBJECTS = 76;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
     /** The scale of the Origin marker at the game's (0, 0, 0) in {@code bridge/sample/main.tscn}, which tells it from the others. */
@@ -99,10 +110,33 @@ public final class ScreenshotDirector {
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
+    /** The centre of the front face of the sample's ShaderBox, in the game's space, with only sky behind it from the Owner's eyes. */
+    private static final double[] SHADER_BOX_FRONT = {-5, 4, -8.5};
+    /** The centre of the TiltedBox's left face, in the game's space. No light of the sample's reaches it. */
+    private static final double[] SHADED_FACE = {4, 0.683013, -3.5};
+    /** The scales sound_probe.gd gives its body when the left or the right ear hears its tone louder. */
+    private static final float LEFT_LOUDER = 0.61f;
+    private static final float RIGHT_LOUDER = 0.62f;
+    /** How many pictures must arrive after the camera moved before a view's picture is taken. */
+    private static final int PICTURES_TO_CATCH_UP = 4;
+    /** The measurement starts this many ticks into its phase, once a resize has settled. */
+    private static final int TICKS_BEFORE_MEASURING = 20;
+    private static final int TICKS_TO_MEASURE = 100;
+    /** How much the marker's pixel must change, red, green and blue together, to count as something else. */
+    private static final int OTHER_COLOUR = 90;
+
+    private record View(String name, CameraType camera, float pitch) {
+    }
+
+    private static final List<View> VIEWS = List.of(new View("first_person", CameraType.FIRST_PERSON, 0),
+            new View("third_person_back", CameraType.THIRD_PERSON_BACK, 0), new View("third_person_front", CameraType.THIRD_PERSON_FRONT, 0),
+            new View("from_above", CameraType.THIRD_PERSON_BACK, 45));
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, FOCUS_TO_STOP, STOPPING,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, WAITING_FOR_THE_PICTURES,
+        CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
+        CHECKING_THE_ENTITY_IN_FRONT, HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, FOCUS_TO_STOP, STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -117,6 +151,18 @@ public final class ScreenshotDirector {
     private static float pitch;
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
+    /** The world point whose pixel the next frame reads, or null. */
+    private static double[] pixelAt;
+    /** The last pixel read, red in the low byte as NativeImage gives it, or -1 before the first. */
+    private static int pixel = -1;
+    /** The Origin marker's pixel with only a block behind it. */
+    private static int markerColour;
+    private static int viewShot;
+    private static boolean viewShotTaken;
+    private static long picturesBefore;
+    private static long framesDrawn;
+    private static long framesBefore;
+    private static boolean measuredLarge;
 
     private ScreenshotDirector() {
     }
@@ -235,9 +281,142 @@ public final class ScreenshotDirector {
                         .formatted(GAME_1_EAST))) {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
-                    // Play ended Focus, so G brings it back for F8.
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                    minecraft.options.hideGui = true;
+                    enter(Phase.WAITING_FOR_THE_PICTURES);
+                }
+            }
+            case WAITING_FOR_THE_PICTURES -> {
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.showing(1), "both games' first pictures")) {
+                    LOGGER.info("[screenshots] Both games' pictures arrived");
+                    enter(Phase.CHECKING_THE_SHADER_BOX);
+                }
+            }
+            case CHECKING_THE_SHADER_BOX -> {
+                double[] front = SHADER_BOX_FRONT.clone();
+                GamePlay.placement(0).toWorld(front);
+                pixelAt = front;
+                if (waitUntil(pixel != -1 && green(pixel) > red(pixel) + 40 && green(pixel) > blue(pixel) + 40,
+                        "the ShaderBox in its shader's green, the pixel is %s".formatted(colour(pixel)))) {
+                    LOGGER.info("[screenshots] The ShaderBox shows its shader's green, {}", colour(pixel));
+                    enter(Phase.CHECKING_THE_SHADE);
+                }
+            }
+            case CHECKING_THE_SHADE -> {
+                double[] face = SHADED_FACE.clone();
+                GamePlay.placement(0).toWorld(face);
+                pixelAt = face;
+                // The sample has no Environment. Plain Godot then lights it with the project's clear colour on Forward+ and
+                // Mobile, and with no ambient light on Compatibility, the test project's renderer.
+                boolean ambientLight = !System.getProperty("gdinmc.testRenderer", "").isEmpty()
+                        && !System.getProperty("gdinmc.testRenderer").equals("gl_compatibility");
+                boolean black = red(pixel) + green(pixel) + blue(pixel) < 30;
+                if (waitUntil(pixel != -1 && black != ambientLight, "the TiltedBox's unlit face %s, as plain Godot draws it, the pixel is %s"
+                        .formatted(ambientLight ? "in the clear colour's light" : "black", colour(pixel)))) {
+                    LOGGER.info("[screenshots] The TiltedBox's unlit face is lit as in plain Godot, {}", colour(pixel));
+                    runCommands(minecraft, List.of("setblock %s minecraft:white_concrete".formatted(markerBlock(2))));
+                    enter(Phase.CHECKING_THE_MARKER_IN_FRONT);
+                }
+            }
+            case CHECKING_THE_MARKER_IN_FRONT -> {
+                pixelAt = panelCentre;
+                if (waitUntil(pixel != -1 && red(pixel) > green(pixel) + 60 && blue(pixel) > green(pixel) + 30,
+                        "the Origin marker's pink in front of a block, the pixel is %s".formatted(colour(pixel)))) {
+                    markerColour = pixel;
+                    LOGGER.info("[screenshots] The Origin marker shows in front of a block behind it, {}", colour(pixel));
+                    runCommands(minecraft, List.of("setblock %s minecraft:blue_concrete".formatted(markerBlock(-1))));
+                    enter(Phase.CHECKING_THE_BLOCK_IN_FRONT);
+                }
+            }
+            case CHECKING_THE_BLOCK_IN_FRONT -> {
+                pixelAt = panelCentre;
+                if (waitUntil(otherThanTheMarker(), "a block in front of the Origin marker to hide it, the pixel is %s"
+                        .formatted(colour(pixel)))) {
+                    LOGGER.info("[screenshots] A block in front of the Origin marker hides it, {}", colour(pixel));
+                    runCommands(minecraft, List.of("setblock %s minecraft:air".formatted(markerBlock(-1))));
+                    enter(Phase.CHECKING_THE_MARKER_AGAIN);
+                }
+            }
+            case CHECKING_THE_MARKER_AGAIN -> {
+                pixelAt = panelCentre;
+                if (waitUntil(pixel != -1 && !otherThanTheMarker(), "the Origin marker once the block in front is gone, the pixel is %s"
+                        .formatted(colour(pixel)))) {
+                    // A pig at eye height between the eyes and the marker, which stays put and makes no sound.
+                    runCommands(minecraft, List.of("summon minecraft:pig %s {NoAI:1b,Invulnerable:1b,Silent:1b,NoGravity:1b}"
+                            .formatted(at(panelCentre[0], panelCentre[1] - 0.6, panelCentre[2] + 1))));
+                    enter(Phase.CHECKING_THE_ENTITY_IN_FRONT);
+                }
+            }
+            case CHECKING_THE_ENTITY_IN_FRONT -> {
+                pixelAt = panelCentre;
+                if (waitUntil(otherThanTheMarker(), "a pig in front of the Origin marker to hide it, the pixel is %s"
+                        .formatted(colour(pixel)))) {
+                    LOGGER.info("[screenshots] A pig in front of the Origin marker hides it, {}", colour(pixel));
+                    pixelAt = null;
+                    runCommands(minecraft, List.of("setblock %s minecraft:air".formatted(markerBlock(2))));
+                    // Discarded, not killed, so no dying pig lies in the view pictures.
+                    IntegratedServer server = minecraft.getSingleplayerServer();
+                    server.execute(() -> server.overworld().getEntities(EntityType.PIG, pig -> true).forEach(Entity::discard));
+                    enter(Phase.HEARING_THE_RIGHT);
+                }
+            }
+            case HEARING_THE_RIGHT -> {
+                if (waitUntil(markerPlace(0, RIGHT_LOUDER) != null, "the tone on the Owner's right to be louder on the right")) {
+                    LOGGER.info("[screenshots] The tone on the Owner's right is louder on the right");
+                    yaw = START_YAW - 180;
+                    enter(Phase.HEARING_THE_LEFT);
+                }
+            }
+            case HEARING_THE_LEFT -> {
+                if (waitUntil(markerPlace(0, LEFT_LOUDER) != null, "the tone to be louder on the left once the Owner turned round")) {
+                    LOGGER.info("[screenshots] Turned round, the Owner hears the tone louder on the left");
+                    yaw = START_YAW;
+                    viewShot = 0;
+                    showView(VIEWS.get(0));
+                    enter(Phase.SHOOTING_THE_VIEWS);
+                }
+            }
+            case SHOOTING_THE_VIEWS -> {
+                if (pendingShot != null) {
+                    // The camera stays until the frame has taken the picture.
+                } else if (viewShotTaken) {
+                    viewShotTaken = false;
+                    viewShot++;
+                    if (viewShot < VIEWS.size()) {
+                        showView(VIEWS.get(viewShot));
+                        ticksInPhase = 0;
+                    } else {
+                        showView(VIEWS.get(0));
+                        enter(Phase.MEASURING);
+                    }
+                } else if (waitUntil(GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP,
+                        "the game's pictures to follow the camera to " + VIEWS.get(viewShot).name())) {
+                    pendingShot = "view_" + VIEWS.get(viewShot).name() + ".png";
+                    viewShotTaken = true;
+                }
+            }
+            case MEASURING -> {
+                if (ticksInPhase == TICKS_BEFORE_MEASURING) {
+                    picturesBefore = GameViewRenderer.picturesShown(0);
+                    framesBefore = framesDrawn;
+                } else if (ticksInPhase == TICKS_BEFORE_MEASURING + TICKS_TO_MEASURE) {
+                    var target = minecraft.getMainRenderTarget();
+                    String renderer = System.getProperty("gdinmc.testRenderer", "");
+                    double seconds = TICKS_TO_MEASURE / 20.0;
+                    LOGGER.info("[screenshots] At {}x{} on {}: {} pictures a second, {} frames a second, the shown picture {} VIEWs behind",
+                            target.width, target.height, renderer.isEmpty() ? "the project's renderer" : renderer,
+                            String.format(Locale.ROOT, "%.1f", (GameViewRenderer.picturesShown(0) - picturesBefore) / seconds),
+                            String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds), GameViewRenderer.viewsBehind(0));
+                    if (!measuredLarge && !renderer.isEmpty()) {
+                        // Only a local run picks a renderer, and only there is 1080p worth its time.
+                        measuredLarge = true;
+                        GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), 1920, 1080);
+                        enter(Phase.MEASURING);
+                    } else {
+                        minecraft.options.hideGui = false;
+                        // Play ended Focus, so G brings it back for F8.
+                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                        enter(Phase.FOCUS_TO_STOP);
+                    }
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -248,7 +427,8 @@ public final class ScreenshotDirector {
             }
             case STOPPING -> {
                 if (waitUntil(!GamePlay.playing() && GameObjectRenderer.objects(0) == null && GameObjectRenderer.objects(1) == null
-                        && GameObjectRenderer.openBuffers() == 0 && GameObjectRenderer.openTextures() == 0,
+                        && GameObjectRenderer.openBuffers() == 0 && GameObjectRenderer.openTextures() == 0
+                        && !GameViewRenderer.showing(0) && !GameViewRenderer.showing(1),
                         "F8 to stop both games and clear their objects")) {
                     LOGGER.info("[screenshots] F8 stopped both games, and their objects, buffers and textures are gone");
                     enter(Phase.REMOVING_THE_AUTOLOAD);
@@ -306,13 +486,60 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || pendingShot == null) {
+        if (!ENABLED) {
             return;
         }
+        framesDrawn++;
         Minecraft minecraft = Minecraft.getInstance();
-        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
-                message -> LOGGER.info("[screenshots] {}", message.getString()));
-        pendingShot = null;
+        if (pixelAt != null) {
+            int[] at = new int[2];
+            if (GameViewRenderer.screenPixel(pixelAt[0], pixelAt[1], pixelAt[2], at)) {
+                try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                    pixel = frame.getPixelRGBA(Math.clamp(at[0], 0, frame.getWidth() - 1), Math.clamp(at[1], 0, frame.getHeight() - 1));
+                }
+            }
+            // One read a tick: a whole frame's readback is slow under CI's software rendering.
+            pixelAt = null;
+        }
+        if (pendingShot != null) {
+            Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
+                    message -> LOGGER.info("[screenshots] {}", message.getString()));
+            pendingShot = null;
+        }
+    }
+
+    private static void showView(View view) {
+        camera = view.camera();
+        pitch = view.pitch();
+        picturesBefore = GameViewRenderer.picturesShown(0);
+    }
+
+    /** The block {@code north} blocks north of the Origin marker's, so behind it for the Owner, who faces north. */
+    private static String markerBlock(int north) {
+        return "%d %d %d".formatted((int) Math.floor(panelCentre[0]), (int) Math.floor(panelCentre[1]),
+                (int) Math.floor(panelCentre[2]) - north);
+    }
+
+    private static boolean otherThanTheMarker() {
+        int distance = Math.abs(red(pixel) - red(markerColour)) + Math.abs(green(pixel) - green(markerColour))
+                + Math.abs(blue(pixel) - blue(markerColour));
+        return pixel != -1 && distance > OTHER_COLOUR;
+    }
+
+    private static int red(int abgr) {
+        return abgr & 0xFF;
+    }
+
+    private static int green(int abgr) {
+        return abgr >> 8 & 0xFF;
+    }
+
+    private static int blue(int abgr) {
+        return abgr >> 16 & 0xFF;
+    }
+
+    private static String colour(int abgr) {
+        return "rgb(%d, %d, %d)".formatted(red(abgr), green(abgr), blue(abgr));
     }
 
     /** The live marker of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */
@@ -436,6 +663,9 @@ public final class ScreenshotDirector {
     private static void enter(Phase next) {
         phase = next;
         ticksInPhase = 0;
+        // Each check reads its own pixel, never one read for the phase before, also not in the frame after this tick.
+        pixelAt = null;
+        pixel = -1;
     }
 
     /** A failed run crashes the game, so that the Gradle task and the CI job that run it fail too. */

@@ -26,6 +26,8 @@ public final class Messages {
     public static final byte MOUSE_MODE = 4;
     /** The shape Godot gives its pointer, numbered as DisplayServer.CursorShape numbers it. */
     public static final byte CURSOR_SHAPE = 5;
+    /** On a view link: the game's picture of its world for a VIEW, its colour then its depth. */
+    public static final byte VIEW_FRAME = 6;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -41,6 +43,11 @@ public final class Messages {
     public static final byte STOP_GAME = 110;
     /** Whether the running game is paused with the world: 1 to pause, 0 to go on. */
     public static final byte GAME_SUSPEND = 111;
+    /** On a view link: where the game's world camera stands for its next picture, and how it sees. */
+    public static final byte VIEW = 112;
+
+    /** The view id, width and height that open a VIEW_FRAME payload, before its colour and depth. */
+    public static final int VIEW_FRAME_HEAD_BYTES = 12;
 
     /** Godot's last DisplayServer.CursorShape, CURSOR_HELP. */
     public static final int MAX_CURSOR_SHAPE = 16;
@@ -71,6 +78,15 @@ public final class Messages {
     }
 
     public record WindowRect(int x, int y, int width, int height) {
+    }
+
+    /** A VIEW_FRAME's head: the VIEW it answers and its size. Colour and depth follow, each 4 bytes a pixel. */
+    public record ViewFrameHead(int view, int width, int height) {
+
+        /** The bytes of the colour, and as many again of the depth. */
+        public int pictureBytes() {
+            return width * height * 4;
+        }
     }
 
     /**
@@ -161,6 +177,46 @@ public final class Messages {
         ByteBuffer message = message(WINDOW_RECT, 16);
         message.putInt(rect.x()).putInt(rect.y()).putInt(rect.width()).putInt(rect.height());
         return message.flip();
+    }
+
+    /**
+     * A VIEW: the picture's id and size, the camera's place in the game's space and its basis as Godot's x, y and z axes, the tangent of
+     * half its vertical field of view, and its near and far planes.
+     */
+    public static ByteBuffer encodeView(int view, int width, int height, float[] origin, float[] basis, float tanHalfFovY, float near,
+            float far) {
+        ByteBuffer message = message(VIEW, 12 + 3 * 4 + 9 * 4 + 3 * 4);
+        message.putInt(view).putInt(width).putInt(height);
+        for (float value : origin) {
+            message.putFloat(value);
+        }
+        for (float value : basis) {
+            message.putFloat(value);
+        }
+        return message.putFloat(tanHalfFovY).putFloat(near).putFloat(far).flip();
+    }
+
+    /** Only the header: the colour and then the depth follow it. */
+    public static ByteBuffer encodeViewFrameHeader(ViewFrameHead head) {
+        ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES + VIEW_FRAME_HEAD_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        header.putInt(1 + VIEW_FRAME_HEAD_BYTES + 2 * head.pictureBytes()).put(VIEW_FRAME).putInt(head.view()).putInt(head.width())
+                .putInt(head.height());
+        return header.flip();
+    }
+
+    /** Reads the id and size that open a VIEW_FRAME payload and checks they account for the rest of it. */
+    public static ViewFrameHead decodeViewFrameHead(ByteBuffer head, int payloadLength) throws ProtocolException {
+        head.order(ByteOrder.LITTLE_ENDIAN);
+        int view = head.getInt();
+        int width = head.getInt();
+        int height = head.getInt();
+        if (width <= 0 || height <= 0 || width > MAX_FRAME_SIDE || height > MAX_FRAME_SIDE) {
+            throw new ProtocolException("VIEW_FRAME has an impossible size %dx%d".formatted(width, height));
+        }
+        if (payloadLength != VIEW_FRAME_HEAD_BYTES + 8L * width * height) {
+            throw new ProtocolException("VIEW_FRAME's length does not match its %dx%d size".formatted(width, height));
+        }
+        return new ViewFrameHead(view, width, height);
     }
 
     /** Reads a HELLO payload, the bytes after the type byte. */

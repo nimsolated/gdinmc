@@ -39,6 +39,8 @@ var _reported_shape := DisplayServer.CURSOR_ARROW
 var _vsync_mode := DisplayServer.VSYNC_ENABLED
 ## The editor window's placement before it followed Minecraft's.
 var _own_window: WindowPlacement
+## Minecraft's window, as its last WINDOW_RECT gave it. A game in Minecraft opens its window there.
+var _minecraft_window := Rect2i()
 
 
 func _enter_tree() -> void:
@@ -54,7 +56,7 @@ func _enter_tree() -> void:
 		return
 	_connection = BridgeConnection.new()
 	var editor_window := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE)
-	var error := _connection.connect_to_mod(port, OS.get_environment("GDINMC_TOKEN"), editor_window)
+	var error := _connection.connect_to_mod(port, BridgeProtocol.encode_hello(OS.get_environment("GDINMC_TOKEN"), editor_window))
 	if error != OK:
 		push_warning("GDinMC Bridge: could not connect to Minecraft on port %d (error %d)" % [port, error])
 		_connection = null
@@ -143,7 +145,8 @@ func _on_message_received(message: Dictionary) -> void:
 				EditorInterface.set_main_screen_editor("3D")
 			_frame_capture.add_credit()
 		BridgeProtocol.MessageType.WINDOW_RECT:
-			WindowFollower.apply(get_window(), message[&"rect"])
+			_minecraft_window = message[&"rect"]
+			WindowFollower.apply(get_window(), _minecraft_window)
 		BridgeProtocol.MessageType.KEY:
 			_input_injector.key(message)
 		BridgeProtocol.MessageType.MOUSE_BUTTON:
@@ -182,7 +185,7 @@ func _on_connection_lost() -> void:
 func _run_scene(scene: String, args: PackedStringArray) -> PackedStringArray:
 	var in_minecraft := _connection != null and not _connection.is_lost() and GameRun.plays_in_minecraft(scene)
 	GameRun.set_autoload(in_minecraft)
-	return GameRun.headless(args) if in_minecraft else args
+	return GameRun.windowed(args, _minecraft_window) if in_minecraft else args
 
 
 ## Deferred, because a Play during a game stops the old game right before it starts the new one,

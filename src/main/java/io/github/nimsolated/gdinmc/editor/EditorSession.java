@@ -26,7 +26,6 @@ import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,8 +66,7 @@ public final class EditorSession implements AutoCloseable {
     /** Lives as long as the session: the editor's Play can start a game at any time, and closing the editor ends it. */
     private final GameLink gameLink;
     private final Object writeLock = new Object();
-    private final Object frameLock = new Object();
-    private final AtomicLong framesReceived = new AtomicLong();
+    private final FrameBuffers<FrameSize> frames = new FrameBuffers<>();
 
     private volatile State state = State.STARTING;
     private volatile String endReason = "";
@@ -78,13 +76,6 @@ public final class EditorSession implements AutoCloseable {
     private volatile long editorWindow;
     private @Nullable Process process;
     private @Nullable Path project;
-
-    /** Only the reader thread touches this. */
-    private @Nullable ByteBuffer backBuffer;
-    /** Guarded by {@link #frameLock}. */
-    private @Nullable ByteBuffer frontBuffer;
-    private @Nullable FrameSize frontSize;
-    private boolean frontReady;
 
     /** Credits sent so far. Each frame answers one, so the ones still out are this minus the frames received. Render thread only. */
     private long creditsSent;
@@ -197,19 +188,12 @@ public final class EditorSession implements AutoCloseable {
     }
 
     public long framesReceived() {
-        return framesReceived.get();
+        return frames.received();
     }
 
     /** Uploads the newest frame if one arrived since the last upload. Render thread only. */
     public boolean uploadLatestFrame(FrameSink sink) {
-        synchronized (frameLock) {
-            if (!frontReady || frontBuffer == null || frontSize == null) {
-                return false;
-            }
-            sink.upload(frontBuffer, frontSize.width(), frontSize.height());
-            frontReady = false;
-        }
-        return true;
+        return frames.takeNew((rgba, size) -> sink.upload(rgba, size.width(), size.height()));
     }
 
     /**
@@ -217,18 +201,12 @@ public final class EditorSession implements AutoCloseable {
      * frame for {@link #uploadLatestFrame}, and gives the same frame again until a newer one arrives.
      */
     public long readLatestFrame(FrameSink sink) {
-        synchronized (frameLock) {
-            if (frontBuffer == null || frontSize == null) {
-                return -1;
-            }
-            sink.upload(frontBuffer, frontSize.width(), frontSize.height());
-            return framesReceived.get();
-        }
+        return frames.readNewest((rgba, size) -> sink.upload(rgba, size.width(), size.height()));
     }
 
     /** Asks the Bridge for another picture, unless {@link #CREDITS_IN_FLIGHT} are already asked for. Render thread only. */
     public void requestFrame() {
-        if (state == State.CONNECTED && creditsSent - framesReceived.get() < CREDITS_IN_FLIGHT) {
+        if (state == State.CONNECTED && creditsSent - frames.received() < CREDITS_IN_FLIGHT) {
             creditsSent++;
             send(Messages.encodeFrameCredit());
         }
@@ -269,25 +247,12 @@ public final class EditorSession implements AutoCloseable {
     }
 
     public @Nullable FrameSize latestFrameSize() {
-        synchronized (frameLock) {
-            return frontSize;
-        }
+        return frames.newestMeta();
     }
 
     /** For the client test run: whether the newest frame is a picture rather than one flat color. */
     public boolean latestFrameHasMoreThanOneColour() {
-        synchronized (frameLock) {
-            if (frontBuffer == null) {
-                return false;
-            }
-            int first = frontBuffer.getInt(0);
-            for (int i = 0; i + 4 <= frontBuffer.limit(); i += 4 * 97) {
-                if (frontBuffer.getInt(i) != first) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        return frames.newestHasMoreThanOneColour(Integer.MAX_VALUE);
     }
 
     /** For the client test run only. A player's editor is never stopped by the mod. */
@@ -445,21 +410,9 @@ public final class EditorSession implements AutoCloseable {
     private void receiveFrame(SocketChannel bridge, int payloadLength, ByteBuffer frameSizeBytes) throws IOException {
         readFully(bridge, frameSizeBytes.clear());
         FrameSize size = Messages.decodeFrameSize(frameSizeBytes.flip(), payloadLength);
-        int pixelBytes = size.pixelBytes();
-        ByteBuffer back = backBuffer;
-        if (back == null || back.capacity() < pixelBytes) {
-            back = ByteBuffer.allocateDirect(pixelBytes);
-        }
-        readFully(bridge, back.clear().limit(pixelBytes));
-        back.flip();
-        synchronized (frameLock) {
-            backBuffer = frontBuffer;
-            frontBuffer = back;
-            frontSize = size;
-            frontReady = true;
-            // Inside the lock, so readLatestFrame's number belongs to the buffer it hands out.
-            framesReceived.incrementAndGet();
-        }
+        ByteBuffer pixels = frames.next(size.pixelBytes());
+        readFully(bridge, pixels);
+        frames.publish(pixels.flip(), size);
     }
 
     static void readFully(SocketChannel from, ByteBuffer into) throws IOException {

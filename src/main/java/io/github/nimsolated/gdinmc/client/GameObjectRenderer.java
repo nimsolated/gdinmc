@@ -321,8 +321,9 @@ public final class GameObjectRenderer {
         boolean anyObject = false;
         for (DrawnGame game : GAMES) {
             if (game != null) {
+                // Also for a game that shows its own picture: the client test run and the blocks still read its objects.
                 game.inbox.replay(game.objects, game.gpu);
-                anyObject |= game.objects.count() > 0;
+                anyObject |= game.objects.count() > 0 && !GameViewRenderer.showing(game.slot);
             }
         }
         drawCalls = 0;
@@ -336,7 +337,7 @@ public final class GameObjectRenderer {
         FRUSTUM.set(CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix()));
         began = false;
         for (DrawnGame game : GAMES) {
-            if (game != null && game.objects.count() > 0) {
+            if (game != null && game.objects.count() > 0 && !GameViewRenderer.showing(game.slot)) {
                 game.draw(event, now, camera, level);
             }
         }

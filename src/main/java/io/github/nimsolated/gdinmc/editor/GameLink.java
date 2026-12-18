@@ -3,10 +3,12 @@ package io.github.nimsolated.gdinmc.editor;
 import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -21,8 +23,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Iterator;
 import java.util.Objects;
+import java.util.Map;
 import java.util.Queue;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -37,6 +39,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Its threads never call into Minecraft. They queue what happened, and the main thread takes it with {@link #drain}, so a restart's
  * ends and starts arrive in order. What a game sends goes into that game's own {@link Game}, which its start and its end hand over.
+ *
+ * <p>Each game also dials a second connection, its view link, which carries its pictures. Its VIEW_HELLO names the game by the id its
+ * WELCOME gave, and the link joins that game as its {@link View}.
  */
 public final class GameLink implements AutoCloseable {
 
@@ -44,6 +49,8 @@ public final class GameLink implements AutoCloseable {
     public static final int MAX_GAMES = 4;
 
     private static final long ACCEPT_POLL_MILLIS = 100;
+    /** An 8K picture's colour and depth. A larger VIEW_FRAME is a broken stream. */
+    private static final int MAX_VIEW_FRAME_BYTES = 1 << 28;
     private static final byte[] IPV4_LOOPBACK = {127, 0, 0, 1};
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GameLink.class);
@@ -51,8 +58,10 @@ public final class GameLink implements AutoCloseable {
     private final String token;
     private final ServerSocketChannel server;
     private final Queue<Event> events = new ConcurrentLinkedQueue<>();
-    /** Added to by the acceptor alone, and taken from by each game's reader when its game ends. */
-    private final Set<SocketChannel> live = ConcurrentHashMap.newKeySet();
+    /** The live games by id. Added to by the acceptor alone, and taken from by each game's reader when its game ends. */
+    private final Map<Integer, Game> live = new ConcurrentHashMap<>();
+    /** Acceptor thread only. */
+    private int nextGameId;
 
     /** Receives what happened on the game link, on the thread that drains it. */
     public interface GameSink {
@@ -104,8 +113,8 @@ public final class GameLink implements AutoCloseable {
     public void close() {
         // Before the live games, so a game the acceptor takes in now finds the port closed and drops itself.
         EditorSession.closeQuietly(server);
-        for (SocketChannel game : live) {
-            EditorSession.closeQuietly(game);
+        for (Game game : live.values()) {
+            game.close();
         }
     }
 
@@ -115,9 +124,9 @@ public final class GameLink implements AutoCloseable {
             try {
                 while (server.isOpen()) {
                     selector.select(ACCEPT_POLL_MILLIS);
-                    SocketChannel game = null;
+                    Arrival arrival = null;
                     Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
-                    while (game == null && keys.hasNext()) {
+                    while (arrival == null && keys.hasNext()) {
                         SelectionKey key = keys.next();
                         keys.remove();
                         if (!key.isValid()) {
@@ -126,13 +135,17 @@ public final class GameLink implements AutoCloseable {
                         if (key.channel() == server) {
                             welcomeOrClose(server.accept(), selector);
                         } else {
-                            game = gameOnceItsHelloArrives(key);
+                            arrival = onceItsHelloArrives(key);
                         }
                     }
-                    if (game != null) {
-                        // Outside the key loop, as it adds keys: this deregisters the game's cancelled key, so it may block again.
+                    if (arrival != null) {
+                        // Outside the key loop, as it adds keys: this deregisters the cancelled key, so the channel may block again.
                         selector.selectNow();
-                        startGame(game);
+                        if (arrival.view() == null) {
+                            startGame(arrival.channel());
+                        } else {
+                            startView(arrival.channel(), arrival.view());
+                        }
                     }
                 }
             } finally {
@@ -153,25 +166,31 @@ public final class GameLink implements AutoCloseable {
         if (candidate == null) {
             return;
         }
-        // shortcut: a game that connects while MAX_GAMES are live is refused, and it quits. Godot kills the old games before it
-        // starts new ones, so a restart of that many instances needs a stalled reader to lose one; end the old games here if it does.
-        if (live.size() >= MAX_GAMES) {
-            EditorSession.closeQuietly(candidate);
-            return;
-        }
-        candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ, new PendingHello(GameMessages.HELLO));
+        candidate.configureBlocking(false).register(selector, SelectionKey.OP_READ,
+                new PendingHello(GameMessages.HELLO, GameMessages.VIEW_HELLO));
     }
 
-    /** The connection, once its whole HELLO carries the session token and this protocol. Null while it is still arriving or after a refusal. */
-    private @Nullable SocketChannel gameOnceItsHelloArrives(SelectionKey key) {
+    /** A connection whose first message carried the session token: a game, or with {@code view} a game's view link. */
+    private record Arrival(SocketChannel channel, @Nullable ViewHello view) {
+    }
+
+    /** The connection, once its whole first message carries the session token. Null while it is still arriving or after a refusal. */
+    private @Nullable Arrival onceItsHelloArrives(SelectionKey key) {
         SocketChannel candidate = (SocketChannel) key.channel();
+        PendingHello pending = (PendingHello) key.attachment();
         Hello hello;
+        ViewHello view = null;
         try {
-            ByteBuffer payload = ((PendingHello) key.attachment()).readFrom(candidate);
+            ByteBuffer payload = pending.readFrom(candidate);
             if (payload == null) {
                 return null;
             }
-            hello = GameMessages.decodeHello(payload);
+            if (pending.type() == GameMessages.VIEW_HELLO) {
+                view = GameMessages.decodeViewHello(payload);
+                hello = new Hello(GameMessages.GAME_PROTOCOL_VERSION, view.token());
+            } else {
+                hello = GameMessages.decodeHello(payload);
+            }
         } catch (IOException e) {
             refuse(candidate);
             return null;
@@ -180,26 +199,32 @@ public final class GameLink implements AutoCloseable {
             refuse(candidate);
             return null;
         }
+        if (view != null) {
+            key.cancel();
+            return new Arrival(candidate, view);
+        }
         if (hello.protocolVersion() != GameMessages.GAME_PROTOCOL_VERSION) {
             LOGGER.warn("Refused a game that speaks game protocol {}, this GDinMC speaks {}", hello.protocolVersion(),
                     GameMessages.GAME_PROTOCOL_VERSION);
             EditorSession.closeQuietly(candidate);
             return null;
         }
-        // More instances than that can all get here; the ones past it are left out.
+        // shortcut: a game past MAX_GAMES live is refused, and it quits. Godot kills the old games before it starts new ones, so a
+        // restart of that many instances needs a stalled reader to lose one; end the old games here if it does.
         if (live.size() >= MAX_GAMES) {
             EditorSession.closeQuietly(candidate);
             return null;
         }
         key.cancel();
-        return candidate;
+        return new Arrival(candidate, null);
     }
 
     private void startGame(SocketChannel game) {
+        int id = nextGameId++;
         try {
             game.configureBlocking(true);
             game.socket().setTcpNoDelay(true);
-            ByteBuffer welcome = GameMessages.encodeWelcome();
+            ByteBuffer welcome = GameMessages.encodeWelcome(id);
             while (welcome.hasRemaining()) {
                 game.write(welcome);
             }
@@ -208,13 +233,13 @@ public final class GameLink implements AutoCloseable {
             EditorSession.closeQuietly(game);
             return;
         }
-        live.add(game);
+        Game started = new Game(game, id);
+        live.put(id, started);
         if (!server.isOpen()) {
             // close() ran while this game was being welcomed and did not see it.
             EditorSession.closeQuietly(game);
         }
         LOGGER.info("A game connected, {} live", live.size());
-        Game started = new Game(game);
         // Started before the reader, whose end interrupts it.
         Thread writer = new Thread(started::write, "GDinMC game writer");
         writer.setDaemon(true);
@@ -270,12 +295,65 @@ public final class GameLink implements AutoCloseable {
             reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         }
         // The close also frees a write stuck in the kernel.
-        EditorSession.closeQuietly(game);
+        started.close();
         writer.interrupt();
         LOGGER.info("The game ended: {}", reason);
         // Before the slot frees, so a game that takes the slot queues its start after this end.
         events.add(new Ended(started, reason));
-        live.remove(game);
+        live.remove(started.id);
+    }
+
+    private void startView(SocketChannel channel, ViewHello hello) {
+        Game game = live.get(hello.game());
+        if (game == null || game.view != null) {
+            LOGGER.warn("Refused a view link for game {}, which is not live or has one", hello.game());
+            EditorSession.closeQuietly(channel);
+            return;
+        }
+        try {
+            channel.configureBlocking(true);
+            channel.socket().setTcpNoDelay(true);
+        } catch (IOException e) {
+            EditorSession.closeQuietly(channel);
+            return;
+        }
+        View view = new View(channel, hello.window(), hello.process());
+        game.view = view;
+        if (!server.isOpen() || !game.channel.isOpen()) {
+            // The game, or the whole link, closed while its view was joining and did not see it.
+            EditorSession.closeQuietly(channel);
+        }
+        Thread reader = new Thread(() -> readView(view), "GDinMC game view reader");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private static void readView(View view) {
+        ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer headBytes = ByteBuffer.allocate(Messages.VIEW_FRAME_HEAD_BYTES);
+        String reason;
+        try {
+            while (true) {
+                EditorSession.readFully(view.channel, header.clear());
+                int payloadLength = header.getInt(0) - 1;
+                if (header.get(Messages.LENGTH_BYTES) != Messages.VIEW_FRAME || payloadLength < Messages.VIEW_FRAME_HEAD_BYTES
+                        || payloadLength > MAX_VIEW_FRAME_BYTES) {
+                    throw new ProtocolException("The game's view link sent message type %d of %d bytes"
+                            .formatted(header.get(Messages.LENGTH_BYTES), payloadLength));
+                }
+                EditorSession.readFully(view.channel, headBytes.clear());
+                ViewFrameHead head = Messages.decodeViewFrameHead(headBytes.flip(), payloadLength);
+                ByteBuffer pictures = view.pictures.next(payloadLength - Messages.VIEW_FRAME_HEAD_BYTES);
+                EditorSession.readFully(view.channel, pictures);
+                view.pictures.publish(pictures.flip(), head);
+            }
+        } catch (EOFException e) {
+            reason = "The game stopped";
+        } catch (IOException e) {
+            reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+        }
+        EditorSession.closeQuietly(view.channel);
+        LOGGER.info("A game's view link ended: {}", reason);
     }
 
     /**
@@ -288,6 +366,9 @@ public final class GameLink implements AutoCloseable {
         static final long BACKLOG_BYTES = 4 << 20;
 
         private final SocketChannel channel;
+        private final int id;
+        /** Set once by the acceptor when the game's view link joins. */
+        private volatile @Nullable View view;
         private final GameObjects.Inbox inbox = new GameObjects.Inbox();
         private final BlockCells.Regions regions = new BlockCells.Regions();
         private final Queries queries = new Queries();
@@ -295,8 +376,23 @@ public final class GameLink implements AutoCloseable {
         private ByteBuffer pending = ByteBuffer.allocate(1 << 16);
         private final AtomicLong waiting = new AtomicLong();
 
-        private Game(SocketChannel channel) {
+        private Game(SocketChannel channel, int id) {
             this.channel = channel;
+            this.id = id;
+        }
+
+        /** The game's view link once it joined, or null before. */
+        public @Nullable View view() {
+            return view;
+        }
+
+        /** Closes the game's connection and then its view link: a view that joins meanwhile sees the game closed and closes itself. */
+        private void close() {
+            EditorSession.closeQuietly(channel);
+            View joined = view;
+            if (joined != null) {
+                EditorSession.closeQuietly(joined.channel);
+            }
         }
 
         /** What the game sends to draw, for the render thread. */
@@ -357,6 +453,56 @@ public final class GameLink implements AutoCloseable {
                 }
             } catch (InterruptedException | IOException e) {
                 // The game ended, and the reader reports it.
+            }
+        }
+    }
+
+    /**
+     * A game's view link: the VIEWs that ask for its pictures go out on it from the render thread, and its reader thread fills
+     * {@link #pictures} with the answers. It also names the game's window and process, which Minecraft keeps behind its own window.
+     */
+    public static final class View {
+
+        private final SocketChannel channel;
+        private final long window;
+        private final long process;
+        private final FrameBuffers<ViewFrameHead> pictures = new FrameBuffers<>();
+
+        private View(SocketChannel channel, long window, long process) {
+            this.channel = channel;
+            this.window = window;
+            this.process = process;
+        }
+
+        /** The game window's native handle, as the editor's HELLO gives the editor's. */
+        public long window() {
+            return window;
+        }
+
+        public long process() {
+            return process;
+        }
+
+        /** Each picture is the colour, then the depth, of the VIEW its head names. */
+        public FrameBuffers<ViewFrameHead> pictures() {
+            return pictures;
+        }
+
+        public boolean isOpen() {
+            return channel.isOpen();
+        }
+
+        /**
+         * Writes a small message, a VIEW or a WINDOW_RECT, before returning. The caller keeps few in flight, so a game that stops
+         * reading fills no socket buffer. A failed write closes the link, and its reader reports the end.
+         */
+        public synchronized void send(ByteBuffer message) {
+            try {
+                while (message.hasRemaining() && channel.isOpen()) {
+                    channel.write(message);
+                }
+            } catch (IOException e) {
+                EditorSession.closeQuietly(channel);
             }
         }
     }

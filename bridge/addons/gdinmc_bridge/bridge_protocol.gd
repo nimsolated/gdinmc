@@ -10,6 +10,9 @@ const PROTOCOL_VERSION := 5
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
+## A VIEW_FRAME's header: its view id, width and height.
+const VIEW_FRAME_HEADER_BYTES := HEADER_BYTES + 12
+const VIEW_BYTES := HEADER_BYTES + 72
 
 enum MessageType {
 	HELLO = 1,
@@ -17,6 +20,8 @@ enum MessageType {
 	# 3 and 106 were the client test run's TEST_STATE and TEST_COMMAND. Never reuse them.
 	MOUSE_MODE = 4,
 	CURSOR_SHAPE = 5,
+	## On a view link: the game's picture of its world for a VIEW, its colour then its depth.
+	VIEW_FRAME = 6,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -30,6 +35,8 @@ enum MessageType {
 	STOP_GAME = 110,
 	## Minecraft paused or resumed: the running game pauses with the world.
 	GAME_SUSPEND = 111,
+	## On a view link: where the game's world camera stands for its next picture, and how it sees.
+	VIEW = 112,
 }
 
 
@@ -56,6 +63,17 @@ static func encode_frame_header(size: Vector2i) -> PackedByteArray:
 	var header := StreamPeerBuffer.new()
 	header.put_u32(1 + 8 + size.x * size.y * 4)
 	header.put_u8(MessageType.FRAME)
+	header.put_u32(size.x)
+	header.put_u32(size.y)
+	return header.data_array
+
+
+## Only the header: the colour and then the depth follow it on the wire, each 4 bytes a pixel.
+static func encode_view_frame_header(view: int, size: Vector2i) -> PackedByteArray:
+	var header := StreamPeerBuffer.new()
+	header.put_u32(1 + 12 + size.x * size.y * 8)
+	header.put_u8(MessageType.VIEW_FRAME)
+	header.put_u32(view)
 	header.put_u32(size.x)
 	header.put_u32(size.y)
 	return header.data_array
@@ -164,6 +182,21 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != HEADER_BYTES + 1:
 				return {}
 			return {&"type": type, &"suspended": reader.get_u8() != 0}
+		MessageType.VIEW:
+			if message.size() != VIEW_BYTES:
+				return {}
+			var view := reader.get_u32()
+			var width := reader.get_u32()
+			var height := reader.get_u32()
+			var origin := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
+			var x_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
+			var y_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
+			var z_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
+			return {
+				&"type": type, &"view": view, &"size": Vector2i(width, height),
+				&"transform": Transform3D(Basis(x_axis, y_axis, z_axis), origin), &"tan_half_fov": reader.get_float(),
+				&"near": reader.get_float(), &"far": reader.get_float(),
+			}
 	return {}
 
 

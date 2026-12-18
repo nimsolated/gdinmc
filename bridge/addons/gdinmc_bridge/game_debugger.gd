@@ -11,9 +11,10 @@ func _setup_session(session_id: int) -> void:
 	get_session(session_id).stopped.connect(session_stopped.emit)
 
 
-## The message Godot's own Game view sends. It stops the game's processing and physics and leaves
-## SceneTree.paused and Engine.time_scale to the game.
+## The messages Godot's own Game view sends. They stop the game's processing and physics, and mute
+## it, and leave SceneTree.paused and Engine.time_scale to the game.
 func suspend(suspended: bool) -> void:
 	for session: EditorDebuggerSession in get_sessions():
 		if session.is_active():
 			session.send_message("scene:suspend_changed", [suspended])
+			session.send_message("scene:debug_mute_audio", [suspended])

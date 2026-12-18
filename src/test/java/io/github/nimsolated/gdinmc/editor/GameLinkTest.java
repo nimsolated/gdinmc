@@ -8,8 +8,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.game.Queries;
+import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -27,14 +30,52 @@ class GameLinkTest {
 
     private static final String TOKEN = "0123456789abcdef";
     private static final long WAIT_MILLIS = 5_000;
+    private static final int WELCOME_BYTES = 9;
 
     @Test
     void theSessionTokenGetsAWelcomeAndStartsTheGame() throws Exception {
         Events events = new Events();
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
-            assertArrayEquals(bytes(GameMessages.encodeWelcome()), readBytes(game, 5));
+            assertArrayEquals(bytes(GameMessages.encodeWelcome(0)), readBytes(game, WELCOME_BYTES));
             waitFor(() -> events.drained(link).equals(List.of("started 0")));
+        }
+    }
+
+    @Test
+    void aViewLinkJoinsItsGameAndItsPicturesArrive() throws Exception {
+        Events events = new Events();
+        try (GameLink link = listening(); SocketChannel game = connect(link); SocketChannel view = connect(link)) {
+            hello(game, TOKEN);
+            int id = ByteBuffer.wrap(readBytes(game, WELCOME_BYTES)).order(ByteOrder.LITTLE_ENDIAN).getInt(5);
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
+            view.write(GameMessages.encodeViewHello(new ViewHello(TOKEN, id, 0x2c0b0aL, 4242)));
+            waitFor(() -> events.game.view() != null);
+            assertEquals(0x2c0b0aL, events.game.view().window());
+            assertEquals(4242, events.game.view().process());
+
+            byte[] colourThenDepth = {1, 2, 3, 4, 5, 6, 7, 8};
+            view.write(Messages.encodeViewFrameHeader(new ViewFrameHead(9, 1, 1)));
+            view.write(ByteBuffer.wrap(colourThenDepth));
+            byte[] received = new byte[8];
+            waitFor(() -> events.game.view().pictures().takeNew((picture, head) -> {
+                assertEquals(new ViewFrameHead(9, 1, 1), head);
+                picture.get(received);
+            }));
+            assertArrayEquals(colourThenDepth, received);
+
+            ByteBuffer rect = Messages.encodeWindowRect(new Messages.WindowRect(1, 2, 3, 4));
+            byte[] expected = bytes(rect.duplicate());
+            events.game.view().send(rect);
+            assertArrayEquals(expected, readBytes(view, expected.length));
+        }
+    }
+
+    @Test
+    void aViewLinkForNoLiveGameIsClosed() throws Exception {
+        try (GameLink link = listening(); SocketChannel view = connect(link)) {
+            view.write(GameMessages.encodeViewHello(new ViewHello(TOKEN, 7, 0, 0)));
+            assertGone(view);
         }
     }
 
@@ -43,7 +84,7 @@ class GameLinkTest {
         Events events = new Events();
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
-            readBytes(game, 5);
+            readBytes(game, WELCOME_BYTES);
             waitFor(() -> events.drained(link).equals(List.of("started 0")));
             ByteBuffer owner = GameMessages.encodeOwner(ByteBuffer.allocate(0), true, new double[6], new double[3]);
             byte[] expected = bytes(owner.duplicate());
@@ -60,7 +101,7 @@ class GameLinkTest {
         int ints = Math.toIntExact(GameLink.Game.BACKLOG_BYTES * 4 / messages / Integer.BYTES);
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
-            readBytes(game, 5);
+            readBytes(game, WELCOME_BYTES);
             waitFor(() -> events.drained(link).equals(List.of("started 0")));
             // One buffer, rewritten for each message, as the senders reuse theirs.
             ByteBuffer message = ByteBuffer.allocate(ints * Integer.BYTES);
@@ -92,7 +133,7 @@ class GameLinkTest {
         GameLink link = listening();
         try (SocketChannel game = connect(link)) {
             hello(game, TOKEN);
-            readBytes(game, 5);
+            readBytes(game, WELCOME_BYTES);
             waitFor(() -> events.drained(link).equals(List.of("started 0")));
             events.game.send(ByteBuffer.allocate(Math.toIntExact(GameLink.Game.BACKLOG_BYTES)));
             // The writer began, and most of the message does not fit loopback's buffers, so it waits in the kernel.
@@ -107,7 +148,7 @@ class GameLinkTest {
         Events events = new Events();
         try (GameLink link = listening(); SocketChannel game = connect(link)) {
             hello(game, TOKEN);
-            readBytes(game, 5);
+            readBytes(game, WELCOME_BYTES);
             waitFor(() -> events.drained(link).equals(List.of("started 0")));
             ByteBuffer queries = ByteBuffer.allocate((Queries.MAX_WAITING + 1) * 22).order(ByteOrder.LITTLE_ENDIAN);
             for (int request = 0; request <= Queries.MAX_WAITING; request++) {
@@ -147,10 +188,10 @@ class GameLinkTest {
         try (GameLink link = listening(); SocketChannel second = connect(link)) {
             try (SocketChannel first = connect(link)) {
                 hello(first, TOKEN);
-                readBytes(first, 5);
+                readBytes(first, WELCOME_BYTES);
                 waitFor(() -> events.drained(link).equals(List.of("started 0")));
                 hello(second, TOKEN);
-                readBytes(second, 5);
+                readBytes(second, WELCOME_BYTES);
                 waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1")));
             }
             waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1", "ended 0: The game stopped")));
@@ -170,11 +211,13 @@ class GameLinkTest {
                 SocketChannel game = connect(link);
                 games.add(game);
                 hello(game, TOKEN);
-                readBytes(game, 5);
+                readBytes(game, WELCOME_BYTES);
             }
             // A game counts as live once its start is queued.
             waitFor(() -> events.drained(link).equals(List.of("started 0", "started 1", "started 2", "started 3")));
             try (SocketChannel extra = connect(link)) {
+                // Refused once its HELLO says it is a game, since a game's view link dials the same port.
+                hello(extra, TOKEN);
                 assertEquals(-1, extra.read(ByteBuffer.allocate(1)), "the extra game's connection is closed");
             }
             assertEquals(List.of("started 0", "started 1", "started 2", "started 3"), events.drained(link));
@@ -191,12 +234,12 @@ class GameLinkTest {
         try (GameLink link = listening()) {
             try (SocketChannel first = connect(link)) {
                 hello(first, TOKEN);
-                readBytes(first, 5);
+                readBytes(first, WELCOME_BYTES);
             }
             waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game stopped")));
             try (SocketChannel second = connect(link)) {
                 hello(second, TOKEN);
-                readBytes(second, 5);
+                readBytes(second, WELCOME_BYTES);
                 waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game stopped", "started 1")));
             }
         }
@@ -208,9 +251,9 @@ class GameLinkTest {
         int port = link.port();
         try (SocketChannel game = connect(link); SocketChannel other = connect(link)) {
             hello(game, TOKEN);
-            readBytes(game, 5);
+            readBytes(game, WELCOME_BYTES);
             hello(other, TOKEN);
-            readBytes(other, 5);
+            readBytes(other, WELCOME_BYTES);
             waitFor(() -> threadsNamed("GDinMC game reader") == 2);
             link.close();
             assertGone(game);

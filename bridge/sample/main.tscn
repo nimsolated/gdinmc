@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://sample/move_once.gd" id="4_move"]
 [ext_resource type="Script" path="res://sample/ray_marker.gd" id="5_ray_marker"]
 [ext_resource type="Script" path="res://sample/minecraft_probe.gd" id="6_minecraft_probe"]
+[ext_resource type="Script" path="res://sample/sound_probe.gd" id="7_sound_probe"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
@@ -316,7 +317,7 @@ mesh = SubResource("BoxMesh_large")
 surface_material_override/0 = SubResource("StandardMaterial3D_behind")
 
 [node name="ShaderBox" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 2.5, -9)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 4, -9)
 mesh = SubResource("BoxMesh_box")
 material_override = SubResource("ShaderMaterial_green")
 
@@ -630,6 +631,15 @@ collision_mask = 2147483648
 transform = Transform3D(0.28, 0, 0, 0, 0.28, 0, 0, 0, 0.28, 0, 0, 0)
 mesh = SubResource("BoxMesh_box")
 surface_material_override/0 = SubResource("StandardMaterial3D_marker")
+
+[node name="SoundProbe" type="Node3D" parent="."]
+script = ExtResource("7_sound_probe")
+
+[node name="Tone" type="AudioStreamPlayer3D" parent="SoundProbe"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 2)
+
+[node name="Louder" type="MeshInstance3D" parent="SoundProbe"]
+transform = Transform3D(0.6, 0, 0, 0, 0.6, 0, 0, 0, 0.6, 0, -20, 0)
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 4, 0)

@@ -17,7 +17,8 @@ func before_test() -> void:
 	_server = TCPServer.new()
 	assert_int(_server.listen(0, "127.0.0.1")).is_equal(OK)
 	_connection = BridgeConnection.new()
-	assert_int(_connection.connect_to_mod(_server.get_local_port(), TOKEN, EDITOR_WINDOW)).is_equal(OK)
+	var hello := BridgeProtocol.encode_hello(TOKEN, EDITOR_WINDOW)
+	assert_int(_connection.connect_to_mod(_server.get_local_port(), hello)).is_equal(OK)
 	var deadline := Time.get_ticks_msec() + WAIT_MSEC
 	while not _server.is_connection_available() and Time.get_ticks_msec() < deadline:
 		OS.delay_msec(1)
