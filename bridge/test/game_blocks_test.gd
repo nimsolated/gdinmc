@@ -37,6 +37,38 @@ func test_a_ball_lands_on_a_block_and_falls_when_the_block_goes() -> void:
 	assert_float(ball.position.y).is_equal_approx(-2 + RADIUS, REST_TOLERANCE)
 
 
+func test_a_ball_lands_on_a_block_where_the_cell_origin_puts_its_cell() -> void:
+	_start()
+	_placement(Vector3(-0.25, -0.625, -0.5))
+	# Cell (0, -1, 0) spans the game's (-0.25, -1.625, -0.5) to (0.75, -0.625, 0.5).
+	_cells([0, -1, 0, 0])
+	var ball := _ball(Vector3(0.25, 2, 0))
+	assert_bool(await _until(func() -> bool: return ball.sleeping)).is_true()
+	assert_float(ball.position.y).is_equal_approx(-0.625 + RADIUS, REST_TOLERANCE)
+
+
+func test_regions_and_paths_count_from_the_cell_origin() -> void:
+	var cell_origin := Vector3(0.5, -0.5, 0.25)
+	# Each where the body and ray of the tests without a cell origin are, moved by it, so their regions are those tests'.
+	var ball := _ball(Vector3(0.5, 0.5, 0.5) + cell_origin)
+	ball.freeze = true
+	var ray: RayCast3D = _add(RayCast3D.new())
+	ray.position = Vector3(20.5, 10, 0.5) + cell_origin
+	ray.target_position = Vector3(0, -12, 0)
+	_start()
+	_placement(cell_origin)
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
+	var count := 1
+	for piece in BlockRegions.pieces(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5)):
+		GameProtocol.write_block_region(expected, count,
+				BlockRegions.along(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0, piece))
+		count += 1
+	GameProtocol.finish_block_regions(expected, count)
+	assert_array(_last_regions()).is_equal(expected)
+
+
 func test_the_mask_rule_adds_layer_32_to_every_non_empty_mask_but_an_area3d_s() -> void:
 	var body: RigidBody3D = _add(RigidBody3D.new())
 	body.collision_mask = 5
@@ -279,6 +311,12 @@ func _start() -> void:
 		1: PackedFloat32Array([0, 0, 0, 1, 0.5, 1]),
 	}
 	_blocks.take({&"type": GameProtocol.MessageType.BLOCK_SHAPES, &"shapes": shapes})
+
+
+## Hands the blocks a PLACEMENT whose cells' corner sits at [param cell_origin] in the game's space.
+func _placement(cell_origin: Vector3) -> void:
+	_blocks.take({&"type": GameProtocol.MessageType.PLACEMENT, &"corner": Vector3i.ZERO, &"cell_origin": cell_origin,
+			&"turns": 2})
 
 
 func _cells(cells: Array[int]) -> void:

@@ -2,11 +2,21 @@ package io.github.nimsolated.gdinmc.game;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import org.junit.jupiter.api.Test;
 
-/** The game's forward, -Z, follows the Owner's facing, and its origin is the block the Owner stands in. */
+/**
+ * The game's forward, -Z, follows the Owner's facing, its origin is the Editor Monitor's centre wherever that is in its block, and
+ * Minecraft's blocks map onto whole cells that cover the same space.
+ */
 class PlacementTest {
+
+    /** A fraction of a block from a whole number on every axis. */
+    private static final double X = -3.7;
+    private static final double Y = 64.38;
+    private static final double Z = 12.2;
 
     @Test
     void theGamesForwardMapsToEachFacing() {
@@ -22,38 +32,37 @@ class PlacementTest {
     }
 
     @Test
-    void theOriginIsTheBlockTheOwnerStandsIn() {
+    void theOriginKeepsItsFractions() {
         double[] point = {0, 0, 0};
         new Placement(-0.5, 64.9, -10.2, 180f).toWorld(point);
-        assertArrayEquals(new double[] {-1, 64, -11}, point);
+        assertArrayEquals(new double[] {-0.5, 64.9, -10.2}, point);
     }
 
     @Test
-    void aheadPutsTheOriginUnderTheSpotAheadAndFacesThatWay() {
-        double[] point = {0, 0, 0};
-        Placement north = Placement.ahead(0.5, 64.9, 0.5, 180, 2);
-        north.toWorld(point);
-        assertArrayEquals(new double[] {0, 64, -2}, point);
-        assertEquals(2, north.turns());
-        point = new double[] {0, 0, 0};
-        Placement east = Placement.ahead(0.5, 64.9, 0.5, 270, 2);
-        east.toWorld(point);
-        assertArrayEquals(new double[] {2, 64, 0}, point);
-        assertEquals(3, east.turns());
-        // 50 degrees past north, the spot is 1.53 east and 1.29 north of the eyes, and the facing rounds to east.
-        point = new double[] {0, 0, 0};
-        Placement between = Placement.ahead(0.5, 64.9, 0.5, 230, 2);
-        between.toWorld(point);
-        assertArrayEquals(new double[] {2, 64, -1}, point);
-        assertEquals(3, between.turns());
+    void aheadPutsTheOriginAtTheCentreOfThePanelFloatingThereAndFacesThatWay() {
+        // Each quarter turn, and 50 degrees past north, which rounds to east.
+        double[] yaws = {0, 90, 180, 270, 230};
+        int[] turns = {0, 1, 2, 3, 3};
+        for (int i = 0; i < yaws.length; i++) {
+            Placement placement = Placement.ahead(0.3, 66.52, -7.9, yaws[i], 2);
+            MonitorPanel panel = MonitorPanel.floating(0.3, 66.52, -7.9, yaws[i], 2, 2.5, 9.0 / 16);
+            double[] origin = {0, 0, 0};
+            placement.toWorld(origin);
+            assertArrayEquals(new double[] {panel.centreX(), panel.centreY(), panel.centreZ()}, origin, "yaw " + yaws[i]);
+            assertEquals(turns[i], placement.turns(), "yaw " + yaws[i]);
+        }
+        // Facing north, 2 blocks ahead of the eyes and level with them.
+        double[] north = {0, 0, 0};
+        Placement.ahead(0.5, 66.52, 0.5, 180, 2).toWorld(north);
+        assertArrayEquals(new double[] {0.5, 66.52, -1.5}, north, 1e-12);
     }
 
     @Test
-    void aPlacementMovedRightKeepsItsFacingAndItsBlocksOnWholeCells() {
+    void aPlacementMovedRightKeepsItsFacingItsFractionsAndItsBlocksOnWholeCells() {
         // The Owner's right facing south, west, north and east.
         double[][] rights = {{-1, 0, 0}, {0, 0, -1}, {1, 0, 0}, {0, 0, 1}};
         for (int turns = 0; turns < 4; turns++) {
-            Placement placement = new Placement(-3.7, 64, 12.2, turns * 90f);
+            Placement placement = new Placement(X, Y, Z, turns * 90f);
             Placement moved = placement.movedRight(16);
             assertEquals(turns, moved.turns());
             double[] expected = {0, 0, 0};
@@ -63,11 +72,12 @@ class PlacementTest {
             }
             double[] origin = {0, 0, 0};
             moved.toWorld(origin);
-            assertArrayEquals(expected, origin, "facing " + turns);
+            assertArrayEquals(expected, origin, 1e-12, "facing " + turns);
+            assertArrayEquals(placement.cellOrigin(), moved.cellOrigin(), 1e-12, "facing " + turns);
             int[] cell = new int[3];
             int[] movedCell = new int[3];
-            placement.blockToGame(-5, 62, 20, cell, 0);
-            moved.blockToGame(-5, 62, 20, movedCell, 0);
+            placement.blockToCell(-5, 62, 20, cell, 0);
+            moved.blockToCell(-5, 62, 20, movedCell, 0);
             assertArrayEquals(new int[] {cell[0] - 16, cell[1], cell[2]}, movedCell, "facing " + turns);
         }
     }
@@ -75,7 +85,7 @@ class PlacementTest {
     @Test
     void aDirectionTurnsAsTheDifferenceOfTwoPointsDoes() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
-            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            Placement placement = new Placement(X, Y, Z, yaw);
             double[] from = {0.5, 1, 2};
             double[] to = {1.5, 0.75, -1};
             placement.toGame(from);
@@ -89,13 +99,17 @@ class PlacementTest {
     }
 
     @Test
-    void aRoundTripReturnsTheSamePoint() {
+    void aPointRoundTripsBothWays() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
-            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            Placement placement = new Placement(X, Y, Z, yaw);
             double[] point = {1.25, -2.5, 3.75};
             placement.toWorld(point);
             placement.toGame(point);
-            assertArrayEquals(new double[] {1.25, -2.5, 3.75}, point, 1e-12);
+            assertArrayEquals(new double[] {1.25, -2.5, 3.75}, point, 1e-12, "yaw " + yaw);
+            double[] world = {10.3, 70.9, -4.4};
+            placement.toGame(world);
+            placement.toWorld(world);
+            assertArrayEquals(new double[] {10.3, 70.9, -4.4}, world, 1e-12, "yaw " + yaw);
         }
     }
 
@@ -110,7 +124,7 @@ class PlacementTest {
     @Test
     void aWorldBoxTurnsIntoTheGameAndBack() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
-            Placement placement = new Placement(3.7, -5.2, 8.1, yaw);
+            Placement placement = new Placement(X, Y, Z, yaw);
             double[] box = {1.2, -6, 9.5, 1.8, -4.2, 10.1};
             placement.boxToGame(box);
             placement.boxToWorld(box);
@@ -119,24 +133,34 @@ class PlacementTest {
     }
 
     @Test
-    void aBlockAndItsShapeMapOntoItsCell() {
+    void aBlockAndItsShapeMapOntoTheCellThatCoversTheSameSpace() {
         for (float yaw = 0; yaw < 360; yaw += 90) {
-            Placement placement = new Placement(-3.7, 64, 12.2, yaw);
+            Placement placement = new Placement(X, Y, Z, yaw);
+            double[] cellOrigin = placement.cellOrigin();
+            for (double axis : cellOrigin) {
+                assertTrue(axis > -1 && axis < 1, "yaw " + yaw);
+            }
             int[] cell = new int[3];
-            placement.blockToGame(-5, 62, 20, cell, 0);
+            placement.blockToCell(-5, 62, 20, cell, 0);
             // Not symmetric on any axis, so a wrong turn shows.
             double[] shape = {0, 0, 0, 0.25, 0.5, 0.75};
             placement.turnInBlock(shape);
-            double[] box = {cell[0] + shape[0], cell[1] + shape[1], cell[2] + shape[2], cell[0] + shape[3], cell[1] + shape[4],
-                cell[2] + shape[5]};
+            // Where the game puts the shape: in its cell, which sits at the cell origin.
+            double[] box = new double[6];
+            for (int i = 0; i < 6; i++) {
+                box[i] = cellOrigin[i % 3] + cell[i % 3] + shape[i];
+            }
             placement.boxToWorld(box);
             assertArrayEquals(new double[] {-5, 62, 20, -4.75, 62.5, 20.75}, box, 1e-12, "yaw " + yaw);
+            double[] cells = {cell[0], cell[1], cell[2], cell[0] + 1, cell[1] + 1, cell[2] + 1};
+            placement.cellsToWorld(cells);
+            assertArrayEquals(new double[] {-5, 62, 20, -4, 63, 21}, cells, "yaw " + yaw);
         }
     }
 
     @Test
     void theMatrixMapsLikeThePoints() {
-        Placement placement = new Placement(10, 20, 30, 270f);
+        Placement placement = new Placement(10.25, 20.5, 30.75, 270f);
         float[] m = new float[16];
         placement.gameToWorld(m);
         double[] point = {1, 2, 3};

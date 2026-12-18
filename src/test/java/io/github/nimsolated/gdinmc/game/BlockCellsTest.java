@@ -23,8 +23,8 @@ class BlockCellsTest {
     private static final double[] SLAB = {0, 0, 0, 1, 0.5, 1};
     private static final int NO_BLOCK = GameMessages.NO_BLOCK;
 
-    /** Facing north from a block corner at the world's origin, so the game's cells are the world's blocks. */
-    private final BlockCells cells = new BlockCells(new Placement(0.5, 0, 0.5, 180f));
+    /** Facing north from the world's origin, so the game's cells are the world's blocks and sit on its whole numbers. */
+    private final BlockCells cells = new BlockCells(new Placement(0, 0, 0, 180f));
     private final BlockCells.Regions latest = new BlockCells.Regions();
     private final World world = new World();
 
@@ -255,7 +255,7 @@ class BlockCellsTest {
 
     @Test
     void cellsAreTheGamesWhenThePlacementTurns() throws ProtocolException {
-        // Facing east, the game's -Z is the world's +X, and the origin is the block at (10, 64, 20).
+        // Facing east, the game's -Z is the world's +X, and the cells count from the origin's block corner, (10, 64, 20).
         BlockCells turned = new BlockCells(new Placement(10.5, 64, 20.5, 270f));
         latest.add(payload(0, -1, -3, 1, 0, -2));
         turned.take(latest);
@@ -274,6 +274,23 @@ class BlockCellsTest {
         assertFalse(cells.touches(new double[] {4.01, 1, 1, 5, 2, 2}));
         assertFalse(cells.touches(new double[] {1, 4.5, 1, 2, 6, 2}));
         assertFalse(cells.touches(new double[] {6, 0, 0, 9.9, 1, 1}));
+    }
+
+    @Test
+    void aBoxMeetsTheRegionsWhereTheirCellsSitInTheGame() throws ProtocolException {
+        // Facing north, with the origin a quarter, a half and three quarters into its block: cell (0, 0, 0) is the world's block
+        // (0, 0, 0) and spans the game's (-0.25, -0.5, -0.75) to (0.75, 0.5, 0.25).
+        BlockCells shifted = new BlockCells(new Placement(0.25, 0.5, 0.75, 180f));
+        latest.add(payload(0, 0, 0, 1, 1, 1));
+        shifted.take(latest);
+        assertTrue(shifted.touches(new double[] {0.7, 0.4, 0.2, 1, 1, 1}));
+        assertTrue(shifted.touches(new double[] {0.75, -1, -1, 1, 1, 1}));
+        assertFalse(shifted.touches(new double[] {0.8, 0, 0, 1, 1, 1}));
+        assertFalse(shifted.touches(new double[] {0, 0.55, 0, 0.5, 1, 0.1}));
+        assertFalse(shifted.touches(new double[] {0, 0, 0.3, 0.5, 0.4, 0.5}));
+        world.put(0, 0, 0, STONE);
+        shifted.scan(world);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, Arrays.copyOf(shifted.changes(), shifted.changeCount() * 4));
     }
 
     private void regions(int... boxes) throws ProtocolException {

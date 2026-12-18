@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,6 +38,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -54,22 +56,25 @@ import org.slf4j.Logger;
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture fills the window. Then, with the Editor Monitor out, F5 in the editor starts the game (ADR 0006) in two instances,
- * as the test project's Run Instances asks, and the run waits for the sample's 74 Game Objects in each. In each game the sample's
- * InMinecraft marker must rise by 1, which it does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007)
- * resolve in the fresh project the run just put the Bridge into. The run takes a picture of both games.
+ * as the test project's Run Instances asks, and the run waits for the sample's 75 Game Objects in each. In each game the sample's
+ * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
+ * it floated at rest at Play, game 1's 16 blocks east of it. In each game the sample's InMinecraft marker must rise by 1, which it
+ * does once {@code Minecraft.is_in_minecraft()} is true, so the Minecraft classes (ADR 0007) resolve in the fresh project the run
+ * just put the Bridge into. The run takes a picture of both games.
  *
  * <p>Then the world's values, read by the sample's MinecraftProbe in both games. Its ReadyDimension marker must show that the probe's
  * {@code _ready} already read the overworld, so the game waited for Minecraft's first values. Its Time marker follows
  * {@code time set 13000} and {@code time set noon}, and its Rain marker {@code weather rain} and {@code weather clear}. Its Biome and
- * Light markers must show plains and sky light 15. Its Block marker reads oak stairs at one cell of the game's space: the run sets them
- * facing west, then east, at that cell in game 0's placement, where game 1's marker must not see them, then at the cell 16 blocks
- * east, where game 1's must. The run takes four pictures and removes the stairs.
+ * Light markers must show plains and sky light 15. Its Block marker reads oak stairs in the block that one point of the game's space
+ * falls in: the run sets them facing west, then east, in that block in game 0's placement, where game 1's marker must not see them,
+ * then in the block 16 blocks east, where game 1's must. The run takes four pictures and removes the stairs.
  *
- * <p>Then the entities' handles, in both games. The run starts by killing every entity but players, should a failed run have left
- * one. The probe's Owner marker must float 3 blocks above the Owner, through each game's placement. The run summons a pig with no AI
- * and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2 blocks east,
- * the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises the Died
- * and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
+ * <p>Then the entities' handles, in both games. The run starts by killing every entity but players, should a failed run have left one.
+ * The game's y = 0 is at the Owner's eyes, so the run summons each entity on the Owner's floor, at the centre of the block under its
+ * spot in game 0's space. The probe's Owner marker must float 3 blocks above the Owner, through each game's placement. The run summons
+ * a pig with no AI and a fixed uuid: the Pig marker must float 3 above it and the Entered marker rise by 1. The run teleports the pig 2
+ * blocks east, the Pig marker follows, and the log tells in how many frames game 0's marker stood in between. Killing the pig raises
+ * the Died and Exited markers by 1, and summoning one with the same uuid again raises SameHandle by 1, as the game gets the pig's old
  * handle back. The run takes four pictures.
  *
  * <p>Then the entities' bodies. The run summons a dropped item that never despawns and cannot be picked up. In each game the probe
@@ -122,9 +127,13 @@ public final class ScreenshotDirector {
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 74;
+    private static final int SAMPLE_OBJECTS = 75;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
+    /** The scale of the Origin marker at the game's (0, 0, 0) in {@code bridge/sample/main.tscn}, which tells it from the others. */
+    private static final float ORIGIN_SCALE = 0.28f;
+    /** How near the panel's centre the game's origin must be. */
+    private static final double ORIGIN_TOLERANCE = 1e-3;
     /** The MinecraftProbe's markers' scales in {@code bridge/sample/main.tscn}, which tell each from every other object. */
     private static final float IN_MINECRAFT_SCALE = 0.3f;
     private static final float READY_DIMENSION_SCALE = 0.31f;
@@ -155,11 +164,14 @@ public final class ScreenshotDirector {
     private static final double ABOVE = 3;
     /** The probe's PIG_UUID, which the summon command gives as {@code [I;1,2,3,4]}. */
     private static final String PIG = "00000001-0000-0002-0000-000300000004";
-    /** Where the run summons the pig in game 0's space: ahead on the left, in the first-person picture. */
-    private static final double[] PIG_SPOT = {-3.5, 0, -4.5};
+    /**
+     * Where the run summons the pig in game 0's space, {@link #onTheFloor}: ahead on the left, in the first-person picture. The sample
+     * floats over the floor, and no body of it hangs here in the way of the ball the probe drops on the pig.
+     */
+    private static final double[] PIG_SPOT = {-3, 0, -6};
     private static final int PIG_TELEPORT_EAST = 2;
-    /** Where the run summons the dropped item in game 0's space: left of the pig, clear of the sample's objects. */
-    private static final double[] ITEM_SPOT = {-6.5, 0, -5.5};
+    /** Where the run summons the dropped item in game 0's space, {@link #onTheFloor}: left of the pig, clear of the sample. */
+    private static final double[] ITEM_SPOT = {-7, 0, -5};
     /** The radius of the probe's balls, and a pig's height, which the pig's ball rests on. */
     private static final double BALL_RADIUS = 0.4;
     private static final double PIG_HEIGHT = 0.9;
@@ -173,11 +185,11 @@ public final class ScreenshotDirector {
     private static final String APPLES_UUID = "[I;1,2,3,6]";
     /** The hurt pig's uuid as the effect command takes it. */
     private static final String HURT_PIG_UUID_TEXT = "00000001-0000-0002-0000-000300000005";
-    /** Where the run drops the apples in game 0's space: ahead on the right, in the first-person picture. */
+    /** Where the run drops the apples in game 0's space, {@link #onTheFloor}: ahead on the right, in the first-person picture. */
     private static final double[] APPLES_SPOT = {2.5, 0, -3.5};
     /** The markers' height in the game where main.tscn puts them, before they rise. */
     private static final double MARKER_Y = 2;
-    /** The probe's BLOCK_SPOT, the centre of the game cell its Block marker reads. */
+    /** The probe's BLOCK_SPOT, the point of the game's space whose block its Block marker reads. */
     private static final double[] BLOCK_SPOT = {-0.5, 0.5, -5.5};
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
@@ -203,8 +215,8 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_CLASSES, TAKING_THE_CLASSES_PICTURE,
-        CHECKING_THE_FIRST_VALUES, SETTING_THE_EVENING, SETTING_NOON_AGAIN, MAKING_IT_RAIN, CLEARING_THE_WEATHER,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_CLASSES,
+        TAKING_THE_CLASSES_PICTURE, CHECKING_THE_FIRST_VALUES, SETTING_THE_EVENING, SETTING_NOON_AGAIN, MAKING_IT_RAIN, CLEARING_THE_WEATHER,
         READING_THE_BIOME_AND_LIGHT, PLACING_WEST_STAIRS, TURNING_THE_STAIRS_EAST, PLACING_GAME_1_S_STAIRS, TAKING_THE_WORLD_PICTURES,
         REMOVING_THE_STAIRS, CHECKING_THE_OWNER, SUMMONING_THE_PIG, TELEPORTING_THE_PIG, KILLING_THE_PIG, SUMMONING_THE_PIG_AGAIN,
         TAKING_THE_ENTITY_PICTURES, SUMMONING_THE_ITEM, TAKING_THE_BODY_PICTURES, KILLING_THE_ENTITIES, HOLDING_THE_SWORD,
@@ -223,11 +235,15 @@ public final class ScreenshotDirector {
     private static float yaw = START_YAW;
     private static float pitch;
     private static int view;
+    /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
+    private static double[] panelCentre;
     /** The world's block that holds the probe's BLOCK_SPOT in game 0. */
     private static BlockPos stairs;
     /** PIG_SPOT and ITEM_SPOT in the world. */
     private static double[] pigSpot;
     private static double[] itemSpot;
+    /** pigSpot in game 0's space. */
+    private static double[] pigInGame0;
     /** The ticks in a row both games' balls stood at rest. */
     private static int ticksAtRest;
     /** The frames in which game 0's Pig marker stood between the pig's two places while it was teleported. */
@@ -326,6 +342,7 @@ public final class ScreenshotDirector {
             }
             case STARTING_THE_GAMES -> {
                 if (waitUntil(GamePlay.playing(), "the games to start")) {
+                    panelCentre = restingPanelCentre(minecraft);
                     enter(Phase.WAITING_FOR_THE_OBJECTS);
                 }
             }
@@ -333,6 +350,14 @@ public final class ScreenshotDirector {
                 if (waitUntil(gamesWithTheSample() == GAMES && GameObjectRenderer.objects(GAMES) == null,
                         "the sample's objects in exactly %d games".formatted(GAMES))) {
                     LOGGER.info("[screenshots] Both games sent the sample's {} objects", SAMPLE_OBJECTS);
+                    enter(Phase.CHECKING_THE_ORIGIN);
+                }
+            }
+            case CHECKING_THE_ORIGIN -> {
+                if (waitUntil(originsAtThePanel(), "the Origin marker at the panel's centre in game 0 and %d blocks east of it in game 1"
+                        .formatted(GAME_1_EAST))) {
+                    LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
+                            at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
                     enter(Phase.CHECKING_THE_CLASSES);
                 }
             }
@@ -442,10 +467,10 @@ public final class ScreenshotDirector {
                 if (waitUntil(bothFloatAbove(OWNER_SCALE, player.getX(), player.getY(), player.getZ()),
                         "the Owner marker to float above the Owner in both games")) {
                     LOGGER.info("[screenshots] Both games' Owner markers float {} blocks above the Owner", ABOVE);
-                    pigSpot = PIG_SPOT.clone();
-                    GamePlay.placement(0).toWorld(pigSpot);
-                    itemSpot = ITEM_SPOT.clone();
-                    GamePlay.placement(0).toWorld(itemSpot);
+                    pigSpot = onTheFloor(PIG_SPOT);
+                    itemSpot = onTheFloor(ITEM_SPOT);
+                    pigInGame0 = pigSpot.clone();
+                    GamePlay.placement(0).toGame(pigInGame0);
                     enter(Phase.SUMMONING_THE_PIG);
                 }
             }
@@ -675,7 +700,7 @@ public final class ScreenshotDirector {
     public static void onRenderFrame(RenderFrameEvent.Post event) {
         if (ENABLED && phase == Phase.TELEPORTING_THE_PIG) {
             double[] place = markerPlace(0, PIG_SCALE);
-            double[] from = PIG_SPOT;
+            double[] from = pigInGame0;
             if (place != null && place[0] > from[0] + 1e-3 && place[0] < from[0] + PIG_TELEPORT_EAST - 1e-3) {
                 framesInBetween++;
             }
@@ -779,11 +804,49 @@ public final class ScreenshotDirector {
                 && Math.abs(objects.transform(id, 11) - point[2]) < AT_REST) >= 0;
     }
 
-    /** A command's coordinates of {@code spot} in game 0's space. */
+    /** A command's coordinates of {@link #onTheFloor}. */
     private static String inGame0(double[] spot) {
+        double[] world = onTheFloor(spot);
+        return at(world[0], world[1], world[2]);
+    }
+
+    /**
+     * The centre of the block under {@code spot} of game 0's space, on the Owner's floor. A ball dropped on an entity there lands
+     * inside one floor cell. On the seam between two cells, their inner edges push it aside and it rolls off.
+     */
+    private static double[] onTheFloor(double[] spot) {
         double[] world = spot.clone();
         GamePlay.placement(0).toWorld(world);
-        return at(world[0], world[1], world[2]);
+        world[0] = Math.floor(world[0]) + 0.5;
+        world[1] = Minecraft.getInstance().player.getY();
+        world[2] = Math.floor(world[2]) + 0.5;
+        return world;
+    }
+
+    /** The centre of the Editor Monitor's panel where it floats at rest now, as the monitor draws it. Its size does not move it. */
+    private static double[] restingPanelCentre(Minecraft minecraft) {
+        Vec3 eyes = minecraft.player.getEyePosition();
+        MonitorPanel panel = MonitorPanel.floating(eyes.x, eyes.y, eyes.z, EditorMonitor.anchorYaw(), ClientConfig.MONITOR_DISTANCE.get(),
+                ClientConfig.MONITOR_WIDTH.get(), 9.0 / 16);
+        return new double[] {panel.centreX(), panel.centreY(), panel.centreZ()};
+    }
+
+    /** Whether the Origin marker stands at the panel's centre at Play in game 0, and GAME_1_EAST east of it in game 1. */
+    private static boolean originsAtThePanel() {
+        for (int slot = 0; slot < GAMES; slot++) {
+            double[] place = markerPlace(slot, ORIGIN_SCALE);
+            if (place == null) {
+                return false;
+            }
+            GamePlay.placement(slot).toWorld(place);
+            double[] wanted = {panelCentre[0] + slot * GAME_1_EAST, panelCentre[1], panelCentre[2]};
+            for (int i = 0; i < 3; i++) {
+                if (Math.abs(place[i] - wanted[i]) >= ORIGIN_TOLERANCE) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static String summonPig() {

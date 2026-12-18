@@ -3,9 +3,9 @@ extends Node3D
 ## Moves small marker boxes by what the game reads from Minecraft, so GDinMC's client test run checks each value by where
 ## its marker is. Each marker has its own scale, which the run finds it by.
 
-## The centre of the game's cell (-1, 0, -6), where the run sets stairs, under the markers.
+## A point under the markers, in the block where the run sets stairs.
 const BLOCK_SPOT := Vector3(-0.5, 0.5, -5.5)
-## Open sky, the cell above it.
+## Open sky, the block above it.
 const LIGHT_SPOT := Vector3(-0.5, 1.5, -5.5)
 ## The pig the run summons, by the uuid its summon command gives as [I;1,2,3,4].
 const PIG_UUID := "00000001-0000-0002-0000-000300000004"

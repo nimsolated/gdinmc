@@ -27,8 +27,11 @@ var dimension := &""
 var tick := 0
 ## The last WORLD's flags, none yet.
 var flags := 0
-## The block whose min corner is the game's origin, in Minecraft's coordinates.
-var origin := Vector3i.ZERO
+## From PLACEMENT, which comes before any block: the corner of the block that holds the game's origin, in Minecraft's
+## coordinates. The game's cells count from it.
+var corner := Vector3i.ZERO
+## Where that corner sits in the game's space, each axis between -1 and 1.
+var cell_origin := Vector3.ZERO
 ## The Owner's facing at the start in quarter turns, 0 south, 1 west, 2 north, 3 east, which turns the game's axes.
 var turns := 0
 ## The clock the handles glide on outside physics frames, in seconds, stepped each process frame.
@@ -74,9 +77,13 @@ func _init(game_connection: GameConnection, game_blocks: GameBlocks, entity_bodi
 		connection.connection_lost.connect(end)
 
 
-## Takes a message Minecraft sent about the world: STRINGS, WORLD, ENTITIES or ANSWER.
+## Takes a message Minecraft sent about the world: PLACEMENT, STRINGS, WORLD, ENTITIES or ANSWER.
 func take(message: Dictionary) -> void:
 	match message[&"type"]:
+		GameProtocol.MessageType.PLACEMENT:
+			corner = message[&"corner"]
+			cell_origin = message[&"cell_origin"]
+			turns = message[&"turns"]
 		GameProtocol.MessageType.STRINGS:
 			# Minecraft sends each text once, in index order, so new texts start where the table ends.
 			if message[&"first"] == _strings.size():
@@ -85,8 +92,6 @@ func take(message: Dictionary) -> void:
 		GameProtocol.MessageType.WORLD:
 			tick = message[&"tick"]
 			flags = message[&"flags"]
-			origin = message[&"origin"]
-			turns = message[&"turns"]
 			time_of_day = message[&"time_of_day"]
 			day = message[&"day"]
 			rain = message[&"rain"]
