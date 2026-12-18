@@ -11,6 +11,7 @@ const FrameCapture := preload("frame_capture.gd")
 const GameDebugger := preload("game_debugger.gd")
 const GameRun := preload("game_run.gd")
 const InputInjector := preload("input_injector.gd")
+const MinecraftExport := preload("minecraft_export.gd")
 const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
 const WindowPlacement := preload("window_placement.gd")
@@ -25,6 +26,9 @@ var _connection: BridgeConnection
 var _frame_capture: FrameCapture
 var _game_debugger: GameDebugger
 var _input_injector := InputInjector.new()
+var _minecraft_export := MinecraftExport.new()
+## The scripts the last class name check found, so a clash warns once and again only after it was gone.
+var _class_name_clashes := PackedStringArray()
 var _test_probe: TestProbe
 var _test_scene_pending := false
 ## What the mod last heard about Godot's mouse capture.
@@ -40,9 +44,11 @@ var _own_window: WindowPlacement
 func _enter_tree() -> void:
 	# Left in project.godot when Minecraft or the editor was killed during a game. Plain Godot cleans it too.
 	GameRun.set_autoload(false)
-	for path in GameRun.class_name_clashes(ProjectSettings.get_global_class_list()):
-		push_warning(("GDinMC Bridge: %s takes the name of one of the Bridge's Minecraft classes, so scripts that use the"
-				+ " name fail to parse. Rename its class_name.") % path)
+	# The players export in their own editor sessions too.
+	add_export_plugin(_minecraft_export)
+	# The class list here is the last session's, so a class_name saved since then shows only when the scripts update.
+	_warn_about_class_name_clashes()
+	EditorInterface.get_resource_filesystem().script_classes_updated.connect(_warn_about_class_name_clashes)
 	var port := OS.get_environment("GDINMC_PORT").to_int()
 	if port <= 0:
 		return
@@ -77,6 +83,8 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	EditorInterface.get_resource_filesystem().script_classes_updated.disconnect(_warn_about_class_name_clashes)
+	remove_export_plugin(_minecraft_export)
 	if _test_probe:
 		remove_control_from_container(CONTAINER_TOOLBAR, _test_probe.text_field)
 		_test_probe.text_field.queue_free()
@@ -193,6 +201,15 @@ func _remove_autoload_after_play() -> void:
 func _get_window_layout(configuration: ConfigFile) -> void:
 	if _connection and not _connection.is_lost():
 		_own_window.write_saved(configuration)
+
+
+func _warn_about_class_name_clashes(classes: Array[Dictionary] = ProjectSettings.get_global_class_list()) -> void:
+	var clashes := GameRun.class_name_clashes(classes)
+	for path in clashes:
+		if path not in _class_name_clashes:
+			push_warning(("GDinMC Bridge: %s takes the name of one of the Bridge's Minecraft classes, so scripts that use"
+					+ " the name fail to parse. Rename its class_name.") % path)
+	_class_name_clashes = clashes
 
 
 ## Godot captures the mouse for freelook and some drags.
