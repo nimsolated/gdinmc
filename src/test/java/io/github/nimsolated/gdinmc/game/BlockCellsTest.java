@@ -185,6 +185,19 @@ class BlockCellsTest {
     }
 
     @Test
+    void aBodyThatFellOutOfTheWorldTakesNoneOfTheCap() throws ProtocolException {
+        // The fake world would give stone even there, so a cell read below the world shows up.
+        world.fill = STONE;
+        world.minY = -64;
+        world.maxY = 320;
+        // 40 by 1000 by 40 cells, all below the world, then a region across its bottom and one inside it.
+        regions(0, -2000, 0, 40, -1000, 40, 50, -70, 0, 51, -62, 1, 60, 0, 0, 62, 2, 2);
+        assertTrue(cells.scan(world));
+        assertEquals(2 + 8, cells.size());
+        assertEquals(cells.size(), world.reads);
+    }
+
+    @Test
     void markAllDirtyReadsEverythingOnce() throws ProtocolException {
         regions(0, 0, 0, 4, 4, 4);
         set(1, 1, 1, STONE);
@@ -329,6 +342,9 @@ class BlockCellsTest {
         private double[] fill;
         private int reads;
         private List<Integer> last;
+        /** No height limit, unless a test sets one. */
+        private int minY = Integer.MIN_VALUE;
+        private int maxY = Integer.MAX_VALUE;
 
         void put(int x, int y, int z, double[] shape) {
             blocks.put(List.of(x, y, z), shape);
@@ -354,6 +370,16 @@ class BlockCellsTest {
         @Override
         public double[] boxes(Object shape) {
             return ((double[]) shape).clone();
+        }
+
+        @Override
+        public int minBuildHeight() {
+            return minY;
+        }
+
+        @Override
+        public int maxBuildHeight() {
+            return maxY;
         }
     }
 }
