@@ -165,6 +165,29 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	assert_array(regions[-1]).is_equal(expected)
 
 
+func test_a_character_s_region_reaches_ahead_by_how_far_it_moves_not_by_its_velocity() -> void:
+	# Stuck in blocks, a character whose script adds gravity every frame gains velocity but does not move.
+	var stuck: CharacterBody3D = _add(CharacterBody3D.new())
+	stuck.add_child(_sphere())
+	stuck.position = Vector3(0.5, 0.5, 0.5)
+	stuck.velocity = Vector3(0, -100, 0)
+	var falling: CharacterBody3D = _add(CharacterBody3D.new())
+	falling.add_child(_sphere())
+	falling.position = Vector3(20.5, 50.5, 0.5)
+	falling.velocity = Vector3(0, -40, 0)
+	_start()
+	for frame in 5:
+		await get_tree().physics_frame
+		falling.move_and_slide()
+	await _polls()
+	var regions := _last_regions()
+	var at := GameProtocol.HEADER_BYTES + 4
+	assert_int(regions.decode_s32(at + 16) - regions.decode_s32(at + 4)).is_equal(5)
+	# At 40 units a second it looks 10 units further ahead on each side.
+	at += GameProtocol.REGION_BYTES
+	assert_int(regions.decode_s32(at + 16) - regions.decode_s32(at + 4)).is_greater_equal(25)
+
+
 func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -> void:
 	var ray: RayCast3D = _add(RayCast3D.new())
 	ray.position = Vector3(20.5, 10, 0.5)
