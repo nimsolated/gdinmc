@@ -544,10 +544,11 @@ public final class ScreenshotDirector {
                         "game 0's pictures from afar")) {
                     double share = GameViewRenderer.lastPictureShare(0);
                     if (share >= MAX_SHARE_FROM_AFAR) {
-                        throw failed("From %d blocks back, game 0 asked for %.0f%% of the full picture".formatted((int) FAR_AWAY, share * 100));
+                        throw failed("From %d blocks back, game 0 asked for %.0f%% of the full picture: %s".formatted((int) FAR_AWAY,
+                                share * 100, GameViewRenderer.lastAsk(0)));
                     }
-                    LOGGER.info("[screenshots] From {} blocks back, game 0 asks for {}% of the full picture", (int) FAR_AWAY,
-                            String.format(Locale.ROOT, "%.1f", share * 100));
+                    LOGGER.info("[screenshots] From {} blocks back, game 0 asks for {}% of the full picture: {}", (int) FAR_AWAY,
+                            String.format(Locale.ROOT, "%.1f", share * 100), GameViewRenderer.lastAsk(0));
                     pendingShot = "view_far.png";
                     enter(Phase.LEAVING_AFAR);
                 }
