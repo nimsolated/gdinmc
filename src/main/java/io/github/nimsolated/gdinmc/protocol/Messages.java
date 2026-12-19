@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 5;
+    public static final int PROTOCOL_VERSION = 6;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -28,6 +28,8 @@ public final class Messages {
     public static final byte CURSOR_SHAPE = 5;
     /** On a view link: the game's picture of its world for a VIEW, its colour then its depth. */
     public static final byte VIEW_FRAME = 6;
+    /** On a view link: the box the game draws in, 20 times a second, so Minecraft asks only for the part of the screen it covers. */
+    public static final byte VIEW_BOUNDS = 7;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -48,6 +50,11 @@ public final class Messages {
 
     /** The view id, width and height that open a VIEW_FRAME payload, before its colour and depth. */
     public static final int VIEW_FRAME_HEAD_BYTES = 12;
+    /** A VIEW_BOUNDS payload starts with its kind and its count of boxes, each of six floats. */
+    public static final int VIEW_BOUNDS_HEAD_BYTES = 1 + 2;
+    public static final int VIEW_BOUNDS_BOX_BYTES = 6 * 4;
+    /** [P] The most boxes a VIEW_BOUNDS holds. A game with more sends one box round them all. */
+    public static final int MAX_VIEW_BOUNDS_BOXES = 64;
 
     /** Godot's last DisplayServer.CursorShape, CURSOR_HELP. */
     public static final int MAX_CURSOR_SHAPE = 16;
@@ -78,6 +85,21 @@ public final class Messages {
     }
 
     public record WindowRect(int x, int y, int width, int height) {
+    }
+
+    /**
+     * What the game draws, in its world's space: {@link #NOTHING}, what is inside some {@link #BOXES}, or {@link #EVERYWHERE}, as when its
+     * environment draws a sky. {@code boxes} holds each box's min and max corner, six floats a box, and is empty for the other kinds.
+     */
+    public record ViewBounds(int kind, float[] boxes) {
+
+        public static final int NOTHING = 0;
+        public static final int BOXES = 1;
+        public static final int EVERYWHERE = 2;
+
+        public int count() {
+            return boxes.length / 6;
+        }
     }
 
     /** A VIEW_FRAME's head: the VIEW it answers and its size. Colour and depth follow, each 4 bytes a pixel. */
@@ -180,12 +202,13 @@ public final class Messages {
     }
 
     /**
-     * A VIEW: the picture's id and size, the camera's place in the game's space and its basis as Godot's x, y and z axes, the tangent of
-     * half its vertical field of view, and its near and far planes.
+     * A VIEW: the picture's id and size, the camera's place in the game's space and its basis as Godot's x, y and z axes, the tangents
+     * at which the picture's left, right, bottom and top edges lie, and its near and far planes. A VIEW of size 0x0 only moves the
+     * camera, which carries the game's listener, and asks for no picture.
      */
-    public static ByteBuffer encodeView(int view, int width, int height, float[] origin, float[] basis, float tanHalfFovY, float near,
-            float far) {
-        ByteBuffer message = message(VIEW, 12 + 3 * 4 + 9 * 4 + 3 * 4);
+    public static ByteBuffer encodeView(int view, int width, int height, float[] origin, float[] basis, float tanLeft, float tanRight,
+            float tanBottom, float tanTop, float near, float far) {
+        ByteBuffer message = message(VIEW, 12 + 3 * 4 + 9 * 4 + 6 * 4);
         message.putInt(view).putInt(width).putInt(height);
         for (float value : origin) {
             message.putFloat(value);
@@ -193,7 +216,7 @@ public final class Messages {
         for (float value : basis) {
             message.putFloat(value);
         }
-        return message.putFloat(tanHalfFovY).putFloat(near).putFloat(far).flip();
+        return message.putFloat(tanLeft).putFloat(tanRight).putFloat(tanBottom).putFloat(tanTop).putFloat(near).putFloat(far).flip();
     }
 
     /** Only the header: the colour and then the depth follow it. */
@@ -217,6 +240,32 @@ public final class Messages {
             throw new ProtocolException("VIEW_FRAME's length does not match its %dx%d size".formatted(width, height));
         }
         return new ViewFrameHead(view, width, height);
+    }
+
+    /** Reads a VIEW_BOUNDS payload, the bytes after the type byte. A box that is not finite, or turned inside out, counts as everywhere. */
+    public static ViewBounds decodeViewBounds(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < VIEW_BOUNDS_HEAD_BYTES) {
+            throw new ProtocolException("VIEW_BOUNDS has %d bytes".formatted(payload.remaining()));
+        }
+        int kind = payload.get();
+        int count = Short.toUnsignedInt(payload.getShort());
+        if (kind < ViewBounds.NOTHING || kind > ViewBounds.EVERYWHERE || (kind == ViewBounds.BOXES) != (count > 0)
+                || count > MAX_VIEW_BOUNDS_BOXES || payload.remaining() != count * VIEW_BOUNDS_BOX_BYTES) {
+            throw new ProtocolException("VIEW_BOUNDS has kind %d with %d boxes in %d bytes".formatted(kind, count, payload.remaining()));
+        }
+        float[] boxes = new float[count * 6];
+        for (int i = 0; i < boxes.length; i++) {
+            boxes[i] = payload.getFloat();
+        }
+        for (int box = 0; box < boxes.length; box += 6) {
+            for (int axis = 0; axis < 3; axis++) {
+                if (!(Float.isFinite(boxes[box + axis]) && Float.isFinite(boxes[box + 3 + axis]) && boxes[box + axis] <= boxes[box + 3 + axis])) {
+                    return new ViewBounds(ViewBounds.EVERYWHERE, new float[0]);
+                }
+            }
+        }
+        return new ViewBounds(kind, boxes);
     }
 
     /** Reads a HELLO payload, the bytes after the type byte. */

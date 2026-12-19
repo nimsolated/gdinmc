@@ -2,8 +2,8 @@
 # both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, protocol 5, token "abc123", editor window 0x000a0b2c
-hello = 15000000010500000006006162633132332c0b0a0000000000
+# HELLO, protocol 6, token "abc123", editor window 0x000a0b2c
+hello = 15000000010600000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
@@ -30,7 +30,10 @@ picture_scale = 020000006d02
 stop_game = 010000006e
 # GAME_SUSPEND, paused
 game_suspend = 020000006f01
-# VIEW, view 7, 4x2, the camera at (1, 2, 3) with the game's own axes, tan of half the vertical field of view 0.5, near 0.05, far 256
-view = 49000000700700000004000000020000000000803f00000040000040400000803f0000000000000000000000000000803f0000000000000000000000000000803f0000003fcdcc4c3d00008043
+# VIEW, view 7, 4x2, the camera at (1, 2, 3) with the game's own axes, the picture's edges at the tangents -0.5 left, 0.75 right,
+# -0.25 bottom and 0.5 top, near 0.05, far 256
+view = 55000000700700000004000000020000000000803f00000040000040400000803f0000000000000000000000000000803f0000000000000000000000000000803f000000bf0000403f000080be0000003fcdcc4c3d00008043
+# VIEW_BOUNDS, two boxes: from (-1, -2, -3) to (4, 5, 6), and from (16, 0, 16) to (17, 1, 17)
+view_bounds = 3400000007010200000080bf000000c0000040c0000080400000a0400000c040000080410000000000008041000088410000803f00008841
 # VIEW_FRAME, view 7, 2x1, colour ff000080 00ff00ff, depth 0a0b0c00 ffffff00
 view_frame = 1d00000006070000000200000001000000ff00008000ff00ff0a0b0c00ffffff00

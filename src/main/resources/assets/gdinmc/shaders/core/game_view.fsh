@@ -11,9 +11,12 @@ uniform sampler2D DepthSampler;
 uniform vec2 GameNearFar;
 // Minecraft's depth at a distance d is MinecraftDepth.x + MinecraftDepth.y / d in normalized device coordinates.
 uniform vec2 MinecraftDepth;
-// The tangents of half the field of view across and up: Minecraft's camera's, and the picture's, which reaches past the screen.
+// The tangents of half the field of view across and up of Minecraft's camera.
 uniform vec2 TanHalfFov;
-uniform vec2 PictureTanHalfFov;
+// The tangents at which the picture's left and bottom, and its right and top edges lie. It may show only part of the screen, or
+// reach past it.
+uniform vec2 PictureTanMin;
+uniform vec2 PictureTanMax;
 // Takes a point from the picture camera's view space into Minecraft's camera's: PictureToView * point + PictureToViewShift.
 uniform mat3 PictureToView;
 uniform vec3 PictureToViewShift;
@@ -47,7 +50,7 @@ float distanceOf(float depthBits) {
 }
 
 vec3 inView(vec2 place, float distanceAlongView) {
-    return PictureToView * (vec3((place * 2.0 - 1.0) * PictureTanHalfFov, -1.0) * distanceAlongView) + PictureToViewShift;
+    return PictureToView * (vec3(mix(PictureTanMin, PictureTanMax, place), -1.0) * distanceAlongView) + PictureToViewShift;
 }
 
 // The search for the picture's pixel along a pixel's ray: steps of about this many of the picture's pixels, at most this many, then
@@ -67,7 +70,7 @@ vec3 cameraInPicture;
 
 vec2 placeAt(float s) {
     vec3 scaled = rayInPicture + cameraInPicture * s;
-    return scaled.xy / (-scaled.z * PictureTanHalfFov) * 0.5 + 0.5;
+    return (scaled.xy / -scaled.z - PictureTanMin) / (PictureTanMax - PictureTanMin);
 }
 
 // Where the ray's point at 1 / s lies against what the picture shows there: in front of it, meeting it (at or a little behind it),
@@ -79,7 +82,7 @@ const float NOTHING = 1e30;
 
 int sideAt(float s, out float surface) {
     vec3 scaled = rayInPicture + cameraInPicture * s;
-    float depthBits = depthBitsAt(texelAt(scaled.xy / (-scaled.z * PictureTanHalfFov) * 0.5 + 0.5));
+    float depthBits = depthBitsAt(texelAt((scaled.xy / -scaled.z - PictureTanMin) / (PictureTanMax - PictureTanMin)));
     if (depthBits >= EMPTY) {
         surface = NOTHING;
         return s <= 0.0 ? MEETING : IN_FRONT;
@@ -136,11 +139,11 @@ void main() {
     float low = 0.0;
     float high = 1.0 / max(GameNearFar.x, NEAREST);
     keep(rayInPicture.z + 1e-6, cameraInPicture.z, low, high);
-    vec2 edge = PictureTanHalfFov;
-    keep(rayInPicture.x + edge.x * rayInPicture.z, cameraInPicture.x + edge.x * cameraInPicture.z, low, high);
-    keep(-rayInPicture.x + edge.x * rayInPicture.z, -cameraInPicture.x + edge.x * cameraInPicture.z, low, high);
-    keep(rayInPicture.y + edge.y * rayInPicture.z, cameraInPicture.y + edge.y * cameraInPicture.z, low, high);
-    keep(-rayInPicture.y + edge.y * rayInPicture.z, -cameraInPicture.y + edge.y * cameraInPicture.z, low, high);
+    // x <= right * -z, x >= left * -z, and the same up.
+    keep(rayInPicture.x + PictureTanMax.x * rayInPicture.z, cameraInPicture.x + PictureTanMax.x * cameraInPicture.z, low, high);
+    keep(-rayInPicture.x - PictureTanMin.x * rayInPicture.z, -cameraInPicture.x - PictureTanMin.x * cameraInPicture.z, low, high);
+    keep(rayInPicture.y + PictureTanMax.y * rayInPicture.z, cameraInPicture.y + PictureTanMax.y * cameraInPicture.z, low, high);
+    keep(-rayInPicture.y - PictureTanMin.y * rayInPicture.z, -cameraInPicture.y - PictureTanMin.y * cameraInPicture.z, low, high);
     if (low > high) {
         discard;
     }

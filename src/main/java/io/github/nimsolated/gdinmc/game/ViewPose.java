@@ -23,8 +23,17 @@ public final class ViewPose {
      */
     public float depthAtInfinity;
     public float depthPerInverseDistance;
+    /** For a pose a VIEW went out with: the tangents at which its picture's left, right, bottom and top edges lie. */
+    public float tanLeft;
+    public float tanRight;
+    public float tanBottom;
+    public float tanTop;
 
     private final double[] rows = new double[9];
+    /** A box's corners in this camera's view space, x, y and z for each, the corner's bits picking max x, max y and max z. */
+    private final double[] corners = new double[24];
+    /** The smallest and largest tangents across and up of what {@link #pixelsShowing} has seen of a box so far. */
+    private final double[] tangents = new double[4];
     private final double[] shift = new double[3];
     private final double[] point = new double[3];
 
@@ -92,6 +101,71 @@ public final class ViewPose {
         far = other.far;
         depthAtInfinity = other.depthAtInfinity;
         depthPerInverseDistance = other.depthPerInverseDistance;
+        tanLeft = other.tanLeft;
+        tanRight = other.tanRight;
+        tanBottom = other.tanBottom;
+        tanTop = other.tanTop;
+    }
+
+    /**
+     * Finds the pixels of a picture {@code fullWidth} by {@code fullHeight}, centred on this camera with its edges at the tangents
+     * {@code fullTanX} and {@code fullTanY}, that show the box from {@code box[0..2]} to {@code box[3..5]} in the game's space. Only the
+     * box's part beyond the near plane counts. The pixels are padded by {@code padding} and widened to whole steps of {@code step} from
+     * the picture's bottom left, so a still camera keeps its pixels on the screen's. Puts their left, bottom, right and top edges into
+     * {@code rect} and returns whether there are any.
+     */
+    public boolean pixelsShowing(float[] box, int fullWidth, int fullHeight, float fullTanX, float fullTanY, int padding, int step,
+            int[] rect) {
+        for (int corner = 0; corner < 8; corner++) {
+            double x = box[(corner & 1) == 0 ? 0 : 3] - origin[0];
+            double y = box[(corner & 2) == 0 ? 1 : 4] - origin[1];
+            double z = box[(corner & 4) == 0 ? 2 : 5] - origin[2];
+            for (int axis = 0; axis < 3; axis++) {
+                corners[corner * 3 + axis] = basis[axis * 3] * x + basis[axis * 3 + 1] * y + basis[axis * 3 + 2] * z;
+            }
+        }
+        tangents[0] = Double.POSITIVE_INFINITY;
+        tangents[1] = Double.NEGATIVE_INFINITY;
+        tangents[2] = Double.POSITIVE_INFINITY;
+        tangents[3] = Double.NEGATIVE_INFINITY;
+        for (int corner = 0; corner < 8; corner++) {
+            double depth = -corners[corner * 3 + 2];
+            if (depth >= near) {
+                see(corners[corner * 3] / depth, corners[corner * 3 + 1] / depth);
+            }
+            // Where an edge crosses the near plane, the box's cut face has a corner.
+            for (int bit = 1; bit < 8; bit <<= 1) {
+                int other = corner | bit;
+                double otherDepth = -corners[other * 3 + 2];
+                if (other != corner && depth >= near != otherDepth >= near) {
+                    double t = (near - depth) / (otherDepth - depth);
+                    see((corners[corner * 3] + t * (corners[other * 3] - corners[corner * 3])) / near,
+                            (corners[corner * 3 + 1] + t * (corners[other * 3 + 1] - corners[corner * 3 + 1])) / near);
+                }
+            }
+        }
+        if (tangents[0] > tangents[1]) {
+            return false;
+        }
+        rect[0] = pixelEdge(tangents[0], fullTanX, fullWidth, -padding, step, false);
+        rect[1] = pixelEdge(tangents[2], fullTanY, fullHeight, -padding, step, false);
+        rect[2] = pixelEdge(tangents[1], fullTanX, fullWidth, padding, step, true);
+        rect[3] = pixelEdge(tangents[3], fullTanY, fullHeight, padding, step, true);
+        return rect[0] < rect[2] && rect[1] < rect[3];
+    }
+
+    private void see(double tanX, double tanY) {
+        tangents[0] = Math.min(tangents[0], tanX);
+        tangents[1] = Math.max(tangents[1], tanX);
+        tangents[2] = Math.min(tangents[2], tanY);
+        tangents[3] = Math.max(tangents[3], tanY);
+    }
+
+    /** The pixel edge at {@code tan} across a picture {@code pixels} wide whose edges lie at -{@code fullTan} and {@code fullTan}. */
+    private static int pixelEdge(double tan, float fullTan, int pixels, int padding, int step, boolean up) {
+        double pixel = (tan + fullTan) / (2.0 * fullTan) * pixels + padding;
+        double stepped = (up ? Math.ceil(pixel / step) : Math.floor(pixel / step)) * step;
+        return (int) Math.max(0, Math.min(pixels, stepped));
     }
 
     /**

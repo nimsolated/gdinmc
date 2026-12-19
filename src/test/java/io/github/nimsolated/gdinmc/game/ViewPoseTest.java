@@ -2,6 +2,8 @@ package io.github.nimsolated.gdinmc.game;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +30,59 @@ class ViewPoseTest {
                         1e-4f, "facing " + yaw);
             }
         }
+    }
+
+    // A 1280x720 picture with the edges of a 70 degree field of view a tenth past the screen's.
+    private static final int WIDTH = 1280;
+    private static final int HEIGHT = 720;
+    private static final float TAN_Y = 0.77f;
+    private static final float TAN_X = TAN_Y * WIDTH / HEIGHT;
+
+    @Test
+    void aSmallFarBoxAsksForWholeStepsRoundItAndPaddingWidensThem() {
+        ViewPose pose = poseAt(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1});
+        int[] rect = new int[4];
+        float[] box = {-1, -1, -21, 1, 1, -19};
+        assertTrue(pose.pixelsShowing(box, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+        assertArrayEquals(new int[] {576, 320, 704, 448}, rect);
+        assertTrue(pose.pixelsShowing(box, WIDTH, HEIGHT, TAN_X, TAN_Y, 64, 64, rect));
+        assertArrayEquals(new int[] {512, 256, 768, 512}, rect);
+    }
+
+    @Test
+    void aBoxBehindTheCameraShowsNothingAndOneRoundItShowsEverything() {
+        ViewPose pose = poseAt(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1});
+        int[] rect = new int[4];
+        assertFalse(pose.pixelsShowing(new float[] {-1, -1, 5, 1, 1, 7}, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+        assertTrue(pose.pixelsShowing(new float[] {-5, -5, -5, 5, 5, 5}, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+        assertArrayEquals(new int[] {0, 0, WIDTH, HEIGHT}, rect);
+    }
+
+    @Test
+    void aBoxTheNearPlaneCutsShowsOnlyItsPartInFront() {
+        ViewPose pose = poseAt(0, new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1});
+        int[] rect = new int[4];
+        // Its nearest left edge in front is x 2 at a distance of 4; its cut face reaches past the right and the top and bottom.
+        assertTrue(pose.pixelsShowing(new float[] {2, -1, -4, 4, 1, 4}, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+        assertArrayEquals(new int[] {832, 0, WIDTH, HEIGHT}, rect);
+    }
+
+    @Test
+    void aTurnedAndMovedCameraSeesTheBoxInItsOwnView() {
+        // Facing +z, with its x axis along -x, from x = 10.
+        ViewPose pose = poseAt(10, new float[] {-1, 0, 0, 0, 1, 0, 0, 0, -1});
+        int[] rect = new int[4];
+        assertTrue(pose.pixelsShowing(new float[] {9, -1, 19, 11, 1, 21}, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+        assertArrayEquals(new int[] {576, 320, 704, 448}, rect);
+        assertFalse(pose.pixelsShowing(new float[] {9, -1, -21, 11, 1, -19}, WIDTH, HEIGHT, TAN_X, TAN_Y, 0, 64, rect));
+    }
+
+    private static ViewPose poseAt(float x, float[] basis) {
+        ViewPose pose = new ViewPose();
+        pose.origin[0] = x;
+        System.arraycopy(basis, 0, pose.basis, 0, 9);
+        pose.near = NEAR;
+        return pose;
     }
 
     @Test

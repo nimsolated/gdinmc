@@ -8,6 +8,7 @@ import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.EOFException;
 import java.io.IOException;
@@ -329,11 +330,19 @@ public final class GameLink implements AutoCloseable {
     private static void readView(View view) {
         ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer headBytes = ByteBuffer.allocate(Messages.VIEW_FRAME_HEAD_BYTES);
+        ByteBuffer boundsBytes = ByteBuffer.allocate(Messages.VIEW_BOUNDS_HEAD_BYTES + Messages.MAX_VIEW_BOUNDS_BOXES
+                * Messages.VIEW_BOUNDS_BOX_BYTES);
         String reason;
         try {
             while (true) {
                 EditorSession.readFully(view.channel, header.clear());
                 int payloadLength = header.getInt(0) - 1;
+                if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
+                        && payloadLength <= boundsBytes.capacity()) {
+                    EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
+                    view.bounds = Messages.decodeViewBounds(boundsBytes.flip());
+                    continue;
+                }
                 if (header.get(Messages.LENGTH_BYTES) != Messages.VIEW_FRAME || payloadLength < Messages.VIEW_FRAME_HEAD_BYTES
                         || payloadLength > MAX_VIEW_FRAME_BYTES) {
                     throw new ProtocolException("The game's view link sent message type %d of %d bytes"
@@ -465,6 +474,7 @@ public final class GameLink implements AutoCloseable {
         private final long window;
         private final long process;
         private final FrameBuffers<ViewFrameHead> pictures = new FrameBuffers<>();
+        private volatile @Nullable ViewBounds bounds;
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -484,6 +494,11 @@ public final class GameLink implements AutoCloseable {
         /** Each picture is the colour, then the depth, of the VIEW its head names. */
         public FrameBuffers<ViewFrameHead> pictures() {
             return pictures;
+        }
+
+        /** What the game draws, as its newest VIEW_BOUNDS gave it, or null before the first. */
+        public @Nullable ViewBounds bounds() {
+            return bounds;
         }
 
         public boolean isOpen() {

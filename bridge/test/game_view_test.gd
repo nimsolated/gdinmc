@@ -1,5 +1,6 @@
 extends GdUnitTestSuite
 ## Each VIEW puts both of the view's cameras where Minecraft's camera stands, and the window leaves drawing and hearing 3D to them.
+## The VIEW_BOUNDS hold what the picture would draw.
 
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const GameView := preload("res://addons/gdinmc_bridge/game/game_view.gd")
@@ -22,22 +23,43 @@ func test_a_view_places_both_cameras_and_the_window_leaves_3d_to_them() -> void:
 	var view: GameView = auto_free(GameView.new())
 	add_child(view)
 	var place := Transform3D(Basis.from_euler(Vector3(0.3, 2.2, 0)), Vector3(1, 2, 3))
+	# Off centre, with the picture's edges at the tangents -0.5 left, 1.1 right, -0.25 bottom and 0.65 top: as wide as 64x36.
 	view._on_message({&"type": BridgeProtocol.MessageType.VIEW, &"view": 4, &"size": Vector2i(64, 36), &"transform": place,
-			&"tan_half_fov": tan(deg_to_rad(35.0)), &"near": 0.05, &"far": 256.0})
+			&"window": Rect2(-0.5, -0.25, 1.6, 0.9), &"near": 0.05, &"far": 256.0})
 	view._on_process_frame()
 
 	assert_bool(get_tree().root.disable_3d).is_true()
 	assert_bool(get_tree().root.audio_listener_enable_3d).is_false()
 	assert_bool(view._picture.audio_listener_enable_3d).is_true()
 	assert_int(view._drawn_view).is_equal(4)
+	var frustum := Projection.create_frustum(-0.5 * 0.05, 1.1 * 0.05, -0.25 * 0.05, 0.65 * 0.05, 0.05, 256.0)
 	for camera: Camera3D in [view._picture_camera, view._depth_camera]:
 		assert_bool(camera.global_transform.is_equal_approx(place)).is_true()
-		assert_float(camera.fov).is_equal_approx(70.0, 0.001)
-		assert_float(camera.far).is_equal(256.0)
+		var projection := camera.get_camera_projection()
+		for column in 4:
+			assert_vector(projection[column]).is_equal_approx(frustum[column], Vector4.ONE * 0.0001)
 	assert_that(view._picture.size).is_equal(Vector2i(64, 36))
 	assert_that(view._depth.size).is_equal(Vector2i(64, 36))
 	assert_int(view._picture_camera.cull_mask & GameView.DEPTH_LAYER).is_equal(0)
 	assert_int(view._depth_camera.cull_mask & GameView.DEPTH_LAYER).is_equal(GameView.DEPTH_LAYER)
+
+
+func test_a_view_with_no_picture_moves_the_cameras_and_draws_nothing() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	var picture_size := view._picture.size
+	var place := Transform3D(Basis.from_euler(Vector3(0.3, 2.2, 0)), Vector3(1, 2, 3))
+	view._on_message({&"type": BridgeProtocol.MessageType.VIEW, &"view": 5, &"size": Vector2i.ZERO, &"transform": place,
+			&"window": Rect2(), &"near": 0.05, &"far": 256.0})
+	view._on_process_frame()
+
+	# The picture's camera is the game's ear, so it follows Minecraft's camera even when nothing is drawn.
+	for camera: Camera3D in [view._picture_camera, view._depth_camera]:
+		assert_bool(camera.global_transform.is_equal_approx(place)).is_true()
+	assert_int(view._drawn_view).is_equal(-1)
+	for viewport: SubViewport in [view._picture, view._depth]:
+		assert_that(viewport.size).is_equal(picture_size)
+		assert_int(viewport.render_target_update_mode).is_equal(SubViewport.UPDATE_DISABLED)
 
 
 func test_a_world_with_no_environment_gets_plain_godot_s_light() -> void:
@@ -45,7 +67,7 @@ func test_a_world_with_no_environment_gets_plain_godot_s_light() -> void:
 	add_child(view)
 	var world := view._picture.find_world_3d()
 	var message := {&"type": BridgeProtocol.MessageType.VIEW, &"view": 1, &"size": Vector2i(64, 36),
-			&"transform": Transform3D.IDENTITY, &"tan_half_fov": 0.5, &"near": 0.05, &"far": 256.0}
+			&"transform": Transform3D.IDENTITY, &"window": Rect2(-0.5, -0.5, 1, 1), &"near": 0.05, &"far": 256.0}
 	view._on_message(message)
 	view._on_process_frame()
 	assert_object(view._picture_camera.environment).is_same(view._plain_environment)
@@ -56,3 +78,64 @@ func test_a_world_with_no_environment_gets_plain_godot_s_light() -> void:
 	world.environment = null
 	# The world's own Environment lights the picture, as it lights the game's camera.
 	assert_object(view._picture_camera.environment).is_null()
+
+
+func test_view_bounds_hold_a_box_per_cell_round_the_visible_meshes() -> void:
+	# One mesh is there before the view, the others come after it. The first and the third share a cell.
+	var first := _box_at(self, Vector3(3, 4, 5))
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	var second := _box_at(self, Vector3(-6, 0, 1))
+	var third := _box_at(self, Vector3(5, 4, 5))
+	var first_and_third := AABB(Vector3(2.5, 3.5, 4.5), Vector3(3, 1, 1))
+	var second_box := AABB(Vector3(-6.5, -0.5, 0.5), Vector3.ONE)
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.BOXES, [first_and_third, second_box]))
+
+	first.visible = false
+	third.visible = false
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.BOXES, [second_box]))
+	second.visible = false
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.NOTHING, []))
+
+
+func test_more_cells_than_the_most_boxes_give_one_box_round_them_all() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	for cell in BridgeProtocol.MAX_VIEW_BOUNDS_BOXES + 1:
+		_box_at(self, Vector3(cell * GameView.BOUNDS_CELL_SIZE, 0, 0))
+	var all := AABB(Vector3(-0.5, -0.5, -0.5), Vector3(BridgeProtocol.MAX_VIEW_BOUNDS_BOXES * GameView.BOUNDS_CELL_SIZE + 1, 1, 1))
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.BOXES, [all]))
+
+
+func test_a_world_of_its_own_is_left_out_of_view_bounds() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	var viewport: SubViewport = auto_free(SubViewport.new())
+	viewport.own_world_3d = true
+	add_child(viewport)
+	_box_at(viewport, Vector3.ZERO)
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.NOTHING, []))
+
+
+func test_a_sky_draws_everywhere() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	_box_at(self, Vector3.ZERO)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	var world_environment: WorldEnvironment = auto_free(WorldEnvironment.new())
+	world_environment.environment = environment
+	add_child(world_environment)
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, []))
+
+
+func _box_at(parent: Node, place: Vector3) -> MeshInstance3D:
+	var mesh: MeshInstance3D = auto_free(MeshInstance3D.new())
+	mesh.mesh = BoxMesh.new()
+	mesh.position = place
+	parent.add_child(mesh)
+	return mesh
+
+
+func _bounds(kind: int, boxes: Array[AABB]) -> PackedByteArray:
+	return BridgeProtocol.encode_view_bounds(kind, boxes)

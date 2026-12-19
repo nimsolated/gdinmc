@@ -83,6 +83,13 @@ them as it covers blocks. Transparent pixels blend over the world after Minecraf
 opaque pixel of the game behind it, such as a particle against the sky, draws over everything. The game is lit only by its own
 lights and environment, not by Minecraft's daylight or block light.
 
+The game draws only the part of the picture where its objects can show. Twenty times a second it sends Minecraft the boxes round
+the meshes, particle systems and fog volumes the picture's camera can draw, one box per 16-block cell of the game's space. Minecraft
+asks for the pixels those boxes cover on screen, 32 pixels wider on each side and rounded out to steps of 64 pixels. While every
+box is behind you or off screen, the game draws nothing and only moves its camera, so its sound still follows you. An environment
+that draws a background, such as a sky or a colour, or that has volumetric fog, makes the game draw the whole picture. A game
+whose objects fill more than 64 cells sends one box round them all, and then draws the space between them too.
+
 The picture arrives a few frames after the camera moved. Minecraft moves each of its pixels, by its distance, to where the camera
 sees it now, so the game stays in place as you turn and walk. A moving game object still trails by those frames. A fast turn can
 show a strip with no picture at the screen's edge until the next picture comes. Where you step aside and see what an object hid,
@@ -441,7 +448,9 @@ back the games' VIEWs, turns 20 degrees left and steps a block east. Moved to th
 picture never saw. The sample's
 sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
 run takes `view_*.png` from four views and logs the pictures a second and how long a picture takes from its camera to its upload. With `-Pgdinmc.renderer=forward_plus` it measures at
-1920x1080 too. Then `G` brings Focus back, and `F8`
+1920x1080 too. Then the run steps 48 blocks back and turns away from the games: for 20 frames game 0 must be asked for no
+picture and show none. Turned back to the games, game 0 must ask for less than a quarter of the full picture, and the run saves
+`view_far.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

@@ -137,6 +137,12 @@ public final class ScreenshotDirector {
      */
     private static final float HELD_TURN = -20f;
     private static final double HELD_STEP_EAST = 1;
+    /** How far the Owner steps back from where it started, along the games' +Z, to look away from them and then see them small. */
+    private static final double FAR_AWAY = 48;
+    /** Frames that must pass with no VIEW asking for a picture while the games are behind the camera. */
+    private static final int FRAMES_LOOKING_AWAY = 20;
+    /** From afar, the sample shows in a small part of the screen, and its picture must cover less than this share of the full one. */
+    private static final double MAX_SHARE_FROM_AFAR = 0.25;
     /**
      * How many pixels the Origin marker's left, top and bottom edge in the held picture may sit from where the game draws them from the
      * new place. Its right edge borders the east face the step shows, which the held picture never saw.
@@ -155,7 +161,8 @@ public final class ScreenshotDirector {
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, WAITING_FOR_THE_PICTURES,
         CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
         CHECKING_THE_ENTITY_IN_FRONT, HOLDING_THE_VIEWS, CHECKING_THE_HELD_PICTURE, CHECKING_THE_NEW_PICTURE, STEPPING_BACK,
-        HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, FOCUS_TO_STOP, STOPPING,
+        HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, LOOKING_AWAY, SEEING_NO_VIEWS, FACING_FROM_AFAR, LEAVING_AFAR,
+        FOCUS_TO_STOP, STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -189,6 +196,7 @@ public final class ScreenshotDirector {
     private static long picturesBefore;
     private static long framesDrawn;
     private static long framesBefore;
+    private static int viewsBefore;
     /** {@link GameViewRenderer#delayNanos} when the measuring began. */
     private static long delayBefore;
     private static boolean measuredLarge;
@@ -502,11 +510,55 @@ public final class ScreenshotDirector {
                         GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), 1920, 1080);
                         enter(Phase.MEASURING);
                     } else {
-                        minecraft.options.hideGui = false;
-                        // Play ended Focus, so G brings it back for F8.
-                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                        enter(Phase.FOCUS_TO_STOP);
+                        placeBeforeTheMove = minecraft.player.position();
+                        double[] back = {0, 0, 1};
+                        GamePlay.placement(0).turnToWorld(back);
+                        minecraft.player.moveTo(placeBeforeTheMove.x + back[0] * FAR_AWAY, placeBeforeTheMove.y,
+                                placeBeforeTheMove.z + back[2] * FAR_AWAY, yaw, pitch);
+                        yaw = START_YAW - 180;
+                        enter(Phase.LOOKING_AWAY);
                     }
+                }
+            }
+            case LOOKING_AWAY -> {
+                if (waitUntil(!GameViewRenderer.drawing(0) && !GameViewRenderer.drawing(1), "both games to be out of view")) {
+                    viewsBefore = GameViewRenderer.viewsSent(0);
+                    framesBefore = framesDrawn;
+                    enter(Phase.SEEING_NO_VIEWS);
+                }
+            }
+            case SEEING_NO_VIEWS -> {
+                if (GameViewRenderer.viewsSent(0) != viewsBefore || GameViewRenderer.showing(0)) {
+                    throw failed("Game 0 was asked for a picture, or showed one, while it was behind the camera");
+                }
+                if (waitUntil(framesDrawn >= framesBefore + FRAMES_LOOKING_AWAY, "frames while looking away from the games")) {
+                    LOGGER.info("[screenshots] Looking away from both games {} blocks back, game 0 was asked for no picture in {} frames",
+                            (int) FAR_AWAY, FRAMES_LOOKING_AWAY);
+                    yaw = START_YAW;
+                    picturesBefore = GameViewRenderer.picturesShown(0);
+                    enter(Phase.FACING_FROM_AFAR);
+                }
+            }
+            case FACING_FROM_AFAR -> {
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP,
+                        "game 0's pictures from afar")) {
+                    double share = GameViewRenderer.lastPictureShare(0);
+                    if (share >= MAX_SHARE_FROM_AFAR) {
+                        throw failed("From %d blocks back, game 0 asked for %.0f%% of the full picture".formatted((int) FAR_AWAY, share * 100));
+                    }
+                    LOGGER.info("[screenshots] From {} blocks back, game 0 asks for {}% of the full picture", (int) FAR_AWAY,
+                            String.format(Locale.ROOT, "%.1f", share * 100));
+                    pendingShot = "view_far.png";
+                    enter(Phase.LEAVING_AFAR);
+                }
+            }
+            case LEAVING_AFAR -> {
+                if (pendingShot == null) {
+                    minecraft.player.moveTo(placeBeforeTheMove.x, placeBeforeTheMove.y, placeBeforeTheMove.z, yaw, pitch);
+                    minecraft.options.hideGui = false;
+                    // Play ended Focus, so G brings it back for F8.
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
                 }
             }
             case FOCUS_TO_STOP -> {
