@@ -24,9 +24,15 @@ func test_a_uid_path_resolves() -> void:
 	assert_bool(GameRun.plays_in_minecraft(ResourceUID.id_to_text(id))).is_true()
 
 
-func test_headless_goes_before_the_run_arguments() -> void:
-	assert_array(GameRun.headless(PackedStringArray(["--", "level=2"]))).is_equal(
-		PackedStringArray(["--headless", "--", "level=2"]))
+func test_the_window_opens_on_minecraft_s_before_the_run_arguments() -> void:
+	var args := GameRun.windowed(PackedStringArray(["--", "level=2"]), Rect2i(-8, 23, 1280, 720))
+	assert_array(args.slice(0, 4)).is_equal(PackedStringArray(["--position", "-8,23", "--resolution", "1280x720"]))
+	assert_array(args.slice(args.size() - 2)).is_equal(PackedStringArray(["--", "level=2"]))
+	assert_bool("--headless" in args).is_false()
+
+
+func test_no_window_rect_yet_leaves_the_place_to_godot() -> void:
+	assert_bool("--position" in GameRun.windowed(PackedStringArray(), Rect2i())).is_false()
 
 
 func test_a_minecraft_class_name_clashes_only_outside_the_bridge_s_folder() -> void:

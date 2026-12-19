@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import com.mojang.blaze3d.platform.Window;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.editor.BridgeInstaller;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.GodotProjects.Project;
@@ -44,6 +45,8 @@ public final class EditorSessions {
     private static @Nullable EditorTexture texture;
     /** The session whose editor window Minecraft already took focus back from. */
     private static @Nullable EditorSession focusTakenBackFrom;
+    /** The editor's window, then each game's, as WindowStacking keeps them behind Minecraft's. Reused every tick. */
+    private static final long[] BEHIND_MINECRAFT = new long[1 + GameLink.MAX_GAMES];
     /** Whether the editor being opened shows on the Editor Monitor without Focus: the player pressed H, not G. */
     private static boolean openingToMonitor;
     /** The project to open once the current editor has quit. */
@@ -98,7 +101,9 @@ public final class EditorSessions {
             WindowStacking.takeFocusBack(window.getWindow(), editorWindow, session.editorPid());
         }
         if (minecraft.isWindowActive()) {
-            WindowStacking.keepBehind(window.getWindow(), editorWindow);
+            BEHIND_MINECRAFT[0] = editorWindow;
+            int count = 1 + GameViewRenderer.gameWindows(BEHIND_MINECRAFT, 1);
+            WindowStacking.keepBehind(window.getWindow(), BEHIND_MINECRAFT, count);
         }
     }
 

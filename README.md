@@ -61,7 +61,7 @@ Godot's shortcuts follow your keyboard layout, as in Godot's own window: on AZER
 ## Play in Minecraft
 
 With the editor open in GDinMC, Godot's Play buttons run the game in the Minecraft world instead of in a window: Run Project
-(`F5`), Run Current Scene (`F6`) and Run Specific Scene. Godot runs the game as the Game Process, with no window and no sound, and
+(`F5`), Run Current Scene (`F6`) and Run Specific Scene. Godot runs the game as the Game Process, and
 the Game Process connects to Minecraft ([ADR 0006](docs/adr/0006-godot-runs-the-game-and-minecraft-draws-it.md)). Play ends
 Focus and hides the Editor Monitor, so you see the world. `G` goes back into the editor, and `H` shows the monitor again. A
 monitor the game hid comes back when the game ends.
@@ -74,30 +74,20 @@ The game's scene starts where the Editor Monitor floats when you press Play. God
 your eye height, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter turn. With the
 monitor hidden, the scene starts where the panel would float if you showed it, straight ahead of you. A scene's y = 0 is at your
 eye level, so a scene built when the origin was the block under the panel at your feet starts about 1.6 blocks higher than before.
-One unit in Godot is one block. Minecraft draws the game's MeshInstance3D, CSG, MultiMeshInstance3D, GridMap, Sprite3D,
-AnimatedSprite3D and SoftBody3D nodes with their meshes, their StandardMaterial3D colours and textures, and their sprites' frames.
-Each object takes the block light and sky light at its centre. A ShaderMaterial draws white, and a skinned mesh draws in its rest
-pose. Alpha scissor and alpha hash cut out, and other transparent materials blend. Water and stained glass behind a transparent
-object show through it, and water or stained glass in front of it tints it. Minecraft judges this at the object's centre alone. If
-the centre is behind water or glass, water or glass behind another part of the object draws over that part. If not, water or glass
-in front of another part hides that part. A billboard sprite turns to face your camera as Godot turns it to the game's camera:
-Enabled all the way, Y-Billboard only about the up axis. A SoftBody3D bends in Minecraft as Godot simulates it, each physics frame
-its points move. A MultiMesh shows the instances saved in the scene or written to its `buffer`, but one filled by script with
-`set_instance_transform` shows nothing, because Godot ignores that call in a game with no window. Minecraft does not draw Label3D,
-particles, decals, lights, the sky or the game's UI. Nodes under a SubViewport, as in a pixel-art or split-screen game, draw and
-collide like the others while the SubViewport shares the root viewport's World3D, as it does by default. A SubViewport with Own
-World 3D on, or with a World3D of its own, has its own physics space, apart from Minecraft's blocks, so Minecraft leaves its nodes
-out.
+One unit in Godot is one block. Godot draws the game itself, with every node, material, shader, light and environment it draws in
+a window of its own ([ADR 0008](docs/adr/0008-godot-draws-the-game-and-minecraft-composites-it.md)). Each frame, Minecraft sends
+the game its camera. The game draws its world from that camera with the project's renderer, at the size of Minecraft's window, and
+sends back the picture with each pixel's distance. Minecraft lays the picture over its world. The game's opaque pixels sit at
+their distance, so blocks and entities in front of them hide them and they hide what is behind them, and Minecraft's fog covers
+them as it covers blocks. Transparent pixels blend over the world after Minecraft's water and glass. A transparent pixel with no
+opaque pixel of the game behind it, such as a particle against the sky, draws over everything. The game is lit only by its own
+lights and environment, not by Minecraft's daylight or block light. Its picture arrives a frame or two after the camera moved.
 
-Minecraft draws each Game Object and GridMap cell on its own, so a game with thousands of them lowers your frame rate. It draws
-all the instances of a MultiMesh with one draw call for each of the mesh's surfaces.
+The game's window sits behind Minecraft's, at its place and size, and Minecraft keeps the focus. The game plays its sound as it
+would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
+Minecraft is paused. The game does not show its 2D nodes or its UI yet, and it does not take your keys and mouse yet.
 
-The game sends an object's transform after each frame that moved it, and most games move their objects in physics frames, 60 a
-second by default. Minecraft draws each Game Object blending from where it drew it last to the newest transform, over about the
-time between the object's transforms, so it moves without steps on a display faster than the game's physics. An object is drawn up
-to one physics frame late. It jumps instead when it is hidden, or when its transform comes more than a tenth of a second after the
-one before, as when the game teleports a still object. An object that the game teleports while it moves slides there over one
-physics frame. You collide with the newest transform, not the drawn one.
+You collide with each of the game's bodies at its newest transform.
 
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
@@ -431,9 +421,16 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 75 Game Objects in each. In each
+instances, as the test project's Run Instances asks, and the run waits for the sample scene's 76 Game Objects in each. In each
 game the sample's `Origin` marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Then `G` brings Focus back, and `F8`
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Then it hides the GUI and checks the
+games' own pictures. The sample's `ShaderBox` must show its shader's green. The `TiltedBox`'s left face, which no light of the
+sample reaches, must be lit as plain Godot lights a world with no Environment: black on Compatibility, in the clear colour's
+light on Forward+. The `Origin` marker must show in front of a block
+behind it, hide behind a block placed in front of it, show again once that block is gone, and hide behind a pig. The sample's
+sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
+run takes `view_*.png` from four views and logs the pictures a second. With `-Pgdinmc.renderer=forward_plus` it measures at
+1920x1080 too. Then `G` brings Focus back, and `F8`
 stops both games and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

@@ -35,11 +35,15 @@ final class WindowStacking {
         }
     }
 
-    /** Called while Minecraft's window is active, so a player who switches to the editor window can still use it. */
-    static void keepBehind(long minecraftWindow, long editorWindow) {
+    /**
+     * Keeps the first {@code count} of {@code windows}, native handles such as the editor's and the games', behind Minecraft's in
+     * that order, each right behind the one before, so none of them moves while all are in place. Called while Minecraft's window is
+     * active, so a player who switches to one of them can still use it.
+     */
+    static void keepBehind(long minecraftWindow, long[] windows, int count) {
         switch (SYSTEM) {
-            case WIN32 -> Win32Windows.keepBehind(minecraftWindow, editorWindow);
-            case X11 -> X11Windows.keepBehind(minecraftWindow, editorWindow);
+            case WIN32 -> Win32Windows.keepBehind(minecraftWindow, windows, count);
+            case X11 -> X11Windows.keepBehind(minecraftWindow, windows, count);
             case COCOA, NONE -> {
             }
         }

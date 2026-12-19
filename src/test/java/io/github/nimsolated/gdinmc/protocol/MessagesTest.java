@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -71,6 +72,33 @@ class MessagesTest {
         WindowRect rect = new WindowRect(-8, 23, 1920, 1080);
         assertArrayEquals(examples.get("window_rect"), bytes(Messages.encodeWindowRect(rect)));
         assertEquals(rect, Messages.decodeWindowRect(payload("window_rect")));
+    }
+
+    @Test
+    void viewMatchesTheExample() {
+        float[] identity = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        assertArrayEquals(examples.get("view"), bytes(Messages.encodeView(7, 4, 2, new float[] {1, 2, 3}, identity, 0.5f, 0.05f, 256)));
+    }
+
+    @Test
+    void viewFrameHeaderThenColourAndDepthMatchTheExample() throws ProtocolException {
+        byte[] pictures = HexFormat.of().parseHex("ff00008000ff00ff0a0b0c00ffffff00");
+        ViewFrameHead head = new ViewFrameHead(7, 2, 1);
+        ByteBuffer message = ByteBuffer.allocate(examples.get("view_frame").length).put(Messages.encodeViewFrameHeader(head)).put(pictures);
+        assertArrayEquals(examples.get("view_frame"), message.array());
+
+        ByteBuffer payload = payload("view_frame");
+        assertEquals(head, Messages.decodeViewFrameHead(payload.slice(0, Messages.VIEW_FRAME_HEAD_BYTES), payload.remaining()));
+    }
+
+    @Test
+    void aViewFrameWhoseLengthDoesNotMatchItsSizeIsRefused() {
+        ByteBuffer payload = payload("view_frame");
+        assertThrows(ProtocolException.class,
+                () -> Messages.decodeViewFrameHead(payload.slice(0, Messages.VIEW_FRAME_HEAD_BYTES), payload.remaining() - 4));
+        // A size whose bytes overflow an int must not wrap round to the message's length.
+        ByteBuffer huge = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(7).putInt(16_384).putInt(16_384).flip();
+        assertThrows(ProtocolException.class, () -> Messages.decodeViewFrameHead(huge, Messages.VIEW_FRAME_HEAD_BYTES));
     }
 
     @Test

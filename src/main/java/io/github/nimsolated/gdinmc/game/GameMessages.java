@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 5;
+    public static final int GAME_PROTOCOL_VERSION = 6;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -33,6 +33,8 @@ public final class GameMessages {
     public static final byte BODY = 11;
     public static final byte POINTS = 12;
     public static final byte QUERY = 13;
+    /** The first message of a game's second connection, its view link, which carries its pictures. */
+    public static final byte VIEW_HELLO = 14;
 
     // Mod to game.
     public static final byte WELCOME = 101;
@@ -201,6 +203,13 @@ public final class GameMessages {
     public record Hello(int protocolVersion, String token) {
     }
 
+    /**
+     * A view link's start: the session token, the game it belongs to as its WELCOME named it, and the game's window, a native handle
+     * as the editor's HELLO gives one, and process.
+     */
+    public record ViewHello(String token, int game, long window, long process) {
+    }
+
     /** A message the reader queues for the render thread. TRANSFORMS and POINTS are not: they go straight into a batch. */
     public sealed interface Message permits Mesh, Texture, Material, GameObject, Sprite, Instances, Free, Body {
     }
@@ -272,8 +281,32 @@ public final class GameMessages {
         return message.flip();
     }
 
-    public static ByteBuffer encodeWelcome() {
-        return message(WELCOME, 0).flip();
+    /** {@code game} names the game, so its view link can say whose it is. */
+    public static ByteBuffer encodeWelcome(int game) {
+        return message(WELCOME, 4).putInt(game).flip();
+    }
+
+    public static ByteBuffer encodeViewHello(ViewHello hello) {
+        byte[] token = hello.token().getBytes(StandardCharsets.UTF_8);
+        ByteBuffer message = message(VIEW_HELLO, 2 + token.length + 4 + 8 + 4);
+        message.putShort((short) token.length).put(token).putInt(hello.game()).putLong(hello.window()).putInt((int) hello.process());
+        return message.flip();
+    }
+
+    /** Reads a VIEW_HELLO payload, the bytes after the type byte. */
+    public static ViewHello decodeViewHello(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < 2) {
+            throw new ProtocolException("The game's VIEW_HELLO is too short");
+        }
+        int tokenBytes = Short.toUnsignedInt(payload.getShort());
+        if (payload.remaining() != tokenBytes + 4 + 8 + 4) {
+            throw new ProtocolException("The game's VIEW_HELLO has a token length that does not match the message");
+        }
+        byte[] token = new byte[tokenBytes];
+        payload.get(token);
+        return new ViewHello(new String(token, StandardCharsets.UTF_8), payload.getInt(), payload.getLong(),
+                Integer.toUnsignedLong(payload.getInt()));
     }
 
     /** Reads a HELLO payload, the bytes after the type byte. */

@@ -1,8 +1,9 @@
 extends RefCounted
 
 ## How a Play runs while GDinMC holds the editor. A scene with a 2D or Control root runs in its
-## own desktop window, as in plain Godot. Any other scene runs headless in the Minecraft world,
-## with the game-side script added as an autoload.
+## own desktop window, as in plain Godot. Any other scene runs in the Minecraft world, with the
+## game-side script added as an autoload: its window opens behind Minecraft's, and Minecraft shows
+## what the game draws.
 
 ## [P] The game-side script's name in the project's Autoload list.
 const AUTOLOAD_SETTING := &"autoload/GDinMCGame"
@@ -28,10 +29,22 @@ static func plays_in_minecraft(scene_path: String) -> bool:
 	return true
 
 
-## Godot puts these after "--scene <path>", and the project's own run arguments may hold a "--"
-## that ends the engine's options, so --headless goes first. It also gives a silent audio driver.
-static func headless(args: PackedStringArray) -> PackedStringArray:
-	var result := PackedStringArray(["--headless"])
+## Godot puts these after "--scene <path>" and its own --position, and the project's run arguments
+## may hold a "--" that ends the engine's options, so these go first. A later --position wins.
+## [param minecraft_window] is where the window opens, over Minecraft's until the mod puts it
+## behind. Godot passes a game none of the editor's display, audio or renderer options, so the
+## game gets X11 on Linux as the editor does (ADR 0005). In the client test run it gets no sound
+## and the editor's renderer, which the run picks over the project's.
+static func windowed(args: PackedStringArray, minecraft_window: Rect2i) -> PackedStringArray:
+	var result := PackedStringArray()
+	if minecraft_window.has_area():
+		result.append_array(["--position", "%d,%d" % [minecraft_window.position.x, minecraft_window.position.y],
+				"--resolution", "%dx%d" % [minecraft_window.size.x, minecraft_window.size.y]])
+	if OS.get_name() == "Linux":
+		result.append_array(["--display-driver", "x11"])
+	if OS.get_environment("GDINMC_TEST") == "1":
+		# The engine keeps --rendering-method out of OS.get_cmdline_args(), so the editor asks its renderer.
+		result.append_array(["--audio-driver", "Dummy", "--rendering-method", RenderingServer.get_current_rendering_method()])
 	result.append_array(args)
 	return result
 

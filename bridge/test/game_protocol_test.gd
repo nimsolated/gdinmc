@@ -21,11 +21,15 @@ func test_hello_matches_the_example() -> void:
 
 
 func test_welcome_matches_the_example() -> void:
-	assert_dict(GameProtocol.decode(_examples["welcome"])).is_equal({&"type": GameProtocol.MessageType.WELCOME})
+	assert_dict(GameProtocol.decode(_examples["welcome"])).is_equal({&"type": GameProtocol.MessageType.WELCOME, &"game": 3})
 
 
-func test_a_welcome_with_a_payload_is_refused() -> void:
-	assert_dict(GameProtocol.decode("020000006500".hex_decode())).is_empty()
+func test_a_welcome_without_its_game_is_refused() -> void:
+	assert_dict(GameProtocol.decode("0100000065".hex_decode())).is_empty()
+
+
+func test_view_hello_matches_the_example() -> void:
+	assert_array(GameProtocol.encode_view_hello("abc123", 3, 0x000a0b2c, 4242)).is_equal(_examples["view_hello"])
 
 
 func test_a_message_whose_length_disagrees_is_refused() -> void:

@@ -2,10 +2,12 @@
 # Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, game protocol 5, token "abc123"
-hello = 0d00000001050000000600616263313233
-# WELCOME
-welcome = 0100000065
+# HELLO, game protocol 6, token "abc123"
+hello = 0d00000001060000000600616263313233
+# WELCOME, game 3
+welcome = 050000006503000000
+# VIEW_HELLO, token "abc123", game 3, window 0x000a0b2c, process 4242
+view_hello = 190000000e0600616263313233030000002c0b0a000000000092100000
 # MESH, id 2, two surfaces. The first is one triangle: positions (0,0,0) (1,0,0) (0,1,0), normals all (0,0,1), UVs (0,0) (1,0) (0,1),
 # colours red, green and half-transparent blue, indices 0 1 2. The second is empty, as a surface that is not triangles is sent.
 mesh = 930000000202000000020000000300000003000000010000000000000000000000000000803f0000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f00000000000000000000803f00000000000000000000803f00000000000000000000803fff0000ff00ff00ff0000ff80000000000100000002000000000000000000000000

@@ -10,6 +10,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
 import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
+import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.GameMessages.Instances;
 import io.github.nimsolated.gdinmc.game.GameMessages.Material;
 import io.github.nimsolated.gdinmc.game.GameMessages.Mesh;
@@ -54,13 +55,26 @@ class GameMessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(5, "abc123"))));
-        assertEquals(new Hello(5, "abc123"), GameMessages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(GameMessages.encodeHello(new Hello(6, "abc123"))));
+        assertEquals(new Hello(6, "abc123"), GameMessages.decodeHello(payload("hello")));
     }
 
     @Test
     void welcomeMatchesTheExample() {
-        assertArrayEquals(examples.get("welcome"), bytes(GameMessages.encodeWelcome()));
+        assertArrayEquals(examples.get("welcome"), bytes(GameMessages.encodeWelcome(3)));
+    }
+
+    @Test
+    void viewHelloMatchesTheExample() throws ProtocolException {
+        ViewHello hello = new ViewHello("abc123", 3, 0x000a0b2cL, 4242);
+        assertArrayEquals(examples.get("view_hello"), bytes(GameMessages.encodeViewHello(hello)));
+        assertEquals(hello, GameMessages.decodeViewHello(payload("view_hello")));
+    }
+
+    @Test
+    void aViewHelloWhoseTokenLengthIsWrongIsRefused() {
+        ByteBuffer payload = payload("view_hello");
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeViewHello(payload.limit(payload.limit() - 1)));
     }
 
     @Test

@@ -36,10 +36,11 @@ var _incoming := PackedByteArray()
 var _lost := false
 
 
-func connect_to_mod(port: int, token: String, editor_window: int) -> Error:
+## [param hello] is the first message, which carries the session token: the editor's HELLO, or a game's VIEW_HELLO.
+func connect_to_mod(port: int, hello: PackedByteArray) -> Error:
 	var error := _peer.connect_to_host("127.0.0.1", port)
 	if error == OK:
-		_outgoing.append(BridgeProtocol.encode_hello(token, editor_window))
+		_outgoing.append(hello)
 		_reader.start(_read_loop)
 		_writer.start(_write_loop)
 	return error

@@ -36,6 +36,21 @@ func test_frame_header_then_pixels_match_the_example() -> void:
 	assert_array(frame[&"pixels"]).is_equal(pixels)
 
 
+func test_view_matches_the_example() -> void:
+	assert_dict(BridgeProtocol.decode(_examples["view"])).is_equal({
+		&"type": BridgeProtocol.MessageType.VIEW, &"view": 7, &"size": Vector2i(4, 2),
+		&"transform": Transform3D(Basis.IDENTITY, Vector3(1, 2, 3)), &"tan_half_fov": 0.5, &"near": 0.05000000074505806,
+		&"far": 256.0,
+	})
+
+
+func test_view_frame_header_then_colour_and_depth_match_the_example() -> void:
+	var colour := PackedByteArray([0xff, 0, 0, 0x80, 0, 0xff, 0, 0xff])
+	var depth := PackedByteArray([0x0a, 0x0b, 0x0c, 0, 0xff, 0xff, 0xff, 0])
+	var message := BridgeProtocol.encode_view_frame_header(7, Vector2i(2, 1)) + colour + depth
+	assert_array(message).is_equal(_examples["view_frame"])
+
+
 func test_frame_credit_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_frame_credit()).is_equal(_examples["frame_credit"])
 	assert_int(BridgeProtocol.decode(_examples["frame_credit"])[&"type"]).is_equal(BridgeProtocol.MessageType.FRAME_CREDIT)

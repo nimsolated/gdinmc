@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc;
 
 import io.github.nimsolated.gdinmc.client.GameObjectRenderer;
+import io.github.nimsolated.gdinmc.client.GameViewRenderer;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -18,6 +19,7 @@ public final class GDinMCClient {
         container.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         modBus.addListener(GameObjectRenderer::registerShaders);
+        modBus.addListener(GameViewRenderer::registerShaders);
         modBus.addListener(GameObjectRenderer::registerReloadListeners);
     }
 }

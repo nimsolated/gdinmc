@@ -42,14 +42,17 @@ final class X11Windows {
         }
     }
 
-    static void keepBehind(long minecraftWindow, long editorWindow) {
+    static void keepBehind(long minecraftWindow, long[] windows, int count) {
         long[] order = rootProperty(STACKING_ORDER);
-        long minecraft = minecraft(minecraftWindow);
-        // A window the window manager does not manage yet is not in its list, and without a window manager there is no list.
-        if (indexOf(order, editorWindow) < 0 || indexOf(order, minecraft) < 0 || isBehind(order, minecraft, editorWindow)) {
-            return;
+        long above = minecraft(minecraftWindow);
+        for (int i = 0; i < count; i++) {
+            long below = windows[i];
+            // A window the window manager does not manage yet is not in its list, and without a window manager there is no list.
+            if (indexOf(order, below) >= 0 && indexOf(order, above) >= 0 && !isBehind(order, above, below)) {
+                askWindowManager(RESTACK_WINDOW, below, FROM_A_PAGER, above, BELOW);
+            }
+            above = below;
         }
-        askWindowManager(RESTACK_WINDOW, editorWindow, FROM_A_PAGER, minecraft, BELOW);
     }
 
     static @Nullable int[] pointer() {
@@ -64,9 +67,9 @@ final class X11Windows {
     }
 
     /** The window manager lists its windows from the bottom up. */
-    private static boolean isBehind(long[] order, long minecraft, long editor) {
-        int index = indexOf(order, minecraft);
-        return index > 0 && order[index - 1] == editor;
+    private static boolean isBehind(long[] order, long above, long below) {
+        int index = indexOf(order, above);
+        return index > 0 && order[index - 1] == below;
     }
 
     private static int indexOf(long[] windows, long window) {
