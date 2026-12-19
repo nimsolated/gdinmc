@@ -24,6 +24,8 @@ const TELEPORT_BLOCKS := 8.0
 const TICK_SECONDS := 0.05
 ## How long a path a script asks for keeps its blocks after the last call.
 const PATH_KEPT_USEC := 1000000
+## [P] How long the game's first physics frame waits for the blocks round its bodies, in milliseconds.
+const FIRST_BLOCKS_WAIT_MSEC := 5000
 
 var _connection: GameConnection
 var _space: RID
@@ -58,6 +60,8 @@ var _sent_regions := PackedByteArray()
 var _sent_region_bodies := PackedInt64Array()
 var _sent_region_count := 0
 var _next_poll_usec := 0
+## Whether Minecraft answered the first regions. It answers them even when they hold no block.
+var _first_blocks_came := false
 
 
 func _init(connection: GameConnection) -> void:
@@ -85,6 +89,8 @@ func _ready() -> void:
 	get_tree().node_added.connect(_on_node_added)
 	for node in get_tree().root.find_children("*", "Node3D", true, false):
 		_on_node_added(node)
+	# physics_frame comes before any node's _physics_process and the first physics step.
+	get_tree().physics_frame.connect(_wait_for_the_first_blocks, CONNECT_ONE_SHOT)
 
 
 func _exit_tree() -> void:
@@ -114,6 +120,7 @@ func take(message: Dictionary) -> void:
 			for id in shapes:
 				_add_shape(id, shapes[id])
 		GameProtocol.MessageType.BLOCK_CELLS:
+			_first_blocks_came = true
 			_set_cells(message[&"cells"])
 		GameProtocol.MessageType.OWNER:
 			_move_owner(message[&"present"], message[&"box"], message[&"lead"])
@@ -151,6 +158,21 @@ func need_path(from: Vector3, to: Vector3) -> void:
 	_paths.push_back(from)
 	_paths.push_back(to)
 	_path_ends.push_back(end)
+
+
+## Sends the regions round the game's bodies and waits for their blocks before anything moves, so no body falls through
+## a floor that has not come yet. On a slow Minecraft the first blocks can come over a second after Play.
+func _wait_for_the_first_blocks() -> void:
+	_poll()
+	if _sent_region_count == 0:
+		return
+	var give_up_at := Time.get_ticks_msec() + FIRST_BLOCKS_WAIT_MSEC
+	while not _first_blocks_came and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
+		_connection.poll()
+		OS.delay_msec(1)
+	if not _first_blocks_came and not _connection.is_lost():
+		push_warning("GDinMC: Minecraft's first blocks did not come in %d ms, so the game's bodies may fall through them"
+				% FIRST_BLOCKS_WAIT_MSEC)
 
 
 func _process(_delta: float) -> void:
