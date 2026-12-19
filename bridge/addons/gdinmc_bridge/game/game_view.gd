@@ -15,6 +15,8 @@ const WindowFollower := preload("../window_follower.gd")
 const WORLD_DEPTH_SHADER := preload("world_depth.gdshader")
 ## The render layer only the depth quad is on, so the picture's camera never draws it.
 const DEPTH_LAYER := 1 << 19
+## The game's frame rate when its project sets none, as the editor's Bridge paces the editor behind Minecraft.
+const MAX_FPS_BEHIND_MINECRAFT := 240
 ## The root's quality settings, which the picture's viewport takes so the world looks as the project sets it.
 const QUALITY_SETTINGS: Array[StringName] = [&"msaa_3d", &"screen_space_aa", &"use_taa", &"use_debanding",
 		&"scaling_3d_mode", &"scaling_3d_scale", &"fsr_sharpness", &"texture_mipmap_bias", &"anisotropic_filtering_level",
@@ -56,6 +58,11 @@ func _ready() -> void:
 	# Nobody sees the window's 3D, and the sound is heard from the picture's camera, which stands where Minecraft's does.
 	root.disable_3d = true
 	root.audio_listener_enable_3d = false
+	# With V-Sync each VIEW waited for the hidden window's refresh: 42.6 ms from VIEW to picture with it, 37.0 without.
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	# Without a cap the game would spin while no VIEW comes. A project's own Max FPS still holds, as in plain Godot.
+	if Engine.max_fps == 0:
+		Engine.max_fps = MAX_FPS_BEHIND_MINECRAFT
 	for setting in QUALITY_SETTINGS:
 		_picture.set(setting, root.get(setting))
 	_picture.transparent_bg = true
