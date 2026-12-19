@@ -363,7 +363,8 @@ public final class ScreenshotDirector {
                 double feet = minecraft.player.getY();
                 ticksAtRest = bodiesAtRest(0, feet) && bodiesAtRest(1, feet) ? ticksAtRest + 1 : 0;
                 if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall and Character to rest on the floor in both games, with their first"
-                        + " blocks %d ticks late".formatted(FIRST_BLOCKS_HELD_TICKS))) {
+                        + " blocks %d ticks late, the bodies nearest are %s and %s".formatted(FIRST_BLOCKS_HELD_TICKS, bodiesNear(0, feet),
+                        bodiesNear(1, feet)))) {
                     LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
                             FIRST_BLOCKS_HELD_TICKS);
                     enter(Phase.WAITING_FOR_THE_PICTURES);
@@ -901,6 +902,36 @@ public final class ScreenshotDirector {
             }
         }
         return true;
+    }
+
+    /** For a failed rest: the body nearest each of RESTING_BODIES' places in the game in {@code slot}, as game x, height over {@code feet}, game z. */
+    private static String bodiesNear(int slot, double feet) {
+        GameBodies bodies = GamePlay.bodies(slot);
+        Placement placement = GamePlay.placement(slot);
+        if (bodies == null || placement == null) {
+            return "none in game " + slot;
+        }
+        StringBuilder text = new StringBuilder("[");
+        for (double[] resting : RESTING_BODIES) {
+            int nearest = -1;
+            double nearestDistance = Double.MAX_VALUE;
+            for (int id = 0; id < bodies.capacity(); id++) {
+                double distance = bodies.placed(id) ? Math.hypot(bodies.transform(id, 9) - resting[0], bodies.transform(id, 11) - resting[1])
+                        : Double.MAX_VALUE;
+                if (distance < nearestDistance) {
+                    nearest = id;
+                    nearestDistance = distance;
+                }
+            }
+            if (nearest < 0) {
+                text.append(" none");
+                continue;
+            }
+            double[] at = {bodies.transform(nearest, 9), bodies.transform(nearest, 10), bodies.transform(nearest, 11)};
+            placement.toWorld(at);
+            text.append(" (%.2f, %.2f, %.2f)".formatted(bodies.transform(nearest, 9), at[1] - feet, bodies.transform(nearest, 11)));
+        }
+        return text.append(" ]").toString();
     }
 
     /** How many games have sent the sample's Origin marker, each in its own slot. */
