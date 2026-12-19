@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
@@ -21,6 +22,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 /**
  * The games the editor's Play runs in the world (ADR 0006), one per instance of Godot's Run Instances, each in its own slot: it clears
@@ -29,6 +31,8 @@ import org.jetbrains.annotations.Nullable;
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GamePlay {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     /** Game k sits this many blocks times k to the Owner's right of game 0: a chunk's width, room for a small scene each. */
     private static final int GAME_SPACING = 16;
@@ -187,6 +191,7 @@ public final class GamePlay {
             // This event fires while the world is paused too.
             if (minecraft.isPaused() != paused) {
                 paused = !paused;
+                LOGGER.debug("{} the games, as Minecraft's pause changed with the screen {}", paused ? "Suspending" : "Resuming", minecraft.screen);
                 session.gameSuspend(paused);
             }
             if (!paused) {
@@ -241,6 +246,7 @@ public final class GamePlay {
             ServerValues.subscribe();
         } else if (paused) {
             // A later instance joins a paused Play running; the editor pauses every game it runs.
+            LOGGER.debug("Suspending the games again, as game {} joined a paused Play", slot);
             session.gameSuspend(true);
         }
         Placement at = placement.movedRight(GAME_SPACING * slot);
