@@ -90,6 +90,14 @@ box is behind you or off screen, the game draws nothing and only moves its camer
 that draws a background, such as a sky or a colour, or that has volumetric fog, makes the game draw the whole picture. A game
 whose objects fill more than 64 cells sends one box round them all, and then draws the space between them too.
 
+When the game draws with D3D12 on Minecraft's GPU, the picture does not leave the GPU
+([ADR 0009](docs/adr/0009-a-native-library-shares-the-game-view.md)). The game copies it into images Minecraft's OpenGL reads where
+they are, instead of reading it back and sending it over its connection. Godot draws with Vulkan on Windows unless the project
+says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. It works on Forward+ for
+now. On Compatibility, Mobile, Vulkan, macOS and Linux, and when Minecraft and the game draw on different GPUs, the picture comes
+over the connection as before. Minecraft's log says which way each game's pictures come, and why. Turn off Share game pictures on
+the GPU in Mods, GDinMC, Config if a driver shows them wrong.
+
 The picture arrives a few frames after the camera moved. Minecraft moves each of its pixels, by its distance, to where the camera
 sees it now, so the game stays in place as you turn and walk. A moving game object still trails by those frames. A fast turn can
 show a strip with no picture at the screen's edge until the next picture comes. Where you step aside and see what an object hid,
@@ -457,7 +465,11 @@ until the editor's picture arrives in Focus at the window's size. Then `F5` in t
 instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Then `G` brings Focus back, and `F8`
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Both games'
+pictures must then show. On Forward+ on Windows each game must share its pictures on the GPU, and its first shared picture must read
+back right. Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then
+logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and on Forward+
+at least one must have come shared. A run that picks a renderer measures again at 1920x1080. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -485,7 +497,8 @@ second and their delay; from 48 blocks back no picture asked for while looking a
 facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
-runs the editor on Forward+ instead.
+runs the editor on Forward+ instead, and on Windows its games draw with D3D12, so they share their pictures.
+`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 

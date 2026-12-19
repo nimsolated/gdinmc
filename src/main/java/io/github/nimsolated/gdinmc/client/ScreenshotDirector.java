@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -69,6 +70,12 @@ import org.slf4j.Logger;
  * GPU, and on Compatibility, which has no RenderingDevice, it must say so. The run holds each game's first blocks back 25 ticks, as
  * a slow Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
  *
+ * <p>Both games' pictures must then show. On Forward+ on Windows, unless {@code -Pgdinmc.share=off} holds the offer back, each game
+ * must share them, and its first shared picture must read back right. Game 0's Origin marker must show its pink in front of a block
+ * behind it, and a block in front of it must hide it. Last, the run measures the pictures a second and the time from a VIEW to the
+ * frame that shows its picture, and on Forward+ at least one picture in that time must have come shared. A run that picks a renderer
+ * measures again at 1920x1080.
+ *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
  * check stays while #165 is open. The checks of milestones 1 to 6 and of the work merged between them, and the questions to the
@@ -90,6 +97,16 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    /**
+     * How long the run waits for both games' first pictures. With CI's software rendering a game's first picture, which compiles its
+     * shaders, came 18 seconds after its bodies once and took longer than 20 the next time.
+     */
+    private static final int TICKS_FOR_THE_FIRST_PICTURES = 1800;
+    /** The measurement starts this many ticks into its phase, once a resize has settled. */
+    private static final int TICKS_BEFORE_MEASURING = 20;
+    private static final int TICKS_TO_MEASURE = 100;
+    /** How much the marker's pixel must change, red, green and blue together, to count as something else. */
+    private static final int OTHER_COLOUR = 90;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
     /** How long the run waits for a game after F5 before it presses F5 again. A game connects about 1.5 seconds after F5 on CI. */
@@ -115,7 +132,8 @@ public final class ScreenshotDirector {
     private static final int TICKS_AT_REST = 20;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, CHECKING_THE_BODIES_REST, FOCUS_TO_STOP,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, CHECKING_THE_BODIES_REST,
+        WAITING_FOR_THE_PICTURES, CHECKING_THE_PROOF, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, MEASURING, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -131,6 +149,19 @@ public final class ScreenshotDirector {
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
     private static int ticksAtRest;
+    /** The world point whose pixel the next frame reads, or null. */
+    private static double @Nullable [] pixelAt;
+    /** The last pixel read, red in the low byte as NativeImage gives it, or -1 before the first. */
+    private static int pixel = -1;
+    /** The Origin marker's pixel with only a block behind it. */
+    private static int markerColour;
+    private static long framesDrawn;
+    private static long framesBefore;
+    private static long picturesBefore;
+    private static long sharedBefore;
+    /** {@link GameViewRenderer#delayNanos} when the measuring began. */
+    private static long delayBefore;
+    private static boolean measuredLarge;
 
     private ScreenshotDirector() {
     }
@@ -257,7 +288,8 @@ public final class ScreenshotDirector {
             case CHECKING_THE_SHARE -> {
                 if (waitUntil(answeredTheShare(0) && answeredTheShare(1), "both games' answers to the offer to share their pictures,"
                         + " on %s they are %s and %s".formatted(renderer(), shareState(0), shareState(1)))) {
-                    LOGGER.info("[screenshots] Both games answered the offer to share their pictures: {}", shareState(0).reason());
+                    LOGGER.info("[screenshots] Both games answered the offer to share their pictures as {} expects: {}", renderer(),
+                            shareState(0));
                     enter(Phase.CHECKING_THE_BODIES_REST);
                 }
             }
@@ -269,9 +301,88 @@ public final class ScreenshotDirector {
                         bodiesNear(1, feet)))) {
                     LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
                             FIRST_BLOCKS_HELD_TICKS);
-                    // Play ended Focus, so G brings it back for F8.
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    enter(Phase.FOCUS_TO_STOP);
+                    // The crosshair would cover the marker's pixel at the screen's centre.
+                    minecraft.options.hideGui = true;
+                    enter(Phase.WAITING_FOR_THE_PICTURES);
+                }
+            }
+            case WAITING_FOR_THE_PICTURES -> {
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.showing(1), "both games' first pictures",
+                        TICKS_FOR_THE_FIRST_PICTURES)) {
+                    LOGGER.info("[screenshots] Both games' pictures arrived after {} ticks", ticksInPhase);
+                    enter(Phase.CHECKING_THE_PROOF);
+                }
+            }
+            case CHECKING_THE_PROOF -> {
+                SharedPictures.Proof first = GameViewRenderer.shareProof(0);
+                SharedPictures.Proof second = GameViewRenderer.shareProof(1);
+                if (sharesInThisRun() && (first == SharedPictures.Proof.FAILED || second == SharedPictures.Proof.FAILED)) {
+                    throw failed("A game's shared pictures failed, the log says why");
+                }
+                if (!sharesInThisRun() || waitUntil(first == SharedPictures.Proof.PASSED && second == SharedPictures.Proof.PASSED,
+                        "both games' first shared pictures to read back right, they are %s and %s".formatted(first, second))) {
+                    if (sharesInThisRun()) {
+                        LOGGER.info("[screenshots] Both games share their pictures, and their first ones read back right");
+                    }
+                    runCommands(minecraft, List.of("setblock %s minecraft:white_concrete".formatted(markerBlock(2))));
+                    enter(Phase.CHECKING_THE_MARKER_IN_FRONT);
+                }
+            }
+            case CHECKING_THE_MARKER_IN_FRONT -> {
+                pixelAt = panelCentre;
+                if (waitUntil(pixel != -1 && red(pixel) > green(pixel) + 60 && blue(pixel) > green(pixel) + 30,
+                        "the Origin marker's pink in front of a block, the pixel is %s".formatted(colour(pixel)))) {
+                    markerColour = pixel;
+                    LOGGER.info("[screenshots] The Origin marker shows in front of a block behind it, {}", colour(pixel));
+                    runCommands(minecraft, List.of("setblock %s minecraft:blue_concrete".formatted(markerBlock(-1))));
+                    enter(Phase.CHECKING_THE_BLOCK_IN_FRONT);
+                }
+            }
+            case CHECKING_THE_BLOCK_IN_FRONT -> {
+                pixelAt = panelCentre;
+                if (waitUntil(pixel != -1 && colourDistance(pixel, markerColour) > OTHER_COLOUR,
+                        "a block in front of the Origin marker to hide it, the pixel is %s".formatted(colour(pixel)))) {
+                    LOGGER.info("[screenshots] A block in front of the Origin marker hides it, {}", colour(pixel));
+                    pixelAt = null;
+                    runCommands(minecraft, List.of("setblock %s minecraft:air".formatted(markerBlock(-1)),
+                            "setblock %s minecraft:air".formatted(markerBlock(2))));
+                    enter(Phase.MEASURING);
+                }
+            }
+            case MEASURING -> {
+                if (ticksInPhase == TICKS_BEFORE_MEASURING) {
+                    if (!measuredLarge) {
+                        pendingShot = "game_view_%s.png".formatted(sharesInThisRun() ? "shared" : "over_the_link");
+                    }
+                    picturesBefore = GameViewRenderer.picturesShown(0);
+                    sharedBefore = GameViewRenderer.picturesShared(0);
+                    framesBefore = framesDrawn;
+                    delayBefore = GameViewRenderer.delayNanos(0);
+                } else if (ticksInPhase == TICKS_BEFORE_MEASURING + TICKS_TO_MEASURE) {
+                    var target = minecraft.getMainRenderTarget();
+                    double seconds = TICKS_TO_MEASURE / 20.0;
+                    long pictures = GameViewRenderer.picturesShown(0) - picturesBefore;
+                    long shared = GameViewRenderer.picturesShared(0) - sharedBefore;
+                    LOGGER.info("[screenshots] At {}x{} on {}: {} pictures a second, {} of them shared, {} frames a second, {} ms from a"
+                                    + " VIEW to the frame that shows its picture", target.width, target.height, renderer(),
+                            String.format(Locale.ROOT, "%.1f", pictures / seconds), shared,
+                            String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds),
+                            String.format(Locale.ROOT, "%.1f", (GameViewRenderer.delayNanos(0) - delayBefore) / 1e6 / Math.max(1, pictures)));
+                    // shortcut: the pool is sized for the window at Play, so after the resize the pictures come over the view link.
+                    if (sharesInThisRun() && !measuredLarge && shared == 0) {
+                        throw failed("No shared picture showed while the run measured");
+                    }
+                    if (!measuredLarge && !System.getProperty("gdinmc.testRenderer", "").isEmpty()) {
+                        // Only a local run picks a renderer, and only there is 1080p worth its time.
+                        measuredLarge = true;
+                        GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), 1920, 1080);
+                        enter(Phase.MEASURING);
+                    } else {
+                        minecraft.options.hideGui = false;
+                        // Play ended Focus, so G brings it back for F8.
+                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                        enter(Phase.FOCUS_TO_STOP);
+                    }
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -340,13 +451,26 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || pendingShot == null) {
+        if (!ENABLED) {
             return;
         }
+        framesDrawn++;
         Minecraft minecraft = Minecraft.getInstance();
-        Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
-                message -> LOGGER.info("[screenshots] {}", message.getString()));
-        pendingShot = null;
+        if (pixelAt != null) {
+            int[] at = new int[2];
+            if (GameViewRenderer.screenPixel(pixelAt[0], pixelAt[1], pixelAt[2], at)) {
+                try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                    pixel = frame.getPixelRGBA(Math.clamp(at[0], 0, frame.getWidth() - 1), Math.clamp(at[1], 0, frame.getHeight() - 1));
+                }
+            }
+            // One read a tick: a whole frame's readback is slow under CI's software rendering.
+            pixelAt = null;
+        }
+        if (pendingShot != null) {
+            Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
+                    message -> LOGGER.info("[screenshots] {}", message.getString()));
+            pendingShot = null;
+        }
     }
 
     /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */
@@ -445,9 +569,50 @@ public final class ScreenshotDirector {
     /** Whether the Origin marker stands at the panel's centre at Play in game 0, and GAME_1_EAST east of it in game 1. */
     /** The game answered the offer to share, and on Compatibility it said it has no RenderingDevice. */
     private static boolean answeredTheShare(int slot) {
+        if ("off".equals(System.getProperty("gdinmc.testShare"))) {
+            // No offer went out.
+            return true;
+        }
         ShareState state = shareState(slot);
-        return state != null && (!renderer().equals("gl_compatibility")
-                || !state.shared() && state.reason().startsWith("The game has no RenderingDevice"));
+        if (state == null) {
+            return false;
+        }
+        if (sharesInThisRun()) {
+            return state.shared();
+        }
+        return !renderer().equals("gl_compatibility") || !state.shared() && state.reason().startsWith("The game has no RenderingDevice");
+    }
+
+    /** Whether the games must share their pictures: on Forward+ on Windows the run's games draw with D3D12, unless the offer is held back. */
+    private static boolean sharesInThisRun() {
+        return renderer().equals("forward_plus") && System.getProperty("os.name").startsWith("Windows")
+                && !"off".equals(System.getProperty("gdinmc.testShare"));
+    }
+
+    /** The block {@code north} blocks north of the panel's centre, where the Origin marker shows, as a command takes it. */
+    private static String markerBlock(int north) {
+        return "%d %d %d".formatted((int) Math.floor(panelCentre[0]), (int) Math.floor(panelCentre[1]),
+                (int) Math.floor(panelCentre[2]) - north);
+    }
+
+    private static int colourDistance(int one, int other) {
+        return Math.abs(red(one) - red(other)) + Math.abs(green(one) - green(other)) + Math.abs(blue(one) - blue(other));
+    }
+
+    private static int red(int abgr) {
+        return abgr & 0xFF;
+    }
+
+    private static int green(int abgr) {
+        return abgr >> 8 & 0xFF;
+    }
+
+    private static int blue(int abgr) {
+        return abgr >> 16 & 0xFF;
+    }
+
+    private static String colour(int abgr) {
+        return "rgb(%d, %d, %d)".formatted(red(abgr), green(abgr), blue(abgr));
     }
 
     private static @Nullable ShareState shareState(int slot) {

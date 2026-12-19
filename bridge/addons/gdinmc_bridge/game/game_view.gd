@@ -8,7 +8,7 @@ extends Node
 ## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
 ## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
 ## While the player controls the game, their keys and mouse come in on the view link, as they reach the editor in Focus. When
-## Minecraft offers to share the pictures on the GPU, the game answers whether it can.
+## Minecraft offers to share the pictures on the GPU and the game can, they go through picture_share.gd's pool instead.
 
 signal connection_lost
 
@@ -63,7 +63,7 @@ var _canvas_place := -1
 ## FRAME_CREDITs that came while the mod had no 2D to show, kept for when it has.
 var _held_credits := 0
 var _input_injector := InputInjector.new()
-var _picture_share := PictureShare.new()
+var _picture_share := PictureShare.new(_link.send)
 ## What the mod last heard about the game's mouse capture. Before the first MOUSE_MODE it takes the mouse as free.
 var _reported_capture := false
 ## The pointer shape the mod last heard of. Before the first CURSOR_SHAPE it takes the arrow.
@@ -147,6 +147,7 @@ func _exit_tree() -> void:
 	_input_injector.release_buttons()
 	if _canvas_capture:
 		_canvas_capture.stop()
+	_picture_share.close()
 	_link.close()
 
 
@@ -170,7 +171,11 @@ func _on_message(message: Dictionary) -> void:
 		BridgeProtocol.MessageType.MOUSE_RELATIVE:
 			_input_injector.mouse_relative(message, _mouse_captured())
 		BridgeProtocol.MessageType.SHARE_OFFER:
-			_link.send(_picture_share.answer(message))
+			_link.send_all(_picture_share.answer(message))
+		BridgeProtocol.MessageType.SHARE_RESULT:
+			_picture_share.take_result(message)
+		BridgeProtocol.MessageType.SLOT_RETURN:
+			_picture_share.return_slot(message[&"slot"])
 
 
 func _on_connection_lost() -> void:
@@ -313,10 +318,14 @@ func _on_node_removed(node: Node) -> void:
 ## shortcut: get_image() waits for the GPU, about 4 ms a picture at 1080p; read asynchronously, as frame_capture.gd does, if that
 ## ever costs the game its frame rate.
 func _on_frame_post_draw() -> void:
+	_picture_share.submit_copies()
 	if _drawn_view < 0:
 		return
 	var view := _drawn_view
 	_drawn_view = -1
+	var route := _picture_share.copy(view, _picture.get_texture().get_rid(), _depth.get_texture().get_rid(), _picture.size)
+	if route == PictureShare.Route.SHARED:
+		return
 	var colour := _picture.get_texture().get_image()
 	var depth := _depth.get_texture().get_image()
 	if colour == null or depth == null or colour.get_size() != depth.get_size():
@@ -326,6 +335,6 @@ func _on_frame_post_draw() -> void:
 	for image: Image in [colour, depth]:
 		if image.get_format() != Image.FORMAT_RGBA8:
 			image.convert(Image.FORMAT_RGBA8)
-	_link.send(BridgeProtocol.encode_view_frame_header(view, colour.get_size()))
-	_link.send(colour.get_data())
-	_link.send(depth.get_data())
+	if route == PictureShare.Route.PROOF:
+		_picture_share.prove(colour.get_data(), depth.get_data())
+	_link.send_all([BridgeProtocol.encode_view_frame_header(view, colour.get_size()), colour.get_data(), depth.get_data()])

@@ -169,11 +169,33 @@ class MessagesTest {
     @Test
     void shareOfferAndShareStateMatchTheExamples() throws ProtocolException {
         assertArrayEquals(examples.get("share_offer"),
-                bytes(Messages.encodeShareOffer(Messages.SHARE_D3D12, HexFormat.of().parseHex("c385010000000000"))));
+                bytes(Messages.encodeShareOffer(Messages.SHARE_D3D12, HexFormat.of().parseHex("c385010000000000"), 1280, 720)));
         assertEquals(new Messages.ShareState(false, "no RenderingDevice"), Messages.decodeShareState(payload("share_state")));
         ByteBuffer payload = payload("share_state");
         assertThrows(ProtocolException.class, () -> Messages.decodeShareState(payload.slice(0, payload.remaining() - 1)));
         assertThrows(ProtocolException.class, () -> Messages.decodeShareState(ByteBuffer.allocate(2)));
+    }
+
+    @Test
+    void thePoolsMessagesMatchTheExamples() throws ProtocolException {
+        Messages.SharePool pool = Messages.decodeSharePool(payload("share_pool"));
+        assertEquals(1280, pool.width());
+        assertEquals(720, pool.height());
+        assertEquals(3735552, pool.memoryBytes());
+        assertArrayEquals(new long[] {0x1a4, 0x1a8}, pool.handles());
+        ByteBuffer poolPayload = payload("share_pool");
+        assertThrows(ProtocolException.class, () -> Messages.decodeSharePool(poolPayload.slice(0, poolPayload.remaining() - 1)));
+        Messages.ViewShared shared = Messages.decodeViewShared(payload("view_shared"));
+        assertEquals(7, shared.view());
+        assertEquals(2, shared.slot());
+        assertEquals(640, shared.width());
+        assertEquals(360, shared.height());
+        assertEquals(Messages.SHARE_DIGEST_BYTES, shared.digest().length);
+        assertEquals(31, shared.digest()[31]);
+        ByteBuffer sharedPayload = payload("view_shared");
+        assertThrows(ProtocolException.class, () -> Messages.decodeViewShared(sharedPayload.slice(0, sharedPayload.remaining() - 1)));
+        assertArrayEquals(examples.get("share_result"), bytes(Messages.encodeShareResult(false, "GL read other bytes")));
+        assertArrayEquals(examples.get("slot_return"), bytes(Messages.encodeSlotReturn(3)));
     }
 
     @Test

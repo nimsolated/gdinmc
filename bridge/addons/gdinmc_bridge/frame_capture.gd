@@ -172,5 +172,4 @@ func _send(size: Vector2i, pixels: PackedByteArray) -> void:
 	# A read that comes back after the connection ended has nowhere to go.
 	if _stopped or pixels.size() != size.x * size.y * 4:
 		return
-	_connection.send(BridgeProtocol.encode_frame_header(size))
-	_connection.send(pixels)
+	_connection.send_all([BridgeProtocol.encode_frame_header(size), pixels])

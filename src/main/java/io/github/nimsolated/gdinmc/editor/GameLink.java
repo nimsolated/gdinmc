@@ -5,10 +5,12 @@ import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.GameBodies;
+import io.github.nimsolated.gdinmc.game.PictureSlots;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.SharePool;
 import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
@@ -370,6 +372,16 @@ public final class GameLink implements AutoCloseable {
                     view.shareState = Messages.decodeShareState(boundsBytes.flip());
                     continue;
                 }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.SHARE_POOL && payloadLength <= Messages.MAX_SHARE_POOL_BYTES) {
+                    EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
+                    view.sharePool = Messages.decodeSharePool(boundsBytes.flip());
+                    continue;
+                }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_SHARED && payloadLength <= Messages.MAX_VIEW_SHARED_BYTES) {
+                    EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
+                    view.sharedPictures.arrive(Messages.decodeViewShared(boundsBytes.flip()));
+                    continue;
+                }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
                         && payloadLength <= boundsBytes.capacity()) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
@@ -515,6 +527,8 @@ public final class GameLink implements AutoCloseable {
         private volatile boolean mouseCaptured;
         private volatile int cursorShape;
         private volatile @Nullable ShareState shareState;
+        private volatile @Nullable SharePool sharePool;
+        private final PictureSlots sharedPictures = new PictureSlots(slot -> send(Messages.encodeSlotReturn(slot)));
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -557,6 +571,16 @@ public final class GameLink implements AutoCloseable {
         /** The game's answer to the mod's SHARE_OFFER, or null before it answers. */
         public @Nullable ShareState shareState() {
             return shareState;
+        }
+
+        /** The game's pool of shared images, or null before it makes one. */
+        public @Nullable SharePool sharePool() {
+            return sharePool;
+        }
+
+        /** The pictures the game put into its pool's slots. */
+        public PictureSlots sharedPictures() {
+            return sharedPictures;
         }
 
         /** What the game draws, as its newest VIEW_BOUNDS gave it, or null before the first. */

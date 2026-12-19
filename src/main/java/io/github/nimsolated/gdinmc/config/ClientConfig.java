@@ -15,6 +15,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.BooleanValue SHOW_OTHER_MONITORS;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ALLOWED_VIEWERS;
     public static final ModConfigSpec.BooleanValue ALLOW_TEAM_VIEWERS;
+    public static final ModConfigSpec.BooleanValue SHARE_PICTURES;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -37,6 +38,10 @@ public final class ClientConfig {
                         + "on, beside the players listed. A server with an older GDinMC knows no teams, so there only the players listed "
                         + "may.")
                 .define("allowTeamViewers", false);
+        // [P] A switch for a driver whose shared pictures glitch in a way the proof cannot see.
+        SHARE_PICTURES = builder.comment("Whether a running game shares its pictures with Minecraft on the GPU when it can. Off, every "
+                + "picture comes over the game's connection, which is slower.")
+                .define("sharePictures", true);
         SPEC = builder.build();
     }
 

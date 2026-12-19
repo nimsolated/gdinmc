@@ -1,9 +1,14 @@
 #include "shared_pictures.hpp"
 
+#ifdef _WIN32
+#include "d3d12_pool.hpp"
+#endif
+
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -49,8 +54,82 @@ constexpr int SHARE_D3D12 = 1;
 
 } // namespace
 
+#ifndef _WIN32
+class SharedPool {};
+#endif
+
+GDinMCSharedPictures::GDinMCSharedPictures() = default;
+
+GDinMCSharedPictures::~GDinMCSharedPictures() = default;
+
 void GDinMCSharedPictures::_bind_methods() {
     godot::ClassDB::bind_method(godot::D_METHOD("describe"), &GDinMCSharedPictures::m_describe);
+    godot::ClassDB::bind_method(godot::D_METHOD("create_pool", "slots", "size"), &GDinMCSharedPictures::m_createPool);
+    godot::ClassDB::bind_method(godot::D_METHOD("mark_submitted"), &GDinMCSharedPictures::m_markSubmitted);
+    godot::ClassDB::bind_method(godot::D_METHOD("await_gpu", "value", "timeout_ms"), &GDinMCSharedPictures::m_awaitGpu);
+    godot::ClassDB::bind_method(godot::D_METHOD("close_handles"), &GDinMCSharedPictures::m_closeHandles);
+    godot::ClassDB::bind_method(godot::D_METHOD("close_pool"), &GDinMCSharedPictures::m_closePool);
+}
+
+Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
+    m_pool.reset();
+    Dictionary made;
+#ifdef _WIN32
+    RenderingDevice *const device = RenderingServer::get_singleton()->get_rendering_device();
+    if (device == nullptr) {
+        made["reason"] = "The game has no RenderingDevice";
+        return made;
+    }
+    String failure;
+    m_pool = D3d12Pool::m_create(*device, slots, size.x, size.y, failure);
+    if (m_pool == nullptr) {
+        made["reason"] = failure;
+        return made;
+    }
+    godot::TypedArray<godot::RID> textures;
+    for (int image = 0; image < 2 * slots; ++image) {
+        textures.push_back(m_pool->m_texture(image));
+    }
+    made["handles"] = m_pool->m_handles();
+    made["memory_bytes"] = m_pool->m_memoryBytes();
+    made["textures"] = textures;
+#else
+    (void)slots;
+    (void)size;
+    made["reason"] = "Sharing on this system is not built yet";
+#endif
+    return made;
+}
+
+std::int64_t GDinMCSharedPictures::m_markSubmitted() {
+#ifdef _WIN32
+    if (m_pool != nullptr) {
+        return static_cast<std::int64_t>(m_pool->m_markSubmitted());
+    }
+#endif
+    return 0;
+}
+
+bool GDinMCSharedPictures::m_awaitGpu(std::int64_t value, int timeout_ms) const {
+#ifdef _WIN32
+    return m_pool != nullptr && m_pool->m_awaitGpu(static_cast<std::uint64_t>(value), timeout_ms);
+#else
+    (void)value;
+    (void)timeout_ms;
+    return false;
+#endif
+}
+
+void GDinMCSharedPictures::m_closeHandles() {
+#ifdef _WIN32
+    if (m_pool != nullptr) {
+        m_pool->m_closeHandles();
+    }
+#endif
+}
+
+void GDinMCSharedPictures::m_closePool() {
+    m_pool.reset();
 }
 
 Dictionary GDinMCSharedPictures::m_describe() const {

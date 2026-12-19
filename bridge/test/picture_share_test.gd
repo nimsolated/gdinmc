@@ -4,30 +4,48 @@ extends GdUnitTestSuite
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const PictureShare := preload("res://addons/gdinmc_bridge/game/picture_share.gd")
 
-var _d3d12_offer := {&"kinds": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([0xc3, 0x85, 1, 0, 0, 0, 0, 0])}
+var _d3d12_offer := {&"kinds": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([0xc3, 0x85, 1, 0, 0, 0, 0, 0]),
+		&"size": Vector2i(1280, 720)}
+var _d3d12 := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"adapter": _d3d12_offer[&"adapter"]}
 
 
 func test_a_game_on_minecraft_s_gpu_with_a_kind_minecraft_imports_can_share() -> void:
-	var described := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"adapter": _d3d12_offer[&"adapter"]}
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, described)).is_empty()
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, _d3d12, "forward_plus")).is_empty()
 
 
 func test_another_gpu_another_kind_or_the_library_s_own_reason_stops_the_share() -> void:
 	var other_gpu := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([1, 0, 0, 0, 0, 0, 0, 0])}
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, other_gpu)).is_equal("Minecraft and the game draw on different GPUs")
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, other_gpu, "forward_plus")).is_equal(
+			"Minecraft and the game draw on different GPUs")
 	var vulkan := {&"backend": "Vulkan", &"kind": BridgeProtocol.ShareKind.OPAQUE_FD, &"adapter": _d3d12_offer[&"adapter"]}
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, vulkan)).is_equal("Minecraft's GL cannot import Vulkan images")
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, {&"reason": "no RenderingDevice"})).is_equal("no RenderingDevice")
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, vulkan, "forward_plus")).is_equal("Minecraft's GL cannot import Vulkan images")
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, {&"reason": "no RenderingDevice"}, "forward_plus")).is_equal(
+			"no RenderingDevice")
+
+
+func test_mobile_s_half_floats_and_a_window_with_no_size_stop_the_share() -> void:
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, _d3d12, "mobile")).contains("half floats")
+	var minimized := _d3d12_offer.duplicate()
+	minimized[&"size"] = Vector2i.ZERO
+	assert_str(PictureShare.reason_not_shared(minimized, _d3d12, "forward_plus")).is_equal("Minecraft's window has no size")
+
+
+func test_the_proof_s_digest_is_the_sha_256_of_the_colour_then_the_depth() -> void:
+	var colour := PackedByteArray([1, 2, 3, 4])
+	var depth := PackedByteArray([5, 6, 7, 8])
+	assert_str(PictureShare.digest(colour, depth).hex_encode()).is_equal(
+			"66840dda154e8a113c31dd0ad32f7f3a366a80e8136979d8f5a101d3d29d6f72")
 
 
 func test_headless_the_game_says_why_it_cannot_share() -> void:
 	var library: String = PictureShare.LIBRARY_FILES.get(OS.get_name(), "")
-	var described := PictureShare.new().describe()
+	var described := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass).describe()
 	# With the library built, the headless test run has no RenderingDevice. Without it, the script says the library is missing.
 	if FileAccess.file_exists(library):
 		assert_str(described[&"reason"]).starts_with("The game has no RenderingDevice")
 	else:
 		assert_str(described[&"reason"]).starts_with("The Bridge has no sharing library")
-	var answer := PictureShare.new().answer(_d3d12_offer)
-	assert_int(answer[BridgeProtocol.LENGTH_BYTES]).is_equal(BridgeProtocol.MessageType.SHARE_STATE)
-	assert_int(answer[BridgeProtocol.HEADER_BYTES]).is_equal(0)
+	var answer := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass).answer(_d3d12_offer)
+	assert_int(answer.size()).is_equal(1)
+	assert_int(answer[0][BridgeProtocol.LENGTH_BYTES]).is_equal(BridgeProtocol.MessageType.SHARE_STATE)
+	assert_int(answer[0][BridgeProtocol.HEADER_BYTES]).is_equal(0)
