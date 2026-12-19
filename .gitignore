@@ -35,3 +35,7 @@ CURRENT_PLAN.md
 
 # gdUnit4 reports
 bridge/reports/
+
+# The Bridge's native library, built by CMake or by CI
+bridge/addons/gdinmc_bridge/native/*.dll
+bridge/addons/gdinmc_bridge/native/*.so

@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 8
+const PROTOCOL_VERSION := 9
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -28,6 +28,8 @@ enum MessageType {
 	VIEW_BOUNDS = 7,
 	## On a view link: where Minecraft shows the game's 2D, a [enum CanvasPlace], so it asks for pictures of it only while some is seen.
 	CANVAS_PLACE = 8,
+	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why.
+	SHARE_STATE = 9,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -43,7 +45,18 @@ enum MessageType {
 	GAME_SUSPEND = 111,
 	## On a view link: where the game's world camera stands for its next picture, and how it sees.
 	VIEW = 112,
+	## [P] On a view link: the image handles Minecraft's GL imports, as [enum ShareKind] bits, and the id of the GPU it draws on.
+	SHARE_OFFER = 113,
 }
+
+## The image handles a SHARE_OFFER says Minecraft's GL imports: a D3D12 resource's NT handle, whose adapter id is the GPU's
+## 8-byte LUID, and a Vulkan image's opaque fd, whose adapter id is the device UUID, then the driver UUID.
+enum ShareKind {
+	D3D12 = 1,
+	OPAQUE_FD = 2,
+}
+## The longest adapter id a SHARE_OFFER carries.
+const MAX_ADAPTER_ID_BYTES := 32
 
 ## What a VIEW_BOUNDS says the game's world draws: nothing, what is inside some boxes, or the whole screen, as a sky does.
 enum ViewBoundsKind {
@@ -121,6 +134,14 @@ static func encode_view_bounds(kind: int, boxes: Array[AABB]) -> PackedByteArray
 
 static func encode_canvas_place(place: int) -> PackedByteArray:
 	return _message(MessageType.CANVAS_PLACE, PackedByteArray([place]))
+
+
+## [param reason] says why the game does not share its pictures, and is empty when it does.
+static func encode_share_state(shared: bool, reason: String) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u8(1 if shared else 0)
+	_put_string(payload, reason)
+	return _message(MessageType.SHARE_STATE, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -226,6 +247,14 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != HEADER_BYTES + 1:
 				return {}
 			return {&"type": type, &"suspended": reader.get_u8() != 0}
+		MessageType.SHARE_OFFER:
+			if message.size() < HEADER_BYTES + 2:
+				return {}
+			var kinds := reader.get_u8()
+			var id_bytes := reader.get_u8()
+			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 2 + id_bytes:
+				return {}
+			return {&"type": type, &"kinds": kinds, &"adapter": message.slice(HEADER_BYTES + 2)}
 		MessageType.VIEW:
 			if message.size() != VIEW_BYTES:
 				return {}

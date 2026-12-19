@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(8)
+	assert_int(hello[&"version"]).is_equal(9)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -61,6 +61,16 @@ func test_view_frame_header_then_colour_and_depth_match_the_example() -> void:
 	var depth := PackedByteArray([0x0a, 0x0b, 0x0c, 0, 0xff, 0xff, 0xff, 0])
 	var message := BridgeProtocol.encode_view_frame_header(7, Vector2i(2, 1)) + colour + depth
 	assert_array(message).is_equal(_examples["view_frame"])
+
+
+func test_share_offer_and_share_state_match_the_examples() -> void:
+	var offer := BridgeProtocol.decode(_examples["share_offer"])
+	assert_int(offer[&"type"]).is_equal(BridgeProtocol.MessageType.SHARE_OFFER)
+	assert_int(offer[&"kinds"]).is_equal(BridgeProtocol.ShareKind.D3D12)
+	assert_str(offer[&"adapter"].hex_encode()).is_equal("c385010000000000")
+	# An id longer than any GPU's, with no bytes after it.
+	assert_dict(BridgeProtocol.decode(PackedByteArray([3, 0, 0, 0, 113, 1, 33]))).is_empty()
+	assert_array(BridgeProtocol.encode_share_state(false, "no RenderingDevice")).is_equal(_examples["share_state"])
 
 
 func test_frame_credit_matches_the_example() -> void:

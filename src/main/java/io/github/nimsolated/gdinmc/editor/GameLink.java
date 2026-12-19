@@ -9,6 +9,7 @@ import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.EOFException;
@@ -364,6 +365,11 @@ public final class GameLink implements AutoCloseable {
                     view.canvasPlace = new CanvasPlace(Messages.decodeCanvasPlace(oneByte.flip()), view.canvas.received());
                     continue;
                 }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.SHARE_STATE && payloadLength <= Messages.MAX_SHARE_STATE_BYTES) {
+                    EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
+                    view.shareState = Messages.decodeShareState(boundsBytes.flip());
+                    continue;
+                }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
                         && payloadLength <= boundsBytes.capacity()) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
@@ -508,6 +514,7 @@ public final class GameLink implements AutoCloseable {
         /** Whether the game captures the mouse, and its pointer's shape, as it last said; it says nothing until either changes. */
         private volatile boolean mouseCaptured;
         private volatile int cursorShape;
+        private volatile @Nullable ShareState shareState;
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -545,6 +552,11 @@ public final class GameLink implements AutoCloseable {
         /** Where the game's 2D shows, as its newest CANVAS_PLACE gave it. */
         public CanvasPlace canvasPlace() {
             return canvasPlace;
+        }
+
+        /** The game's answer to the mod's SHARE_OFFER, or null before it answers. */
+        public @Nullable ShareState shareState() {
+            return shareState;
         }
 
         /** What the game draws, as its newest VIEW_BOUNDS gave it, or null before the first. */

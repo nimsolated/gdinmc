@@ -6,7 +6,7 @@ When the Owner presses Play, the game should look and sound as it does in plain 
 
 - Keep drawing Game Objects in Minecraft and add node kinds one at a time. Rejected: a ShaderMaterial would need Godot's shading language and lighting translated into Minecraft's shaders, so the game would never look as it does in Godot.
 - Send Minecraft's depth to the game and let Godot do the depth test. Rejected: the depth would arrive one more frame late, and block edges would slide while the camera moves.
-- Share the pictures through shared memory or the GPU. Rejected for now: GDScript has no shared memory, and sharing on the GPU needs native code for each graphics backend and system (ADR 0003). The pictures travel over loopback TCP.
+- Share the pictures through shared memory or the GPU. Rejected for now: GDScript has no shared memory, and sharing on the GPU needs native code for each graphics backend and system (ADR 0003). The pictures travel over loopback TCP. ADR 0009 takes up sharing on the GPU.
 - Copy the blocks into Godot as occluders and shadow casters. Rejected for now: it is far too many meshes.
 
 ## Consequences

@@ -4,12 +4,14 @@ import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
+import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +47,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
@@ -62,8 +65,9 @@ import org.slf4j.Logger;
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
- * it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back 25 ticks, as a slow
- * Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
+ * it floated at rest at Play, game 1's 16 blocks east of it. Each game must answer Minecraft's offer to share its pictures on the
+ * GPU, and on Compatibility, which has no RenderingDevice, it must say so. The run holds each game's first blocks back 25 ticks, as
+ * a slow Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
  *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
@@ -111,7 +115,7 @@ public final class ScreenshotDirector {
     private static final int TICKS_AT_REST = 20;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, FOCUS_TO_STOP,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, CHECKING_THE_BODIES_REST, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -247,6 +251,13 @@ public final class ScreenshotDirector {
                         .formatted(GAME_1_EAST))) {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
+                    enter(Phase.CHECKING_THE_SHARE);
+                }
+            }
+            case CHECKING_THE_SHARE -> {
+                if (waitUntil(answeredTheShare(0) && answeredTheShare(1), "both games' answers to the offer to share their pictures,"
+                        + " on %s they are %s and %s".formatted(renderer(), shareState(0), shareState(1)))) {
+                    LOGGER.info("[screenshots] Both games answered the offer to share their pictures: {}", shareState(0).reason());
                     enter(Phase.CHECKING_THE_BODIES_REST);
                 }
             }
@@ -432,6 +443,24 @@ public final class ScreenshotDirector {
     }
 
     /** Whether the Origin marker stands at the panel's centre at Play in game 0, and GAME_1_EAST east of it in game 1. */
+    /** The game answered the offer to share, and on Compatibility it said it has no RenderingDevice. */
+    private static boolean answeredTheShare(int slot) {
+        ShareState state = shareState(slot);
+        return state != null && (!renderer().equals("gl_compatibility")
+                || !state.shared() && state.reason().startsWith("The game has no RenderingDevice"));
+    }
+
+    private static @Nullable ShareState shareState(int slot) {
+        GameLink.View view = GamePlay.view(slot);
+        return view == null ? null : view.shareState();
+    }
+
+    /** The test project's renderer, as -Pgdinmc.renderer sets it. */
+    private static String renderer() {
+        String renderer = System.getProperty("gdinmc.testRenderer", "");
+        return renderer.isEmpty() ? "gl_compatibility" : renderer;
+    }
+
     private static boolean originsAtThePanel() {
         for (int slot = 0; slot < GAMES; slot++) {
             double[] place = markerPlace(slot, ORIGIN_SCALE);

@@ -106,7 +106,11 @@ public final class BridgeInstaller {
             byte[] bytes = Files.readAllBytes(file);
             if (!Files.isRegularFile(destination) || !Arrays.equals(bytes, Files.readAllBytes(destination))) {
                 Files.createDirectories(destination.getParent());
-                Files.write(destination, bytes);
+                if (isLibrary(name)) {
+                    replaceLibrary(destination, bytes, project);
+                } else {
+                    Files.write(destination, bytes);
+                }
             }
         }
         // Files an older Bridge had and this one dropped.
@@ -114,8 +118,37 @@ public final class BridgeInstaller {
             String name = target.relativize(file).toString().replace('\\', '/');
             if (!wanted.contains(name)) {
                 LOGGER.info("Removing {} from the Bridge in {}: the mod's Bridge does not have it", name, project);
-                Files.delete(file);
+                try {
+                    Files.delete(file);
+                } catch (IOException e) {
+                    if (!isLibrary(name)) {
+                        throw e;
+                    }
+                    LOGGER.warn("Kept {} in {}, which a running game may hold open: {}", name, project, e.toString());
+                }
             }
+        }
+    }
+
+    /** The Bridge's native library, which a running game holds open (ADR 0009). */
+    private static boolean isLibrary(String name) {
+        return name.endsWith(".dll") || name.endsWith(".so");
+    }
+
+    /**
+     * Writes a library next to the old one and moves it over, so a game that has the old one loaded keeps a whole file: Linux keeps
+     * the old file for it, and Windows refuses the move. A library that cannot be replaced is kept, as the old one still works, and
+     * the next install tries again.
+     */
+    private static void replaceLibrary(Path destination, byte[] bytes, Path project) throws IOException {
+        Path written = destination.resolveSibling(destination.getFileName() + ".gdinmc");
+        try {
+            Files.write(written, bytes);
+            Files.move(written, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            LOGGER.warn("Kept the old {} in {}, which a running game may hold open: {}", destination.getFileName(), project, e.toString());
+        } finally {
+            Files.deleteIfExists(written);
         }
     }
 

@@ -56,6 +56,31 @@ class BridgeInstallerTest {
     }
 
     @Test
+    void aLibraryThatCannotBeReplacedIsKeptAndTheInstallGoesOn() throws IOException {
+        Path project = project();
+        // A folder in the library's place refuses the move, as Windows refuses to replace a DLL a running game has loaded.
+        Path held = Files.createDirectories(project.resolve("addons/gdinmc_bridge/native/gdinmc_share.dll"));
+        Files.writeString(held.resolve("inside"), "held\n");
+
+        BridgeInstaller.install(bridge("plugin.cfg", "[plugin]\n", "native/gdinmc_share.dll", "new library\n", "bridge.gd", "bridge\n"),
+                project);
+
+        assertTrue(Files.isDirectory(held));
+        assertFalse(Files.exists(project.resolve("addons/gdinmc_bridge/native/gdinmc_share.dll.gdinmc")));
+        assertEquals("bridge\n", Files.readString(project.resolve("addons/gdinmc_bridge/bridge.gd")));
+        assertTrue(Files.readString(project.resolve("project.godot")).contains(ProjectGodotFile.BRIDGE_PLUGIN));
+    }
+
+    @Test
+    void aLibraryIsReplacedWhole() throws IOException {
+        Path project = project();
+        BridgeInstaller.install(bridge("plugin.cfg", "[plugin]\n", "native/gdinmc_share.so", "old library\n"), project);
+        BridgeInstaller.install(bridgeIn("newer", "plugin.cfg", "[plugin]\n", "native/gdinmc_share.so", "new library\n"), project);
+
+        assertEquals("new library\n", Files.readString(project.resolve("addons/gdinmc_bridge/native/gdinmc_share.so")));
+    }
+
+    @Test
     void aGameAutoloadLeftByAKilledGameIsRemoved() throws IOException {
         Path project = project();
         String enabled = "[editor_plugins]\n\nenabled=PackedStringArray(\"" + ProjectGodotFile.BRIDGE_PLUGIN + "\")\n";

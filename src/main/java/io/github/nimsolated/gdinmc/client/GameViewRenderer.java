@@ -122,7 +122,7 @@ public final class GameViewRenderer {
     /** Starts showing {@code game} from {@code slot}, once its view link joins, after freeing what the last game there left. */
     static void start(int slot, GameLink.Game game, Placement placement) {
         end(slot);
-        GAMES[slot] = new ShownGame(game, placement);
+        GAMES[slot] = new ShownGame(game, placement, slot);
     }
 
     /** Frees the textures of the game in {@code slot}, at the game's ending. */
@@ -181,6 +181,7 @@ public final class GameViewRenderer {
             GameLink.View view = game == null ? null : game.game.view();
             if (view != null && view.isOpen()) {
                 game.follow(minecraft, view);
+                game.share.follow(view);
                 game.ask(minecraft, view, camera);
                 game.take(view);
             }
@@ -261,6 +262,7 @@ public final class GameViewRenderer {
         private int nextView;
         private @Nullable WindowRect sentWindow;
         private boolean focusTakenBack;
+        private final SharedPictures share;
         private @Nullable EditorTexture colour;
         private @Nullable EditorTexture depth;
         private @Nullable ViewFrameHead shown;
@@ -279,9 +281,10 @@ public final class GameViewRenderer {
         private final int[] boxRect = new int[4];
         private final int[] rect = new int[4];
 
-        private ShownGame(GameLink.Game game, Placement placement) {
+        private ShownGame(GameLink.Game game, Placement placement, int slot) {
             this.game = game;
             this.placement = placement;
+            this.share = new SharedPictures(slot);
             for (int i = 0; i < SENT_POSES; i++) {
                 sent[i] = new ViewPose();
             }

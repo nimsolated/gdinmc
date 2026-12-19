@@ -12,23 +12,68 @@ env:
   GODOT_VERSION: 4.8-stable
 
 jobs:
+  # The Bridge's native library for each system it ships on (ADR 0009), which the jobs below put into the Bridge before Gradle runs.
+  # The Linux one builds on the oldest runner, so it loads on systems with an older glibc. The Windows one needs a newer MinGW, whose
+  # GCC knows C++23.
+  native:
+    strategy:
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-22.04
+            packages: g++-12
+            configure: -DCMAKE_CXX_COMPILER=g++-12
+          - system: windows
+            runner: ubuntu-24.04
+            packages: g++-mingw-w64-x86-64-posix
+            configure: -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+      - run: cmake -S native -B native/build ${{ matrix.configure }} && cmake --build native/build --parallel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.system }}
+          path: bridge/addons/gdinmc_bridge/native/gdinmc_share.*
+          if-no-files-found: error
+
   build:
+    needs: native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bridge/addons/gdinmc_bridge/native
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew build
+      - run: ./gradlew build -Pgdinmc.prebuiltNative
+      # The jar players get, with both systems' libraries.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar
+          path: build/libs/gdinmc-*.jar
+          retention-days: 14
 
   # The Bridge's own tests, in headless Godot. They read the same example messages as the mod's unit tests.
   gdunit4:
+    needs: native
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bridge/addons/gdinmc_bridge/native
       - name: Download Godot
         run: |
           curl -fsSL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
@@ -45,6 +90,7 @@ jobs:
   # editor's picture arrives in Focus and exits (see ScreenshotDirector). A crash or a timeout fails the job, and the
   # pictures and logs are kept as an artifact.
   client:
+    needs: native
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -52,6 +98,11 @@ jobs:
       DRI_PRIME: 0
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bridge/addons/gdinmc_bridge/native
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -65,7 +116,7 @@ jobs:
       # The screen is bigger than the game's 1280x720 window, so the editor's first-start maximize never gives it the size the Bridge
       # sets next, which would not resize it for real. Openbox stacks the windows as a desktop does, so the run can check that GDinMC
       # keeps the editor window behind Minecraft's.
-      - run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & ./gradlew runClientShots'
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & ./gradlew runClientShots -Pgdinmc.prebuiltNative'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -89,4 +140,5 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew runServerCheck
+      # A server needs no native library.
+      - run: ./gradlew runServerCheck -Pgdinmc.prebuiltNative

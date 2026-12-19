@@ -416,12 +416,19 @@ Viewers then see no new picture.
 - `src/test/`: unit tests that run without the game.
 - `bridge/`: the Bridge addon in `addons/gdinmc_bridge/`, its gdUnit4 tests in `test/`, and a sample scene the client test run
   opens. It is a Godot 4.8 project of its own.
+- `native/`: the Bridge's optional native library (ADR 0009), which a game loads to share its pictures with Minecraft on the GPU. CMake
+  builds it into `bridge/addons/gdinmc_bridge/native/`.
 
 ## Build
 
 ```
 ./gradlew build
 ```
+
+The build needs CMake and a C++23 compiler on the PATH for the Bridge's native library: on Windows, MinGW-w64 GCC 14 with
+`mingw32-make`, and on Linux GCC 12 or newer. The first build fetches godot-cpp and takes about a minute, and later builds compile only
+what changed. Without CMake the build warns and the jar has no native library, so every game sends its pictures over its view link.
+With `-Pgdinmc.prebuiltNative` the build uses the libraries already in that folder, as CI does with the ones its `native` job builds.
 
 The jar is written to `build/libs/gdinmc-<version>.jar`. The version inside the jar, and in its Bridge's `plugin.cfg`, ends
 in the commit's time in UTC, as in `0.1.0.202612181030`, so NeoForge loads the newest of several GDinMC jars.
