@@ -80,6 +80,11 @@ public final class GamePlay {
         return GAMES[slot] == null ? null : GAMES[slot].bodies();
     }
 
+    /** The view link of the game in {@code slot}, or null while no game is in it or before its view link joined. */
+    static @Nullable GameLink.View view(int slot) {
+        return GAMES[slot] == null ? null : GAMES[slot].game().view();
+    }
+
     /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
     static @Nullable Placement placement(int slot) {
         return GAMES[slot] == null ? null : GAMES[slot].placement();

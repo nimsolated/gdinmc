@@ -334,7 +334,7 @@ public final class GameLink implements AutoCloseable {
         ByteBuffer boundsBytes = ByteBuffer.allocate(Messages.VIEW_BOUNDS_HEAD_BYTES + Messages.MAX_VIEW_BOUNDS_BOXES
                 * Messages.VIEW_BOUNDS_BOX_BYTES);
         ByteBuffer frameSizeBytes = ByteBuffer.allocate(Messages.FRAME_SIZE_BYTES);
-        ByteBuffer placeByte = ByteBuffer.allocate(1);
+        ByteBuffer oneByte = ByteBuffer.allocate(1);
         String reason;
         try {
             while (true) {
@@ -348,10 +348,20 @@ public final class GameLink implements AutoCloseable {
                     view.canvas.publish(pixels.flip(), size);
                     continue;
                 }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.MOUSE_MODE && payloadLength == 1) {
+                    EditorSession.readFully(view.channel, oneByte.clear());
+                    view.mouseCaptured = Messages.decodeMouseMode(oneByte.flip());
+                    continue;
+                }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.CURSOR_SHAPE && payloadLength == 1) {
+                    EditorSession.readFully(view.channel, oneByte.clear());
+                    view.cursorShape = Messages.decodeCursorShape(oneByte.flip());
+                    continue;
+                }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.CANVAS_PLACE && payloadLength == 1) {
-                    EditorSession.readFully(view.channel, placeByte.clear());
+                    EditorSession.readFully(view.channel, oneByte.clear());
                     // Read here, in order with the FRAMEs, so the pictures from before the change are known exactly.
-                    view.canvasPlace = new CanvasPlace(Messages.decodeCanvasPlace(placeByte.flip()), view.canvas.received());
+                    view.canvasPlace = new CanvasPlace(Messages.decodeCanvasPlace(oneByte.flip()), view.canvas.received());
                     continue;
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
@@ -495,6 +505,9 @@ public final class GameLink implements AutoCloseable {
         /** The game's 2D, which it sends as FRAMEs on credit. */
         private final FrameBuffers<FrameSize> canvas = new FrameBuffers<>();
         private volatile CanvasPlace canvasPlace = new CanvasPlace(Messages.CANVAS_NONE, 0);
+        /** Whether the game captures the mouse, and its pointer's shape, as it last said; it says nothing until either changes. */
+        private volatile boolean mouseCaptured;
+        private volatile int cursorShape;
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -518,6 +531,15 @@ public final class GameLink implements AutoCloseable {
 
         public FrameBuffers<FrameSize> canvas() {
             return canvas;
+        }
+
+        public boolean mouseCaptured() {
+            return mouseCaptured;
+        }
+
+        /** One of Godot's DisplayServer.CursorShape numbers, 0 for the arrow. */
+        public int cursorShape() {
+            return cursorShape;
         }
 
         /** Where the game's 2D shows, as its newest CANVAS_PLACE gave it. */

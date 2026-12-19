@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -63,8 +64,8 @@ import org.slf4j.Logger;
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
  * editor's picture arrives in Focus at the window's size. Then F5 in the editor starts the game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
- * presses F5 again every 5 seconds until a game starts. It waits for the sample's 76 Game Objects in each game. In each game the sample's
- * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
+ * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
+ * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
  * it floated at rest at Play, game 1's 16 blocks east of it.
  *
  * <p>Then it checks the games' own pictures in the world (ADR 0008), with the GUI hidden so no crosshair or hand covers them. The
@@ -74,6 +75,11 @@ import org.slf4j.Logger;
  * Minecraft's depth and the game's meet. The sample's sound probe plays a tone from the Owner's right and tells which ear hears it
  * louder: the right, and the left once the Owner turns round. Then it takes pictures from four views ({@code view_*.png}) and logs
  * how many pictures a second arrive and how far behind the camera they are. A local run on another renderer measures 1080p too.
+ * From 48 blocks back the games must be asked for no picture while out of view, and for a small part of the screen once in view.
+ *
+ * <p>With the GUI shown, the sample's HudLabel must show its orange over the screen with the sky round it. Then K hands the keys to the
+ * games: R must raise the sample's key marker and a click on its RaiseButton its click marker, in both games, and the Release Key
+ * must give the keys back to Minecraft.
  *
  * <p>Then F8 in Focus stops both games and leaves no object, buffer or texture behind, and the game's autoload is gone from the
  * project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks of
@@ -148,6 +154,13 @@ public final class ScreenshotDirector {
     private static final int[] HUD_LABEL_RGB = {255, 136, 0};
     /** A pixel of sky, where the game's 2D is clear, so the world must show through it. */
     private static final int[] SKY_UNDER_THE_HUD = {1200, 60};
+    /** The sample's markers that its R key and its RaiseButton raise a block each, found by their scale like the Origin marker. */
+    private static final float KEY_MARKER_SCALE = 0.26f;
+    private static final float CLICK_MARKER_SCALE = 0.24f;
+    /** The middle of the sample's RaiseButton, in the game's window and so in Minecraft's. */
+    private static final int[] RAISE_BUTTON_MIDDLE = {72, 88};
+    /** How far a marker must rise to count as raised: a block, less a margin for the transform's rounding. */
+    private static final double RAISED = 0.5;
     /**
      * How many pixels the Origin marker's left, top and bottom edge in the held picture may sit from where the game draws them from the
      * new place. Its right edge borders the east face the step shows, which the held picture never saw.
@@ -167,7 +180,8 @@ public final class ScreenshotDirector {
         CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
         CHECKING_THE_ENTITY_IN_FRONT, HOLDING_THE_VIEWS, CHECKING_THE_HELD_PICTURE, CHECKING_THE_NEW_PICTURE, STEPPING_BACK,
         HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, LOOKING_AWAY, SEEING_NO_VIEWS, FACING_FROM_AFAR, LEAVING_AFAR,
-        CHECKING_THE_HUD, LEAVING_THE_HUD, FOCUS_TO_STOP, STOPPING,
+        CHECKING_THE_HUD, LEAVING_THE_HUD, TAKING_CONTROL, PRESSING_THE_KEY, CLICKING_THE_BUTTON, RELEASING_CONTROL, FOCUS_TO_STOP,
+        STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -186,6 +200,8 @@ public final class ScreenshotDirector {
     private static double[] pixelAt;
     /** The last pixel read, red in the low byte as NativeImage gives it, or -1 before the first. */
     private static int pixel = -1;
+    /** Per game, the key marker's and the click marker's height before the run controls the game. */
+    private static final double[][] MARKER_HEIGHTS = new double[GAMES][2];
     /** The pixels of Minecraft's frame, counted from its top left, to read in the next frame, or null. */
     private static int[][] screenPixelsAt;
     /** The pixels read there, as {@link #pixel} holds one, or null before they are read. */
@@ -591,6 +607,40 @@ public final class ScreenshotDirector {
             }
             case LEAVING_THE_HUD -> {
                 if (pendingShot == null) {
+                    press(minecraft, KeyMappings.CONTROL_GAME.getKey().getValue());
+                    enter(Phase.TAKING_CONTROL);
+                }
+            }
+            case TAKING_CONTROL -> {
+                if (waitUntil(minecraft.screen instanceof GameControlScreen && keepMarkerHeights(), "the Control the Game key to hand the"
+                        + " keys to the games, with the key and click markers in both")) {
+                    press(minecraft, GLFW.GLFW_KEY_R);
+                    enter(Phase.PRESSING_THE_KEY);
+                }
+            }
+            case PRESSING_THE_KEY -> {
+                if (waitUntil(raised(0, KEY_MARKER_SCALE), "R to raise the key marker in both games")) {
+                    LOGGER.info("[screenshots] R, pressed while the run controls the games, raised the key marker in both");
+                    Window window = minecraft.getWindow();
+                    double x = RAISE_BUTTON_MIDDLE[0] * (double) window.getGuiScaledWidth() / window.getWidth();
+                    double y = RAISE_BUTTON_MIDDLE[1] * (double) window.getGuiScaledHeight() / window.getHeight();
+                    // As MouseHandler hands them to a screen, in GUI coordinates.
+                    minecraft.screen.mouseMoved(x, y);
+                    minecraft.screen.mouseClicked(x, y, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+                    minecraft.screen.mouseReleased(x, y, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+                    enter(Phase.CLICKING_THE_BUTTON);
+                }
+            }
+            case CLICKING_THE_BUTTON -> {
+                if (waitUntil(raised(1, CLICK_MARKER_SCALE), "a click on the RaiseButton to raise the click marker in both games")) {
+                    LOGGER.info("[screenshots] A click on the RaiseButton over the screen raised the click marker in both games");
+                    press(minecraft, KeyMappings.RELEASE_EDITOR.getKey().getValue());
+                    enter(Phase.RELEASING_CONTROL);
+                }
+            }
+            case RELEASING_CONTROL -> {
+                if (waitUntil(minecraft.screen == null, "the Release Key to give the keys back to Minecraft")) {
+                    LOGGER.info("[screenshots] The Release Key gave the keys back to Minecraft");
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
@@ -780,6 +830,31 @@ public final class ScreenshotDirector {
             }
         }
         return -1;
+    }
+
+    /** Keeps each game's key and click marker heights, if every game has both. */
+    private static boolean keepMarkerHeights() {
+        for (int slot = 0; slot < GAMES; slot++) {
+            double[] key = markerPlace(slot, KEY_MARKER_SCALE);
+            double[] click = markerPlace(slot, CLICK_MARKER_SCALE);
+            if (key == null || click == null) {
+                return false;
+            }
+            MARKER_HEIGHTS[slot][0] = key[1];
+            MARKER_HEIGHTS[slot][1] = click[1];
+        }
+        return true;
+    }
+
+    /** Whether the marker with {@code scale}, the key marker (0) or the click marker (1), stands a block higher in every game. */
+    private static boolean raised(int which, float scale) {
+        for (int slot = 0; slot < GAMES; slot++) {
+            double[] place = markerPlace(slot, scale);
+            if (place == null || place[1] < MARKER_HEIGHTS[slot][which] + RAISED) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** How many games have sent the sample's Origin marker, each in its own slot. */

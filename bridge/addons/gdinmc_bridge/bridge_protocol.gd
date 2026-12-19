@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 7
+const PROTOCOL_VERSION := 8
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -18,7 +18,9 @@ enum MessageType {
 	HELLO = 1,
 	FRAME = 2,
 	# 3 and 106 were the client test run's TEST_STATE and TEST_COMMAND. Never reuse them.
+	## Whether Godot captures the mouse, sent when it changes: by the editor, and by a game on its view link.
 	MOUSE_MODE = 4,
+	## The pointer's shape, a [enum DisplayServer.CursorShape], sent when it changes: by the editor, and by a game on its view link.
 	CURSOR_SHAPE = 5,
 	## On a view link: the game's picture of its world for a VIEW, its colour then its depth.
 	VIEW_FRAME = 6,

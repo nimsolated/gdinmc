@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://sample/ray_marker.gd" id="5_ray_marker"]
 [ext_resource type="Script" path="res://sample/minecraft_probe.gd" id="6_minecraft_probe"]
 [ext_resource type="Script" path="res://sample/sound_probe.gd" id="7_sound_probe"]
+[ext_resource type="Script" path="res://sample/input_markers.gd" id="8_input_markers"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
@@ -676,6 +677,34 @@ offset_bottom = 56.0
 theme_override_colors/font_color = Color(0, 0, 0, 1)
 theme_override_styles/normal = SubResource("StyleBoxFlat_hud")
 text = "GDinMC"
+
+; [P] KeyMarker, ClickMarker, RaiseButton, Raise, InputMarkers and the R key are stop-gap names.
+[node name="RaiseButton" type="Button" parent="Hud"]
+offset_left = 24.0
+offset_top = 72.0
+offset_right = 120.0
+offset_bottom = 104.0
+text = "Raise"
+
+[node name="KeyMarker" type="StaticBody3D" parent="."]
+transform = Transform3D(0.26, 0, 0, 0, 0.26, 0, 0, 0, 0.26, -3, 0.5, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="KeyMarker"]
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_marker")
+
+[node name="ClickMarker" type="StaticBody3D" parent="."]
+transform = Transform3D(0.24, 0, 0, 0, 0.24, 0, 0, 0, 0.24, -4, 0.5, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="ClickMarker"]
+mesh = SubResource("BoxMesh_box")
+surface_material_override/0 = SubResource("StandardMaterial3D_marker")
+
+[node name="InputMarkers" type="Node" parent="." node_paths=PackedStringArray("key_marker", "click_marker", "raise_button")]
+script = ExtResource("8_input_markers")
+key_marker = NodePath("../KeyMarker")
+click_marker = NodePath("../ClickMarker")
+raise_button = NodePath("../Hud/RaiseButton")
 
 [connection signal="body_entered" from="Platform/Trigger" to="Platform" method="start"]
 [connection signal="body_entered" from="Wall/Trigger" to="Wall" method="start"]
