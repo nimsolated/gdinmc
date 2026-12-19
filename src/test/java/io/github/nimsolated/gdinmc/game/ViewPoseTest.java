@@ -35,10 +35,35 @@ class ViewPoseTest {
         ViewPose pose = new ViewPose();
         pose.set(perspective(), rotationY(0.7f), 0, 0, 0, new Placement(0, 0, 0, 180));
         assertEquals(Math.tan(FOV_Y / 2), pose.tanHalfFovY, 1e-6);
+        assertEquals(Math.tan(FOV_Y / 2) * ASPECT, pose.tanHalfFovX, 1e-6);
         assertEquals(NEAR, pose.near, 1e-5);
         assertEquals(FAR, pose.far, FAR * 5e-4);
         assertEquals(-(FAR + NEAR) / (NEAR - FAR), pose.depthAtInfinity, 1e-6);
         assertArrayEquals(new float[] {0, 0, 0}, pose.origin, 1e-6f);
+    }
+
+    @Test
+    void aPointInAnEarlierPicturesViewLandsWhereTheCurrentCameraSeesIt() {
+        Placement placement = new Placement(10.3, 60.7, -4.2, 90);
+        ViewPose picture = new ViewPose();
+        picture.set(perspective(), multiply(rotationX(0.1f), rotationY(2.2f)), 1.5, 65.62, -2.5, placement);
+        ViewPose current = new ViewPose();
+        current.set(multiply(perspective(), rotationZ(0.04f)), multiply(rotationX(0.3f), rotationY(2.55f)), 2.5, 65.7, -2.1, placement);
+        float[] turn = new float[9];
+        float[] shift = new float[3];
+        current.fromViewOf(picture, turn, shift);
+        for (double[] worldPoint : WORLD_POINTS) {
+            double[] inPicture = inView(picture, placement, worldPoint);
+            float[] moved = new float[3];
+            for (int row = 0; row < 3; row++) {
+                moved[row] = shift[row];
+                for (int column = 0; column < 3; column++) {
+                    moved[row] += (float) (turn[column * 3 + row] * inPicture[column]);
+                }
+            }
+            double[] inCurrent = inView(current, placement, worldPoint);
+            assertArrayEquals(new float[] {(float) inCurrent[0], (float) inCurrent[1], (float) inCurrent[2]}, moved, 1e-3f);
+        }
     }
 
     private static float[] minecraftsNdc(float[] projection, float[] modelView, double[] worldPoint, double x, double y, double z) {
@@ -49,6 +74,16 @@ class ViewPoseTest {
 
     /** What Godot's Camera3D at the pose, its field of view kept on the height, makes of the point. */
     private static float[] gamesNdc(ViewPose pose, Placement placement, double[] worldPoint) {
+        double[] view = inView(pose, placement, worldPoint);
+        double distance = -view[2];
+        double e = (pose.far + pose.near) / (pose.near - pose.far);
+        double f = 2.0 * pose.far * pose.near / (pose.near - pose.far);
+        return new float[] {(float) (view[0] / (pose.tanHalfFovY * ASPECT) / distance), (float) (view[1] / pose.tanHalfFovY / distance),
+                (float) ((e * view[2] + f) / distance)};
+    }
+
+    /** Where the pose's camera sees the world point, in its view space. */
+    private static double[] inView(ViewPose pose, Placement placement, double[] worldPoint) {
         double[] point = worldPoint.clone();
         placement.toGame(point);
         double[] view = new double[3];
@@ -57,11 +92,7 @@ class ViewPoseTest {
                 view[axis] += pose.basis[axis * 3 + i] * (point[i] - pose.origin[i]);
             }
         }
-        double distance = -view[2];
-        double e = (pose.far + pose.near) / (pose.near - pose.far);
-        double f = 2.0 * pose.far * pose.near / (pose.near - pose.far);
-        return new float[] {(float) (view[0] / (pose.tanHalfFovY * ASPECT) / distance), (float) (view[1] / pose.tanHalfFovY / distance),
-                (float) ((e * view[2] + f) / distance)};
+        return view;
     }
 
     /** As JOML's Matrix4f.perspective builds it, column-major. */

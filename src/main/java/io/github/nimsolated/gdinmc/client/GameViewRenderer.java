@@ -37,7 +37,8 @@ import org.lwjgl.opengl.GL11;
  * Shows each running game's own picture of its world in Minecraft's (ADR 0008). Every frame it sends each game a VIEW, Minecraft's
  * camera in the game's space, and lays the newest picture the game drew over the frame: its solid pixels after the entities, at
  * Minecraft's depth for their distance, so blocks and entities hide them and they hide what is behind them; the rest after the
- * translucent blocks, blended over. A game's window, behind Minecraft's, follows Minecraft's window. Render thread only.
+ * translucent blocks, blended over. The camera has moved since the game drew the picture, so each pixel is moved to where the camera
+ * now sees it, by its distance. A game's window, behind Minecraft's, follows Minecraft's window. Render thread only.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameViewRenderer {
@@ -46,6 +47,11 @@ public final class GameViewRenderer {
     private static final int VIEWS_IN_FLIGHT = 3;
     /** The poses of the last VIEWs sent, by view id modulo this, so a picture is read with the pose it was drawn for. */
     private static final int SENT_POSES = 8;
+    /**
+     * [P] How far the picture reaches past each edge of the screen, as a share of the way from the screen's centre to that edge, so a
+     * turn still finds picture at the edges. The picture keeps the screen's pixel size.
+     */
+    private static final float PICTURE_MARGIN = 0.1f;
     private static final int SOLID_PASS = 0;
     private static final int BLENDED_PASS = 1;
 
@@ -56,6 +62,9 @@ public final class GameViewRenderer {
     private static @Nullable Uniform gameNearFar;
     private static @Nullable Uniform minecraftDepth;
     private static @Nullable Uniform tanHalfFov;
+    private static @Nullable Uniform pictureTanHalfFov;
+    private static @Nullable Uniform pictureToView;
+    private static @Nullable Uniform pictureToViewShift;
     private static @Nullable Uniform viewToWorld;
     private static @Nullable Uniform pass;
 
@@ -63,12 +72,16 @@ public final class GameViewRenderer {
     private static final float[] PROJECTION = new float[16];
     private static final float[] MODEL_VIEW = new float[16];
     private static final Matrix3f VIEW_TO_WORLD = new Matrix3f();
+    private static final float[] PICTURE_TO_VIEW = new float[9];
+    private static final float[] PICTURE_TO_VIEW_SHIFT = new float[3];
     /** Minecraft's depth terms in this frame, the same for every game. */
     private static float depthAtInfinity;
     private static float depthPerInverseDistance;
     /** Minecraft's projection times its model view in the last frame, and its camera then, for the client test run. */
     private static final Matrix4f LAST_CLIP = new Matrix4f();
     private static Vec3 lastCamera = Vec3.ZERO;
+    /** For the client test run: while true, no game gets a VIEW, so the shown picture stays as the camera moves. */
+    private static boolean viewsHeld;
 
     private GameViewRenderer() {
     }
@@ -88,6 +101,9 @@ public final class GameViewRenderer {
         gameNearFar = uniform(loaded, "GameNearFar");
         minecraftDepth = uniform(loaded, "MinecraftDepth");
         tanHalfFov = uniform(loaded, "TanHalfFov");
+        pictureTanHalfFov = uniform(loaded, "PictureTanHalfFov");
+        pictureToView = uniform(loaded, "PictureToView");
+        pictureToViewShift = uniform(loaded, "PictureToViewShift");
         viewToWorld = uniform(loaded, "ViewToWorld");
         pass = uniform(loaded, "Pass");
         shader = loaded;
@@ -137,6 +153,15 @@ public final class GameViewRenderer {
     static int viewsBehind(int slot) {
         ShownGame game = GAMES[slot];
         return game == null || game.shown == null ? -1 : game.nextView - 1 - game.shown.view();
+    }
+
+    /** For the client test run: holds back every game's VIEWs while {@code held}. */
+    static void holdViews(boolean held) {
+        viewsHeld = held;
+    }
+
+    static boolean viewsHeld() {
+        return viewsHeld;
     }
 
     /** Puts each game's window, as a native handle, into {@code windows} from {@code at} on, and returns how many it put. */
@@ -207,6 +232,11 @@ public final class GameViewRenderer {
                 begin(drawnPass, event);
             }
             gameNearFar.set(game.shownPose.near, game.shownPose.far);
+            tanHalfFov.set(game.current.tanHalfFovX, game.current.tanHalfFovY);
+            pictureTanHalfFov.set(game.shownPose.tanHalfFovX, game.shownPose.tanHalfFovY);
+            game.current.fromViewOf(game.shownPose, PICTURE_TO_VIEW, PICTURE_TO_VIEW_SHIFT);
+            pictureToView.set(PICTURE_TO_VIEW);
+            pictureToViewShift.set(PICTURE_TO_VIEW_SHIFT[0], PICTURE_TO_VIEW_SHIFT[1], PICTURE_TO_VIEW_SHIFT[2]);
             shader.setSampler("ColourSampler", game.colour.getId());
             shader.setSampler("DepthSampler", game.depth.getId());
             shader.apply();
@@ -242,7 +272,6 @@ public final class GameViewRenderer {
         pass.set(drawnPass);
         minecraftDepth.set(depthAtInfinity, depthPerInverseDistance);
         // Fog needs only roughly where a pixel is, so the bobbing's small turn is left out.
-        tanHalfFov.set(1f / PROJECTION[0], 1f / PROJECTION[5]);
         viewToWorld.set(VIEW_TO_WORLD.set(event.getModelViewMatrix()).transpose());
         shader.FOG_START.set(RenderSystem.getShaderFogStart());
         shader.FOG_END.set(RenderSystem.getShaderFogEnd());
@@ -288,20 +317,28 @@ public final class GameViewRenderer {
             }
         }
 
-        /** Sends this frame's camera, unless the game has {@link #VIEWS_IN_FLIGHT} VIEWs it has not answered. */
+        /**
+         * Sends this frame's camera, unless the game has {@link #VIEWS_IN_FLIGHT} VIEWs it has not answered. It asks for a picture
+         * {@link #PICTURE_MARGIN} wider on each side, a whole number of pixels, so its pixels lie on the screen's while the camera is still.
+         */
         private void ask(Minecraft minecraft, GameLink.View view, Vec3 camera) {
             current.set(PROJECTION, MODEL_VIEW, camera.x, camera.y, camera.z, placement);
             depthAtInfinity = current.depthAtInfinity;
             depthPerInverseDistance = current.depthPerInverseDistance;
             ViewFrameHead newest = view.pictures().newestMeta();
             int answered = newest == null ? -1 : newest.view();
-            if (nextView - 1 - answered >= VIEWS_IN_FLIGHT) {
+            if (viewsHeld || nextView - 1 - answered >= VIEWS_IN_FLIGHT) {
                 return;
             }
-            sent[Math.floorMod(nextView, SENT_POSES)].copy(current);
             var target = minecraft.getMainRenderTarget();
-            view.send(Messages.encodeView(nextView, target.width, target.height, current.origin, current.basis, current.tanHalfFovY,
-                    current.near, current.far));
+            int width = target.width + 2 * Math.round(target.width * PICTURE_MARGIN / 2);
+            int height = target.height + 2 * Math.round(target.height * PICTURE_MARGIN / 2);
+            ViewPose pose = sent[Math.floorMod(nextView, SENT_POSES)];
+            pose.copy(current);
+            pose.tanHalfFovY = current.tanHalfFovY * height / target.height;
+            // Godot keeps the field of view on the height and widens it by the picture's aspect.
+            pose.tanHalfFovX = pose.tanHalfFovY * width / height;
+            view.send(Messages.encodeView(nextView, width, height, pose.origin, pose.basis, pose.tanHalfFovY, pose.near, pose.far));
             nextView++;
         }
 

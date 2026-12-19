@@ -13,6 +13,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntPredicate;
@@ -28,6 +29,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
@@ -124,6 +126,17 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_MEASURE = 100;
     /** How much the marker's pixel must change, red, green and blue together, to count as something else. */
     private static final int OTHER_COLOUR = 90;
+    /**
+     * How far the Owner turns right and steps east while the games' pictures are held, to check their reprojection. The marker is about
+     * 2 blocks away, so the step moves it about 28 degrees left and the turn left keeps it in view.
+     */
+    private static final float HELD_TURN = -20f;
+    private static final double HELD_STEP_EAST = 1;
+    /**
+     * How many pixels the Origin marker's left, top and bottom edge in the held picture may sit from where the game draws them from the
+     * new place. Its right edge borders the east face the step shows, which the held picture never saw.
+     */
+    private static final int REPROJECTION_TOLERANCE = 2;
 
     private record View(String name, CameraType camera, float pitch) {
     }
@@ -136,7 +149,8 @@ public final class ScreenshotDirector {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, WAITING_FOR_THE_PICTURES,
         CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
-        CHECKING_THE_ENTITY_IN_FRONT, HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, FOCUS_TO_STOP, STOPPING,
+        CHECKING_THE_ENTITY_IN_FRONT, HOLDING_THE_VIEWS, CHECKING_THE_HELD_PICTURE, CHECKING_THE_NEW_PICTURE, STEPPING_BACK,
+        HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, FOCUS_TO_STOP, STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -157,6 +171,14 @@ public final class ScreenshotDirector {
     private static int pixel = -1;
     /** The Origin marker's pixel with only a block behind it. */
     private static int markerColour;
+    /** The world point whose marker the next frame measures, or null. */
+    private static double[] spanAt;
+    /** The left, right, top and bottom pixel of the marker the last frame measured, or null when none showed at the point. */
+    private static int[] markerSpan;
+    private static int[] heldSpan;
+    private static int[] spanBeforeTheMove;
+    /** Where the Owner stood before the held picture's move, to go back to. */
+    private static Vec3 placeBeforeTheMove;
     private static int viewShot;
     private static boolean viewShotTaken;
     private static long picturesBefore;
@@ -356,6 +378,61 @@ public final class ScreenshotDirector {
                     // Discarded, not killed, so no dying pig lies in the view pictures.
                     IntegratedServer server = minecraft.getSingleplayerServer();
                     server.execute(() -> server.overworld().getEntities(EntityType.PIG, pig -> true).forEach(Entity::discard));
+                    enter(Phase.HOLDING_THE_VIEWS);
+                }
+            }
+            case HOLDING_THE_VIEWS -> {
+                GameViewRenderer.holdViews(true);
+                spanAt = panelCentre;
+                // The shown picture must answer the last VIEW before the hold, so the move is all it has to make up for.
+                if (waitUntil(GameViewRenderer.viewsBehind(0) == 0 && markerSpan != null,
+                        "the game to answer every VIEW sent before the hold, with the Origin marker in view")) {
+                    spanBeforeTheMove = markerSpan;
+                    placeBeforeTheMove = minecraft.player.position();
+                    yaw += HELD_TURN;
+                    minecraft.player.moveTo(placeBeforeTheMove.x + HELD_STEP_EAST, placeBeforeTheMove.y, placeBeforeTheMove.z, yaw, pitch);
+                    enter(Phase.CHECKING_THE_HELD_PICTURE);
+                }
+            }
+            case CHECKING_THE_HELD_PICTURE -> {
+                // A few frames, so the frame measured is drawn from the new place.
+                if (ticksInPhase >= 3) {
+                    spanAt = panelCentre;
+                }
+                if (waitUntil(markerSpan != null, "the Origin marker in the held picture once the Owner turned and stepped east")) {
+                    heldSpan = markerSpan;
+                    pendingShot = "view_held.png";
+                    enter(Phase.CHECKING_THE_NEW_PICTURE);
+                }
+            }
+            case CHECKING_THE_NEW_PICTURE -> {
+                // The pictures stay held until the frame has taken the held one's shot.
+                if (pendingShot == null && GameViewRenderer.viewsHeld()) {
+                    picturesBefore = GameViewRenderer.picturesShown(0);
+                    GameViewRenderer.holdViews(false);
+                } else if (!GameViewRenderer.viewsHeld() && GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP) {
+                    spanAt = panelCentre;
+                }
+                if (waitUntil(markerSpan != null, "the Origin marker in the game's pictures from the new place")) {
+                    int worst = Math.max(Math.abs(heldSpan[0] - markerSpan[0]),
+                            Math.max(Math.abs(heldSpan[2] - markerSpan[2]), Math.abs(heldSpan[3] - markerSpan[3])));
+                    String spans = "left, right, top and bottom %s held, %s drawn there, %s before the move".formatted(
+                            Arrays.toString(heldSpan), Arrays.toString(markerSpan), Arrays.toString(spanBeforeTheMove));
+                    if (worst > REPROJECTION_TOLERANCE) {
+                        throw failed("The held picture, moved to the new camera, puts the Origin marker's left, top or bottom edge %d pixels off: %s"
+                                .formatted(worst, spans));
+                    }
+                    LOGGER.info("[screenshots] Turned {} degrees left and a block east, from {} to {}, the held picture puts the Origin marker's "
+                            + "left, top and bottom edge within {} pixels of the game's own, its right edge {} pixels over the east face: {}",
+                            (int) -HELD_TURN, placeBeforeTheMove, minecraft.player.position(), worst, heldSpan[1] - markerSpan[1], spans);
+                    pendingShot = "view_moved.png";
+                    enter(Phase.STEPPING_BACK);
+                }
+            }
+            case STEPPING_BACK -> {
+                if (pendingShot == null) {
+                    yaw -= HELD_TURN;
+                    minecraft.player.moveTo(placeBeforeTheMove.x, placeBeforeTheMove.y, placeBeforeTheMove.z, yaw, pitch);
                     enter(Phase.HEARING_THE_RIGHT);
                 }
             }
@@ -500,12 +577,52 @@ public final class ScreenshotDirector {
             }
             // One read a tick: a whole frame's readback is slow under CI's software rendering.
             pixelAt = null;
+        } else if (spanAt != null) {
+            int[] at = new int[2];
+            markerSpan = null;
+            if (GameViewRenderer.screenPixel(spanAt[0], spanAt[1], spanAt[2], at)) {
+                try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                    markerSpan = markerSpan(frame, at[0], at[1]);
+                }
+            }
+            spanAt = null;
         }
         if (pendingShot != null) {
             Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
                     message -> LOGGER.info("[screenshots] {}", message.getString()));
             pendingShot = null;
         }
+    }
+
+    /**
+     * The left, right, top and bottom pixel of the marker's face around x, y in {@code frame}: the run of pixels like the one there along
+     * its row and column. Null when x, y is off the frame or shows no marker.
+     */
+    private static int[] markerSpan(NativeImage frame, int x, int y) {
+        if (x < 0 || y < 0 || x >= frame.getWidth() || y >= frame.getHeight()) {
+            return null;
+        }
+        int face = frame.getPixelRGBA(x, y);
+        if (colourDistance(face, markerColour) >= OTHER_COLOUR) {
+            return null;
+        }
+        int left = x;
+        while (left > 0 && colourDistance(frame.getPixelRGBA(left - 1, y), face) < OTHER_COLOUR) {
+            left--;
+        }
+        int right = x;
+        while (right < frame.getWidth() - 1 && colourDistance(frame.getPixelRGBA(right + 1, y), face) < OTHER_COLOUR) {
+            right++;
+        }
+        int top = y;
+        while (top > 0 && colourDistance(frame.getPixelRGBA(x, top - 1), face) < OTHER_COLOUR) {
+            top--;
+        }
+        int bottom = y;
+        while (bottom < frame.getHeight() - 1 && colourDistance(frame.getPixelRGBA(x, bottom + 1), face) < OTHER_COLOUR) {
+            bottom++;
+        }
+        return new int[] {left, right, top, bottom};
     }
 
     private static void showView(View view) {
@@ -520,9 +637,12 @@ public final class ScreenshotDirector {
                 (int) Math.floor(panelCentre[2]) - north);
     }
 
+    private static int colourDistance(int one, int other) {
+        return Math.abs(red(one) - red(other)) + Math.abs(green(one) - green(other)) + Math.abs(blue(one) - blue(other));
+    }
+
     private static boolean otherThanTheMarker() {
-        int distance = Math.abs(red(pixel) - red(markerColour)) + Math.abs(green(pixel) - green(markerColour))
-                + Math.abs(blue(pixel) - blue(markerColour));
+        int distance = colourDistance(pixel, markerColour);
         return pixel != -1 && distance > OTHER_COLOUR;
     }
 
@@ -666,6 +786,8 @@ public final class ScreenshotDirector {
         // Each check reads its own pixel, never one read for the phase before, also not in the frame after this tick.
         pixelAt = null;
         pixel = -1;
+        spanAt = null;
+        markerSpan = null;
     }
 
     /** A failed run crashes the game, so that the Gradle task and the CI job that run it fail too. */
@@ -694,6 +816,13 @@ public final class ScreenshotDirector {
 
     private static void setUpTheScene(Minecraft minecraft) {
         runCommands(minecraft, SETUP_COMMANDS);
+        // A run that failed after moving the Owner saved them there, so every run puts them back at the world's spawn.
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        server.execute(() -> {
+            BlockPos spawn = server.overworld().getSharedSpawnPos();
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                    "tp @a %d.5 %d %d.5".formatted(spawn.getX(), spawn.getY(), spawn.getZ()));
+        });
     }
 
     /** Runs {@code commands} on the integrated server, in order and without output. */
