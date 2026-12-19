@@ -21,6 +21,7 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,10 @@ class GameLinkTest {
                 picture.get(received);
             }));
             assertArrayEquals(colourThenDepth, received);
+
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("16000000090012006e6f2052656e646572696e67446576696365")));
+            waitFor(() -> events.game.view().shareState() != null);
+            assertEquals(new Messages.ShareState(false, "no RenderingDevice"), events.game.view().shareState());
 
             ByteBuffer rect = Messages.encodeWindowRect(new Messages.WindowRect(1, 2, 3, 4));
             byte[] expected = bytes(rect.duplicate());

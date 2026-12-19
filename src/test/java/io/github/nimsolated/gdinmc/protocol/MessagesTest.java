@@ -167,6 +167,16 @@ class MessagesTest {
     }
 
     @Test
+    void shareOfferAndShareStateMatchTheExamples() throws ProtocolException {
+        assertArrayEquals(examples.get("share_offer"),
+                bytes(Messages.encodeShareOffer(Messages.SHARE_D3D12, HexFormat.of().parseHex("c385010000000000"))));
+        assertEquals(new Messages.ShareState(false, "no RenderingDevice"), Messages.decodeShareState(payload("share_state")));
+        ByteBuffer payload = payload("share_state");
+        assertThrows(ProtocolException.class, () -> Messages.decodeShareState(payload.slice(0, payload.remaining() - 1)));
+        assertThrows(ProtocolException.class, () -> Messages.decodeShareState(ByteBuffer.allocate(2)));
+    }
+
+    @Test
     void cursorShapeMatchesTheExample() throws ProtocolException {
         assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));

@@ -129,8 +129,37 @@ tasks.named('jar') {
     from('LICENSE')
 }
 
+// The Bridge's optional native library, which shares the game's pictures on the GPU (ADR 0009). CMake builds the host's into the
+// Bridge's native folder, again only what changed. CI builds every system's in its own job and passes -Pgdinmc.prebuiltNative.
+var buildNative = tasks.register('buildNative') {
+    description = "Builds the Bridge's native library for this system with CMake."
+    onlyIf { !project.hasProperty('gdinmc.prebuiltNative') }
+    doLast {
+        var run = { List<String> command ->
+            var result = providers.exec {
+                commandLine command
+                ignoreExitValue = true
+            }
+            if (result.result.get().exitValue != 0) {
+                throw new GradleException("${command.join(' ')} failed:\n${result.standardOutput.asText.get()}${result.standardError.asText.get()}")
+            }
+        }
+        try {
+            providers.exec { commandLine 'cmake', '--version' }.result.get()
+        } catch (Exception ignored) {
+            logger.warn('No CMake on the PATH, so the jar has no native library and every game sends its pictures over its view link')
+            return
+        }
+        if (!file('native/build/CMakeCache.txt').exists()) {
+            run(['cmake', '-S', 'native', '-B', 'native/build'] + (onWindows ? ['-G', 'MinGW Makefiles'] : []))
+        }
+        run(['cmake', '--build', 'native/build', '--parallel'])
+    }
+}
+
 // The mod copies the Bridge into a player's project, so it travels inside the jar.
 tasks.named('processResources', ProcessResources) {
+    dependsOn buildNative
     inputs.property('buildVersion', buildVersion)
     from('bridge/addons') {
         include 'gdinmc_bridge/**'

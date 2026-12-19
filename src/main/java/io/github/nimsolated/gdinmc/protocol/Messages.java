@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 8;
+    public static final int PROTOCOL_VERSION = 9;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -41,6 +41,11 @@ public final class Messages {
     public static final int CANVAS_SCREEN = 1;
     /** On the Editor Monitor's panel, as the scene's root is a 2D or Control node. */
     public static final int CANVAS_PANEL = 2;
+    /**
+     * [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why. The mod logs
+     * the reason once and keeps reading VIEW_FRAMEs.
+     */
+    public static final byte SHARE_STATE = 9;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -58,6 +63,19 @@ public final class Messages {
     public static final byte GAME_SUSPEND = 111;
     /** On a view link: where the game's world camera stands for its next picture, and how it sees. */
     public static final byte VIEW = 112;
+    /**
+     * [P] On a view link: the image handles Minecraft's GL can import, as {@link #SHARE_D3D12} and {@link #SHARE_OPAQUE_FD} bits, and
+     * the id of the GPU it draws on, which a game must match to share its pictures.
+     */
+    public static final byte SHARE_OFFER = 113;
+    /** A D3D12 resource's NT handle, which GL_EXT_memory_object_win32 imports. Its adapter id is the GPU's 8-byte LUID. */
+    public static final int SHARE_D3D12 = 1;
+    /** A Vulkan image's opaque fd, which GL_EXT_memory_object_fd imports. Its adapter id is the device UUID, then the driver UUID. */
+    public static final int SHARE_OPAQUE_FD = 2;
+    /** The longest adapter id a SHARE_OFFER carries. */
+    public static final int MAX_ADAPTER_ID_BYTES = 32;
+    /** The longest SHARE_STATE payload the mod reads: a flag and a short reason. */
+    public static final int MAX_SHARE_STATE_BYTES = 1 + 2 + 512;
 
     /** The view id, width and height that open a VIEW_FRAME payload, before its colour and depth. */
     public static final int VIEW_FRAME_HEAD_BYTES = 12;
@@ -96,6 +114,10 @@ public final class Messages {
     }
 
     public record WindowRect(int x, int y, int width, int height) {
+    }
+
+    /** A game's answer to a SHARE_OFFER: {@code reason} says why it does not share, and is empty when it does. */
+    public record ShareState(boolean shared, String reason) {
     }
 
     /**
@@ -150,6 +172,15 @@ public final class Messages {
         byte[] token = hello.token().getBytes(StandardCharsets.UTF_8);
         ByteBuffer message = message(HELLO, 4 + 2 + token.length + 8);
         message.putInt(hello.protocolVersion()).putShort((short) token.length).put(token).putLong(hello.editorWindow());
+        return message.flip();
+    }
+
+    public static ByteBuffer encodeShareOffer(int kinds, byte[] adapterId) {
+        if (adapterId.length > MAX_ADAPTER_ID_BYTES) {
+            throw new IllegalArgumentException("An adapter id of %d bytes".formatted(adapterId.length));
+        }
+        ByteBuffer message = message(SHARE_OFFER, 2 + adapterId.length);
+        message.put((byte) kinds).put((byte) adapterId.length).put(adapterId);
         return message.flip();
     }
 
@@ -330,6 +361,18 @@ public final class Messages {
     }
 
     /** Reads a CANVAS_PLACE payload: one of {@link #CANVAS_NONE}, {@link #CANVAS_SCREEN} and {@link #CANVAS_PANEL}. */
+    /** Reads a SHARE_STATE payload, the bytes after the type byte. */
+    public static ShareState decodeShareState(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < 3 || payload.remaining() != 3 + Short.toUnsignedInt(payload.getShort(payload.position() + 1))) {
+            throw new ProtocolException("SHARE_STATE's reason length does not match the message");
+        }
+        boolean shared = payload.get() != 0;
+        byte[] reason = new byte[Short.toUnsignedInt(payload.getShort())];
+        payload.get(reason);
+        return new ShareState(shared, new String(reason, StandardCharsets.UTF_8));
+    }
+
     public static int decodeCanvasPlace(ByteBuffer payload) throws ProtocolException {
         if (payload.remaining() != 1) {
             throw new ProtocolException("CANVAS_PLACE has the wrong length");

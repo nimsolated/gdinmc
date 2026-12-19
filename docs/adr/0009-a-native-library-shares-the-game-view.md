@@ -1,0 +1,22 @@
+# A native library shares the Game View on the GPU
+
+Under ADR 0008 the game's picture is 30 to 40 ms old at 1920x1080. Most of that is moving it: Godot reads each picture back from the GPU, sends it over loopback TCP, and Minecraft uploads it to the GPU again. Both programs already draw on the same GPU, so the Bridge's game side writes each picture into GPU images that Minecraft's OpenGL reads where they are. GDScript cannot reach the renderer's GPU objects, so one optional native library in the Game Process does that and nothing else: it makes the images that another process can open (D3D12 on Windows, Vulkan on Linux), copies each picture into one, and says when the GPU has finished. Minecraft opens them through `GL_EXT_memory_object`, in Java with LWJGL and JNA. All other logic stays in the Bridge's GDScript, so this amends ADR 0003 without replacing it.
+
+The library loads from `share.cfg`, not from a `.gdextension` file, so the editor never loads it or holds the file, and an exported game does not carry it. Minecraft offers to share once a game's view joins, and the game answers whether it can and, if not, why. The pictures keep travelling over the socket whenever sharing cannot work: on Compatibility, on macOS, on Vulkan under Windows, when Minecraft and the game draw on different GPUs, and when anything fails.
+
+## Considered options
+
+- Share GPU semaphores through `GL_EXT_semaphore`. Rejected: Godot's devices enable no external semaphore extension, each signal needs exactly one wait while Minecraft skips pictures, and a game that dies mid-signal would hang Minecraft's GL. Fences each side waits on itself, with a time limit, do the same job.
+- Share Vulkan images on Windows. Rejected: Godot's Vulkan device does not enable `VK_KHR_external_memory_win32`, and a Vulkan layer that adds it would be a second fragile piece.
+- Go through `WGL_NV_DX_interop2` with a D3D11 texture. Rejected for now: it needs COM calls from Minecraft through JNA and a D3D11On12 hop in Godot. It would cover Intel's GL, which refuses D3D12 resources.
+- Open the images by name. Rejected: few drivers use that path.
+- Pass Linux file descriptors over a Unix socket. Rejected: Minecraft starts the game, so it may pull the descriptor with `pidfd_getfd`, which needs less code on both sides.
+- Pose as an XR interface so Godot draws straight into the shared images. Rejected: XR state is global and would break a game that uses XR.
+- Shared memory on the CPU. Rejected: it keeps the readback and the upload.
+- Load the library into Minecraft as well. Rejected: LWJGL and JNA already reach everything Minecraft's side needs.
+
+## Consequences
+
+- The Bridge ships a native library for each system: CI builds the Linux and Windows ones. A local build needs CMake and a C++23 compiler, and without CMake the jar has no library and every game uses the socket.
+- Sharing needs Minecraft and the game on the same GPU. On a laptop with two GPUs, both programs must run on the same one.
+- The socket path stays whole, so a game that cannot share looks the same as before, only slower.
