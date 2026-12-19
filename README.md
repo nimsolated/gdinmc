@@ -88,7 +88,9 @@ sees it now, so the game stays in place as you turn and walk. A moving game obje
 show a strip with no picture at the screen's edge until the next picture comes. Where you step aside and see what an object hid,
 the picture has nothing, and the object's edge stretches across that gap until the next picture.
 
-The game's window sits behind Minecraft's, at its place and size, and Minecraft keeps the focus. The game plays its sound as it
+The game's window sits behind Minecraft's, at its place and size, and Minecraft keeps the focus. Nobody sees that window, so
+the game draws without vsync, up to 240 frames a second unless the project sets its own Max FPS, and each camera Minecraft
+sends is drawn without waiting for the screen's refresh. The game plays its sound as it
 would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
 Minecraft is paused. The game does not show its 2D nodes or its UI yet, and it does not take your keys and mouse yet.
 
@@ -438,7 +440,7 @@ back the games' VIEWs, turns 20 degrees left and steps a block east. Moved to th
 `view_held.png` and `view_moved.png`. The marker's right edge is left out: it borders the east face the step shows, which the held
 picture never saw. The sample's
 sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
-run takes `view_*.png` from four views and logs the pictures a second. With `-Pgdinmc.renderer=forward_plus` it measures at
+run takes `view_*.png` from four views and logs the pictures a second and how long a picture takes from its camera to its upload. With `-Pgdinmc.renderer=forward_plus` it measures at
 1920x1080 too. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.

@@ -150,6 +150,11 @@ public final class GameViewRenderer {
     }
 
     /** How many VIEWs went to the game in {@code slot} after the one its shown picture answers, for the client test run. */
+    /** The time from each shown picture's VIEW to its upload, added up over {@link #picturesShown}. */
+    static long delayNanos(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].delayNanos;
+    }
+
     static int viewsBehind(int slot) {
         ShownGame game = GAMES[slot];
         return game == null || game.shown == null ? -1 : game.nextView - 1 - game.shown.view();
@@ -294,6 +299,10 @@ public final class GameViewRenderer {
         private @Nullable EditorTexture depth;
         private @Nullable ViewFrameHead shown;
         private long picturesShown;
+        /** When each VIEW in {@link #sent} went out, by {@link System#nanoTime()}. */
+        private final long[] sentNanos = new long[SENT_POSES];
+        /** The time from each shown picture's VIEW to its upload, added up. */
+        private long delayNanos;
 
         private ShownGame(GameLink.Game game, Placement placement) {
             this.game = game;
@@ -338,6 +347,7 @@ public final class GameViewRenderer {
             pose.tanHalfFovY = current.tanHalfFovY * height / target.height;
             // Godot keeps the field of view on the height and widens it by the picture's aspect.
             pose.tanHalfFovX = pose.tanHalfFovY * width / height;
+            sentNanos[Math.floorMod(nextView, SENT_POSES)] = System.nanoTime();
             view.send(Messages.encodeView(nextView, width, height, pose.origin, pose.basis, pose.tanHalfFovY, pose.near, pose.far));
             nextView++;
         }
@@ -355,6 +365,7 @@ public final class GameViewRenderer {
                 shownPose.copy(sent[Math.floorMod(head.view(), SENT_POSES)]);
                 shown = head;
                 picturesShown++;
+                delayNanos += System.nanoTime() - sentNanos[Math.floorMod(head.view(), SENT_POSES)];
             });
         }
 

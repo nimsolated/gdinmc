@@ -189,6 +189,8 @@ public final class ScreenshotDirector {
     private static long picturesBefore;
     private static long framesDrawn;
     private static long framesBefore;
+    /** {@link GameViewRenderer#delayNanos} when the measuring began. */
+    private static long delayBefore;
     private static boolean measuredLarge;
 
     private ScreenshotDirector() {
@@ -482,14 +484,18 @@ public final class ScreenshotDirector {
                 if (ticksInPhase == TICKS_BEFORE_MEASURING) {
                     picturesBefore = GameViewRenderer.picturesShown(0);
                     framesBefore = framesDrawn;
+                    delayBefore = GameViewRenderer.delayNanos(0);
                 } else if (ticksInPhase == TICKS_BEFORE_MEASURING + TICKS_TO_MEASURE) {
                     var target = minecraft.getMainRenderTarget();
                     String renderer = System.getProperty("gdinmc.testRenderer", "");
                     double seconds = TICKS_TO_MEASURE / 20.0;
-                    LOGGER.info("[screenshots] At {}x{} on {}: {} pictures a second, {} frames a second, the shown picture {} VIEWs behind",
+                    long pictures = GameViewRenderer.picturesShown(0) - picturesBefore;
+                    LOGGER.info("[screenshots] At {}x{} on {}: {} pictures a second, {} frames a second, the shown picture {} VIEWs behind, {} ms"
+                                    + " from a VIEW to its picture's upload",
                             target.width, target.height, renderer.isEmpty() ? "the project's renderer" : renderer,
-                            String.format(Locale.ROOT, "%.1f", (GameViewRenderer.picturesShown(0) - picturesBefore) / seconds),
-                            String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds), GameViewRenderer.viewsBehind(0));
+                            String.format(Locale.ROOT, "%.1f", pictures / seconds),
+                            String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds), GameViewRenderer.viewsBehind(0),
+                            String.format(Locale.ROOT, "%.1f", (GameViewRenderer.delayNanos(0) - delayBefore) / 1e6 / Math.max(1, pictures)));
                     if (!measuredLarge && !renderer.isEmpty()) {
                         // Only a local run picks a renderer, and only there is 1080p worth its time.
                         measuredLarge = true;
