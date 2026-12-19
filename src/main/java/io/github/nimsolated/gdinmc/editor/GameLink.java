@@ -4,7 +4,7 @@ import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
-import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
@@ -271,8 +271,6 @@ public final class GameLink implements AutoCloseable {
                 byte type = header.get(Messages.LENGTH_BYTES);
                 if (type == GameMessages.TRANSFORMS) {
                     started.inbox.addTransforms(payload);
-                } else if (type == GameMessages.POINTS) {
-                    started.inbox.addPoints(payload);
                 } else if (type == GameMessages.BLOCK_REGIONS) {
                     started.regions.add(payload);
                 } else if (type == GameMessages.QUERY) {
@@ -369,7 +367,7 @@ public final class GameLink implements AutoCloseable {
         private final int id;
         /** Set once by the acceptor when the game's view link joins. */
         private volatile @Nullable View view;
-        private final GameObjects.Inbox inbox = new GameObjects.Inbox();
+        private final GameBodies.Inbox inbox = new GameBodies.Inbox();
         private final BlockCells.Regions regions = new BlockCells.Regions();
         private final Queries queries = new Queries();
         /** What {@link #send} queued since the writer last took it, in order. It and the writer's buffer swap, so neither is made anew. */
@@ -396,7 +394,7 @@ public final class GameLink implements AutoCloseable {
         }
 
         /** What the game sends to draw, for the render thread. */
-        public GameObjects.Inbox inbox() {
+        public GameBodies.Inbox inbox() {
             return inbox;
         }
 

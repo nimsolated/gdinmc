@@ -162,7 +162,7 @@ With Godot's Run Instances above 1 (Debug, Customize Run Instances), up to 4 ins
 multiplayer game. Godot does not number its instances, so they take their places in the order they connect. The first starts where
 a single game would, and each next one starts 16 blocks further to your right, facing the same way. Each instance gets its own
 blocks and its own body of yours, and you collide with the bodies of every instance. Instances past the fourth quit. When one
-instance stops or crashes, its objects go and the others go on. The Play ends with its last instance, and Stop (`F8`), leaving the
+instance stops or crashes, its picture and bodies go and the others go on. The Play ends with its last instance, and Stop (`F8`), leaving the
 world or changing dimension ends them all.
 
 While a game runs, the Bridge adds an autoload, `GDinMCGame`, to `project.godot`, and it removes the autoload when the game
@@ -426,8 +426,8 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample scene's 76 Game Objects in each. In each
-game the sample's `Origin` marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
+instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
+shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Then it hides the GUI and checks the
 games' own pictures. The sample's `ShaderBox` must show its shader's green. The `TiltedBox`'s left face, which no light of the
 sample reaches, must be lit as plain Godot lights a world with no Environment: black on Compatibility, in the clear colour's
@@ -440,7 +440,7 @@ picture never saw. The sample's
 sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
 run takes `view_*.png` from four views and logs the pictures a second. With `-Pgdinmc.renderer=forward_plus` it measures at
 1920x1080 too. Then `G` brings Focus back, and `F8`
-stops both games and leaves no object, buffer or texture behind, and `project.godot` holds no game autoload afterwards. Last,
+stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 5 and of the work merged between them are in the file's git history and come back when that
@@ -455,7 +455,7 @@ Watching's state on the integrated server through `J`, `H`, the swing and Focus,
 as a JPEG within 32 KB, a second player's panel dark, behind a block and with the picture, bad pictures refused, and every Watching
 payload through its codec. After them: the half-size picture at rest, the Focus frame on a second player's panel, hiding other
 players' monitors, the allow list, the Watching sign in the HUD and in Focus, the server's lowered picture limits, and the picture's
-tiles on a second player's panel. Milestone 4's: pictures of every kind of Game Object from four views, the window's centre on
+tiles on a second player's panel. Milestone 4's, which checked Minecraft's own drawing of the game until milestone 6 removed it: pictures of every kind of Game Object from four views, the window's centre on
 a sphere, a hidden box, a half-transparent box, a sprite and a box with a ShaderMaterial, Minecraft's pause holding the game
 still, `F5` in Focus restarting the game, and leaving the world stopping it. After them: the Spinner's turns drawn between its
 transforms, and each run instance's Spinner where its placement puts it. Milestone 5's and the fixes after it: the Minecraft classes

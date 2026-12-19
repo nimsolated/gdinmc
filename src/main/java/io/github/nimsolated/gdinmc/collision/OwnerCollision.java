@@ -3,7 +3,7 @@ package io.github.nimsolated.gdinmc.collision;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.BodyShape;
-import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import java.util.Arrays;
 
 /**
@@ -63,16 +63,16 @@ public final class OwnerCollision {
     private final double[] contact = new double[4];
 
     /** Takes the bodies and their transforms as they are this tick. Call it once a tick, after the Owner moved. */
-    public void update(GameObjects objects) {
-        if (solids.length < objects.capacity()) {
-            solids = Arrays.copyOf(solids, objects.capacity());
-            active = new int[objects.capacity()];
+    public void update(GameBodies bodies) {
+        if (solids.length < bodies.capacity()) {
+            solids = Arrays.copyOf(solids, bodies.capacity());
+            active = new int[bodies.capacity()];
         }
         carryDue = true;
         Arrays.fill(lead, 0);
         activeCount = 0;
         for (int id = 0; id < solids.length; id++) {
-            Body body = objects.body(id);
+            Body body = bodies.body(id);
             if (body == null || (body.mask() & OWNER_LAYER) == 0) {
                 solids[id] = null;
                 continue;
@@ -82,7 +82,7 @@ public final class OwnerCollision {
                 solid = new Solid(body);
                 solids[id] = solid;
             }
-            if (!objects.placed(id)) {
+            if (!bodies.placed(id)) {
                 continue;
             }
             if (solid.placed) {
@@ -90,7 +90,7 @@ public final class OwnerCollision {
                 solid.moved = true;
             }
             for (int i = 0; i < 12; i++) {
-                solid.current[i] = objects.transform(id, i);
+                solid.current[i] = bodies.transform(id, i);
             }
             solid.placed = true;
             solid.place(point);

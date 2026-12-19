@@ -17,21 +17,15 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 6;
+    public static final int GAME_PROTOCOL_VERSION = 7;
 
     // Game to mod.
     public static final byte HELLO = 1;
-    public static final byte MESH = 2;
-    public static final byte TEXTURE = 3;
-    public static final byte MATERIAL = 4;
-    public static final byte OBJECT = 5;
-    public static final byte SPRITE = 6;
-    public static final byte INSTANCES = 7;
+    // 2 to 7 and 12 carried what the mod drew of the game before Godot drew it, and stay reserved.
     public static final byte FREE = 8;
     public static final byte TRANSFORMS = 9;
     public static final byte BLOCK_REGIONS = 10;
     public static final byte BODY = 11;
-    public static final byte POINTS = 12;
     public static final byte QUERY = 13;
     /** The first message of a game's second connection, its view link, which carries its pictures. */
     public static final byte VIEW_HELLO = 14;
@@ -140,44 +134,13 @@ public final class GameMessages {
     public static final int NO_BLOCK = -1;
     private static final int OWNER_BYTES = 1 + 9 * Float.BYTES;
 
-    /** Bounds what one message can make the mod allocate. A 2048 x 2048 texture is 16 MiB. */
+    /** Bounds what one message can make the mod allocate. A BODY with a large concave shape is the largest. */
     public static final int MAX_MESSAGE_BYTES = 1 << 26;
     /** Ids index plain arrays, so this bounds those arrays. Each kind has its own ids. */
     public static final int MAX_ID = 1 << 20;
-    public static final int MAX_TEXTURE_SIDE = 2048;
-    /** Godot's RenderingServer limit. */
-    public static final int MAX_SURFACES = 256;
 
-    // FREE kinds.
-    public static final int FREE_MESH = 1;
-    public static final int FREE_TEXTURE = 2;
-    public static final int FREE_MATERIAL = 3;
+    /** FREE's only kind left: a body. Kinds 1 to 3 freed meshes, textures and materials, and stay reserved. */
     public static final int FREE_OBJECT = 4;
-
-    // MATERIAL transparency.
-    public static final int OPAQUE = 0;
-    public static final int CUTOUT = 1;
-    public static final int BLEND = 2;
-
-    // MATERIAL cull, Godot's CullMode numbers.
-    public static final int CULL_BACK = 0;
-    public static final int CULL_FRONT = 1;
-    public static final int CULL_NONE = 2;
-
-    // MATERIAL flags.
-    public static final int NEAREST = 1;
-    public static final int REPEAT = 2;
-    public static final int VERTEX_COLOUR = 4;
-    public static final int UNSHADED = 8;
-
-    // SPRITE billboard modes, Godot's BillboardMode numbers.
-    public static final int BILLBOARD_DISABLED = 0;
-    public static final int BILLBOARD_ENABLED = 1;
-    public static final int BILLBOARD_FIXED_Y = 2;
-
-    // INSTANCES flags: what follows each transform in Godot's MultiMesh buffer.
-    public static final int INSTANCE_COLOURS = 1;
-    public static final int INSTANCE_CUSTOM_DATA = 2;
 
     /** A transform is basis.x, basis.y, basis.z and origin, columns first. */
     public static final int TRANSFORM_FLOATS = 12;
@@ -196,8 +159,6 @@ public final class GameMessages {
     /** A shape's type, transform and value count. */
     private static final int SHAPE_HEADER_BYTES = 1 + TRANSFORM_FLOATS * Float.BYTES + 4;
     private static final int TRANSFORM_ENTRY_BYTES = 4 + TRANSFORM_FLOATS * Float.BYTES;
-    private static final int MATERIAL_BYTES = 4 + 16 + 4 + 1 + 4 + 1 + 1 + 16;
-    private static final int SPRITE_BYTES = 4 + 4 + 1 + 16 + 16 + 1;
 
     /** The game proves with the session token that GDinMC's editor started it. */
     public record Hello(int protocolVersion, String token) {
@@ -210,51 +171,8 @@ public final class GameMessages {
     public record ViewHello(String token, int game, long window, long process) {
     }
 
-    /** A message the reader queues for the render thread. TRANSFORMS and POINTS are not: they go straight into a batch. */
-    public sealed interface Message permits Mesh, Texture, Material, GameObject, Sprite, Instances, Free, Body {
-    }
-
-    /** One triangle surface: x, y, z per vertex for positions and normals, u, v for UVs, r, g, b, a bytes or none for colours. */
-    public record Surface(float[] positions, float[] normals, float[] uvs, byte @Nullable [] colours, int[] indices) {
-        public int vertexCount() {
-            return positions.length / 3;
-        }
-    }
-
-    /** A surface the game could not send as triangles has no vertices, so the material ids stay aligned with the surfaces. */
-    public record Mesh(int id, Surface[] surfaces) implements Message {
-    }
-
-    /** RGBA8, row 0 the top row. */
-    public record Texture(int id, int width, int height, byte[] rgba) implements Message {
-    }
-
-    /**
-     * Albedo is r, g, b, a; uv is scale x, y then offset x, y; texture is -1 for none. Flags are {@link #NEAREST}, {@link #REPEAT},
-     * {@link #VERTEX_COLOUR} and {@link #UNSHADED}.
-     */
-    public record Material(int id, float[] albedo, int texture, int transparency, float alphaThreshold, int cull, int flags,
-            float[] uv) implements Message {
-    }
-
-    /** An object's whole draw state. Mesh and each material are -1 for none: no mesh draws nothing, no material the default. */
-    public record GameObject(int id, int mesh, boolean visible, int[] materials) implements Message {
-    }
-
-    /**
-     * A sprite object's frame. Texture is -1 for none, which draws nothing. Axis is Godot's Vector3.Axis the quad faces along. Rect
-     * is the quad's x, y, width and height on that axis's plane in the sprite's own space, as Godot's SpriteBase3D lays it out; uv
-     * puts the frame on the quad as {@link Material#uv()} does, the quad's UVs running from (0, 1) at its first corner to (1, 0).
-     * Billboard is {@link #BILLBOARD_DISABLED}, {@link #BILLBOARD_ENABLED} or {@link #BILLBOARD_FIXED_Y}.
-     */
-    public record Sprite(int id, int texture, int axis, float[] rect, float[] uv, int billboard) implements Message {
-    }
-
-    /** A MultiMesh object's instances: {@link #TRANSFORM_FLOATS} each in the same order, and r, g, b, a each or none. */
-    public record Instances(int id, float[] transforms, float @Nullable [] colours) implements Message {
-        public int count() {
-            return transforms.length / TRANSFORM_FLOATS;
-        }
+    /** A message the reader queues for the client tick. TRANSFORMS are not: they go straight into a batch. */
+    public sealed interface Message permits Free, Body {
     }
 
     public record Free(int kind, int id) implements Message {
@@ -265,7 +183,7 @@ public final class GameMessages {
     }
 
     /**
-     * A collision object's whole shape set, sent again when it changes. Its transform rides in TRANSFORMS as an object's does. The
+     * A collision object's whole shape set, sent again when it changes. Its transform rides in TRANSFORMS. The
      * mask is its collision mask; flags are {@link #MOVING_RIGID_BODY}.
      */
     public record Body(int id, int mask, int flags, BodyShape[] shapes) implements Message {
@@ -329,12 +247,6 @@ public final class GameMessages {
     public static Message decode(byte type, ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
         Message message = switch (type) {
-            case MESH -> decodeMesh(payload);
-            case TEXTURE -> decodeTexture(payload);
-            case MATERIAL -> decodeMaterial(payload);
-            case OBJECT -> decodeObject(payload);
-            case SPRITE -> decodeSprite(payload);
-            case INSTANCES -> decodeInstances(payload);
             case FREE -> decodeFree(payload);
             case BODY -> decodeBody(payload);
             case HELLO -> throw new ProtocolException("The game sent a second HELLO");
@@ -368,32 +280,6 @@ public final class GameMessages {
             for (int i = 0; i < TRANSFORM_FLOATS; i++) {
                 values[value + i] = payload.getFloat();
             }
-        }
-    }
-
-    /**
-     * Reads a POINTS payload's object id, leaving the payload at its count for {@link #pointCount}. A POINTS holds where each vertex
-     * of the object's mesh's first surface is, in the game's space, in the surface's vertex order.
-     */
-    public static int pointsObject(ByteBuffer payload) throws ProtocolException {
-        payload.order(ByteOrder.LITTLE_ENDIAN);
-        need(payload, 8, "POINTS");
-        return id(payload, "object");
-    }
-
-    /** Checks the rest of a POINTS payload and returns its point count, leaving the payload at the first point. */
-    public static int pointCount(ByteBuffer payload) throws ProtocolException {
-        long count = Integer.toUnsignedLong(payload.getInt());
-        if (count * 3 * Float.BYTES != payload.remaining()) {
-            throw new ProtocolException("The game's POINTS count does not match its bytes");
-        }
-        return (int) count;
-    }
-
-    /** Reads the points after {@link #pointCount} into {@code xyz}, x, y, z each, allocating nothing. */
-    public static void decodePoints(ByteBuffer payload, int count, float[] xyz) {
-        for (int i = 0; i < count * 3; i++) {
-            xyz[i] = payload.getFloat();
         }
     }
 
@@ -600,154 +486,12 @@ public final class GameMessages {
         return appendAnswer(into, request, QUERY_SAVED_DATA, NO_VALUES, 0);
     }
 
-    private static Mesh decodeMesh(ByteBuffer payload) throws ProtocolException {
-        need(payload, 8, "MESH");
-        int id = id(payload, "mesh");
-        long surfaceCount = Integer.toUnsignedLong(payload.getInt());
-        // Each surface has at least its 9 header bytes.
-        need(payload, surfaceCount * 9, "MESH");
-        Surface[] surfaces = new Surface[(int) surfaceCount];
-        for (int s = 0; s < surfaces.length; s++) {
-            need(payload, 9, "MESH");
-            long vertices = Integer.toUnsignedLong(payload.getInt());
-            long indexCount = Integer.toUnsignedLong(payload.getInt());
-            boolean coloured = (payload.get() & 1) != 0;
-            need(payload, vertices * (coloured ? 36 : 32) + indexCount * 4, "MESH");
-            if (indexCount % 3 != 0) {
-                throw new ProtocolException("The game's mesh %d has %d indices, not whole triangles".formatted(id, indexCount));
-            }
-            float[] positions = floats(payload, (int) vertices * 3);
-            float[] normals = floats(payload, (int) vertices * 3);
-            float[] uvs = floats(payload, (int) vertices * 2);
-            byte[] colours = null;
-            if (coloured) {
-                colours = new byte[(int) vertices * 4];
-                payload.get(colours);
-            }
-            int[] indices = new int[(int) indexCount];
-            payload.asIntBuffer().get(indices);
-            payload.position(payload.position() + indices.length * Integer.BYTES);
-            for (int index : indices) {
-                // A bad index would make the GPU read outside the buffer.
-                if (Integer.toUnsignedLong(index) >= vertices) {
-                    throw new ProtocolException("The game's mesh %d has an index past its %d vertices".formatted(id, vertices));
-                }
-            }
-            surfaces[s] = new Surface(positions, normals, uvs, colours, indices);
-        }
-        return new Mesh(id, surfaces);
-    }
-
-    private static Texture decodeTexture(ByteBuffer payload) throws ProtocolException {
-        need(payload, 8, "TEXTURE");
-        int id = id(payload, "texture");
-        int width = Short.toUnsignedInt(payload.getShort());
-        int height = Short.toUnsignedInt(payload.getShort());
-        if (width < 1 || width > MAX_TEXTURE_SIDE || height < 1 || height > MAX_TEXTURE_SIDE) {
-            throw new ProtocolException("The game's texture %d is %d by %d, past 1 to %d a side".formatted(id, width, height,
-                    MAX_TEXTURE_SIDE));
-        }
-        if (payload.remaining() != width * height * 4) {
-            throw new ProtocolException("The game's texture %d has %d bytes for %d by %d".formatted(id, payload.remaining(), width,
-                    height));
-        }
-        byte[] rgba = new byte[width * height * 4];
-        payload.get(rgba);
-        return new Texture(id, width, height, rgba);
-    }
-
-    private static Material decodeMaterial(ByteBuffer payload) throws ProtocolException {
-        if (payload.remaining() != MATERIAL_BYTES) {
-            throw new ProtocolException("The game's MATERIAL is %d bytes, not %d".formatted(payload.remaining(), MATERIAL_BYTES));
-        }
-        int id = id(payload, "material");
-        float[] albedo = floats(payload, 4);
-        int texture = reference(payload, "texture");
-        int transparency = Byte.toUnsignedInt(payload.get());
-        float alphaThreshold = payload.getFloat();
-        int cull = Byte.toUnsignedInt(payload.get());
-        int flags = Byte.toUnsignedInt(payload.get());
-        if (transparency > BLEND || cull > CULL_NONE) {
-            throw new ProtocolException("The game's material %d has transparency %d and cull %d".formatted(id, transparency, cull));
-        }
-        return new Material(id, albedo, texture, transparency, alphaThreshold, cull, flags, floats(payload, 4));
-    }
-
-    private static GameObject decodeObject(ByteBuffer payload) throws ProtocolException {
-        need(payload, 11, "OBJECT");
-        int id = id(payload, "object");
-        int mesh = reference(payload, "mesh");
-        boolean visible = payload.get() != 0;
-        int surfaceCount = Short.toUnsignedInt(payload.getShort());
-        if (surfaceCount > MAX_SURFACES) {
-            throw new ProtocolException("The game's object %d has %d surfaces, past %d".formatted(id, surfaceCount, MAX_SURFACES));
-        }
-        if (payload.remaining() != surfaceCount * 4) {
-            throw new ProtocolException("The game's OBJECT surface count does not match its bytes");
-        }
-        int[] materials = new int[surfaceCount];
-        for (int s = 0; s < surfaceCount; s++) {
-            materials[s] = reference(payload, "material");
-        }
-        return new GameObject(id, mesh, visible, materials);
-    }
-
-    private static Sprite decodeSprite(ByteBuffer payload) throws ProtocolException {
-        if (payload.remaining() != SPRITE_BYTES) {
-            throw new ProtocolException("The game's SPRITE is %d bytes, not %d".formatted(payload.remaining(), SPRITE_BYTES));
-        }
-        int id = id(payload, "object");
-        int texture = reference(payload, "texture");
-        int axis = Byte.toUnsignedInt(payload.get());
-        if (axis > 2) {
-            throw new ProtocolException("The game's sprite %d faces along axis %d".formatted(id, axis));
-        }
-        float[] rect = floats(payload, 4);
-        float[] uv = floats(payload, 4);
-        int billboard = Byte.toUnsignedInt(payload.get());
-        if (billboard > BILLBOARD_FIXED_Y) {
-            throw new ProtocolException("The game's sprite %d has billboard mode %d".formatted(id, billboard));
-        }
-        return new Sprite(id, texture, axis, rect, uv, billboard);
-    }
-
-    private static Instances decodeInstances(ByteBuffer payload) throws ProtocolException {
-        need(payload, 9, "INSTANCES");
-        int id = id(payload, "object");
-        long count = Integer.toUnsignedLong(payload.getInt());
-        int flags = Byte.toUnsignedInt(payload.get());
-        if (flags > (INSTANCE_COLOURS | INSTANCE_CUSTOM_DATA)) {
-            throw new ProtocolException("The game's instances of object %d have flags %d".formatted(id, flags));
-        }
-        boolean coloured = (flags & INSTANCE_COLOURS) != 0;
-        int skipped = (flags & INSTANCE_CUSTOM_DATA) != 0 ? 4 * Float.BYTES : 0;
-        if (count * (TRANSFORM_FLOATS * Float.BYTES + (coloured ? 4 * Float.BYTES : 0) + skipped) != payload.remaining()) {
-            throw new ProtocolException("The game's INSTANCES count does not match its bytes");
-        }
-        float[] transforms = new float[(int) count * TRANSFORM_FLOATS];
-        float[] colours = coloured ? new float[(int) count * 4] : null;
-        for (int instance = 0; instance < count; instance++) {
-            // Godot's MultiMesh buffer holds a transform a row at a time: basis.x.x, basis.y.x, basis.z.x, origin.x, then y, then z.
-            for (int row = 0; row < 3; row++) {
-                for (int column = 0; column < 4; column++) {
-                    transforms[instance * TRANSFORM_FLOATS + column * 3 + row] = payload.getFloat();
-                }
-            }
-            for (int c = 0; colours != null && c < 4; c++) {
-                colours[instance * 4 + c] = payload.getFloat();
-            }
-            // Custom data is only for shaders, which the mod does not run.
-            payload.position(payload.position() + skipped);
-        }
-        return new Instances(id, transforms, colours);
-    }
-
     private static Free decodeFree(ByteBuffer payload) throws ProtocolException {
         if (payload.remaining() != 5) {
             throw new ProtocolException("The game's FREE is %d bytes, not 5".formatted(payload.remaining()));
         }
         int kind = Byte.toUnsignedInt(payload.get());
-        if (kind < FREE_MESH || kind > FREE_OBJECT) {
+        if (kind != FREE_OBJECT) {
             throw new ProtocolException("The game freed kind %d".formatted(kind));
         }
         return new Free(kind, id(payload, "freed"));
@@ -804,14 +548,6 @@ public final class GameMessages {
     }
 
     /** An i32 id that may be -1 for none. */
-    private static int reference(ByteBuffer payload, String kind) throws ProtocolException {
-        int id = payload.getInt();
-        if (id < -1 || id >= MAX_ID) {
-            throw new ProtocolException("The game named %s id %d, past %d".formatted(kind, id, MAX_ID));
-        }
-        return id;
-    }
-
     private static float[] floats(ByteBuffer payload, int count) {
         float[] values = new float[count];
         payload.asFloatBuffer().get(values);
