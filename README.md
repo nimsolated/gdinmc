@@ -450,27 +450,11 @@ until the editor's picture arrives in Focus at the window's size. Then `F5` in t
 instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. Then it hides the GUI and checks the
-games' own pictures. The sample's `ShaderBox` must show its shader's green. The `TiltedBox`'s left face, which no light of the
-sample reaches, must be lit as plain Godot lights a world with no Environment: black on Compatibility, in the clear colour's
-light on Forward+. The `Origin` marker must show in front of a block
-behind it, hide behind a block placed in front of it, show again once that block is gone, and hide behind a pig. Then the run holds
-back the games' VIEWs, turns 20 degrees left and steps a block east. Moved to the new camera, the held picture must put the
-`Origin` marker's left, top and bottom edge within 2 pixels of where the game draws them from there, and the run saves both as
-`view_held.png` and `view_moved.png`. The marker's right edge is left out: it borders the east face the step shows, which the held
-picture never saw. The sample's
-sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
-run takes `view_*.png` from four views and logs the pictures a second and how long a picture takes from its camera to its upload. With `-Pgdinmc.renderer=forward_plus` it measures at
-1920x1080 too. Then the run steps 48 blocks back and turns away from the games: for 20 frames game 0 must be asked for no
-picture and show none. Turned back to the games, game 0 must ask for less than a quarter of the full picture, and the run saves
-`view_far.png`. Back where it started, with the HUD shown, the sample's `HudLabel` must show its orange at its place on the screen
-while the sky shows round it, and the run saves `view_hud.png`. Then `K` hands the keys to the games: `R` must raise the
-sample's key marker and a click on its `RaiseButton` its click marker, both a block, in both games, and the Release Key must give
-the keys back. Then `G` brings Focus back, and `F8`
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 5 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 6 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
@@ -487,7 +471,11 @@ a sphere, a hidden box, a half-transparent box, a sprite and a box with a Shader
 still, `F5` in Focus restarting the game, and leaving the world stopping it. After them: the Spinner's turns drawn between its
 transforms, and each run instance's Spinner where its placement puts it. Milestone 5's and the fixes after it: the Minecraft classes
 in a fresh project, the world's time, weather, biome, light and blocks, the entities' handles and bodies, the items, the
-server's values and saved data, and the games' objects falling where the client dropped chunks. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+server's values and saved data, and the games' objects falling where the client dropped chunks. Milestone 6's: the games' own
+pictures in the world, with a ShaderMaterial's green, the light on a face no light reaches, and the game's depth against a block and
+a pig; a held picture moved to a new camera within 2 pixels; a tone heard louder on the right, then on the left; the pictures a
+second and their delay; from 48 blocks back no picture asked for while looking away and less than a quarter of the screen while
+facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
 runs the editor on Forward+ instead.

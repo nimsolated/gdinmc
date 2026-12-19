@@ -70,16 +70,6 @@ public final class GameScreen {
         return null;
     }
 
-    /** Whether the 2D of the game in {@code slot} shows over the screen, for the client test run. */
-    static boolean showsOnScreen(int slot) {
-        return GAMES[slot] != null && GAMES[slot].shows(Messages.CANVAS_SCREEN);
-    }
-
-    /** Pictures of the 2D of the game in {@code slot} uploaded so far, for the client test run. */
-    static long picturesShown(int slot) {
-        return GAMES[slot] == null ? 0 : GAMES[slot].uploaded;
-    }
-
     /** Before the world, so the Editor Monitor's panel finds this frame's picture too. */
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Pre event) {
@@ -144,7 +134,6 @@ public final class GameScreen {
         /** FRAME_CREDITs sent: the game answers each with one picture, and holds it while it has no 2D to show. */
         private long creditsSent;
         private long lastCreditNanos;
-        private long uploaded;
         /** The number, counted from 1, of the picture uploaded last, or a lower one, as it may have been newer than counted. */
         private long uploadedNumber;
         private int place = Messages.CANVAS_NONE;
@@ -188,7 +177,6 @@ public final class GameScreen {
                     texture = new EditorTexture();
                 }
                 texture.upload(pixels, size.width(), size.height());
-                uploaded++;
             })) {
                 uploadedNumber = counted;
             }
