@@ -1,9 +1,11 @@
 {
   "key.categories.gdinmc": "GDinMC",
+  "key.gdinmc.control_game": "Control the game",
   "key.gdinmc.open_editor": "Open the Godot editor",
   "key.gdinmc.release_editor": "Leave the Godot editor",
   "key.gdinmc.toggle_monitor": "Show or hide the Editor Monitor",
   "key.gdinmc.toggle_watching": "Watch Other Player's Editor Monitor",
+  "gdinmc.control.title": "Godot game",
   "gdinmc.focus.title": "Godot editor",
   "gdinmc.editor.starting": "Starting Godot...",
   "gdinmc.editor.ended": "The editor connection ended: %s",

@@ -7,6 +7,7 @@ extends Node
 ## 3D, and the mod keeps it behind Minecraft's window. A VIEW_BOUNDS tells the mod what the world draws, so a VIEW asks only for
 ## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
 ## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
+## While the player controls the game, their keys and mouse come in on the view link, as they reach the editor in Focus.
 
 signal connection_lost
 
@@ -14,6 +15,7 @@ const BridgeConnection := preload("../bridge_connection.gd")
 const BridgeProtocol := preload("../bridge_protocol.gd")
 const FrameCapture := preload("../frame_capture.gd")
 const GameProtocol := preload("game_protocol.gd")
+const InputInjector := preload("../input_injector.gd")
 const WindowFollower := preload("../window_follower.gd")
 const WORLD_DEPTH_SHADER := preload("world_depth.gdshader")
 ## The render layer only the depth quad is on, so the picture's camera never draws it.
@@ -58,6 +60,11 @@ var _canvas_capture: FrameCapture
 var _canvas_place := -1
 ## FRAME_CREDITs that came while the mod had no 2D to show, kept for when it has.
 var _held_credits := 0
+var _input_injector := InputInjector.new()
+## What the mod last heard about the game's mouse capture. Before the first MOUSE_MODE it takes the mouse as free.
+var _reported_capture := false
+## The pointer shape the mod last heard of. Before the first CURSOR_SHAPE it takes the arrow.
+var _reported_shape := DisplayServer.CURSOR_ARROW
 
 
 ## [param game] is the id this game's WELCOME gave.
@@ -69,7 +76,7 @@ func start(port: int, token: String, game: int) -> Error:
 	_canvas_capture = FrameCapture.new(get_tree().root, _link)
 	_canvas_capture.start()
 	_link.message_received.connect(_on_message)
-	_link.connection_lost.connect(connection_lost.emit)
+	_link.connection_lost.connect(_on_connection_lost)
 	# process_frame comes while Minecraft's pause suspends the tree, so the picture follows the camera then too.
 	get_tree().process_frame.connect(_on_process_frame)
 	RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
@@ -133,6 +140,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	# The mod can no longer finish a drag once the link closes.
+	_input_injector.release_buttons()
 	if _canvas_capture:
 		_canvas_capture.stop()
 	_link.close()
@@ -149,10 +158,31 @@ func _on_message(message: Dictionary) -> void:
 				_held_credits += 1
 		BridgeProtocol.MessageType.WINDOW_RECT:
 			WindowFollower.apply(get_window(), message[&"rect"])
+		BridgeProtocol.MessageType.KEY:
+			_input_injector.key(message)
+		BridgeProtocol.MessageType.MOUSE_BUTTON:
+			_input_injector.mouse_button(message)
+		BridgeProtocol.MessageType.MOUSE_MOTION:
+			_input_injector.mouse_motion(message, _mouse_captured())
+		BridgeProtocol.MessageType.MOUSE_RELATIVE:
+			_input_injector.mouse_relative(message, _mouse_captured())
+
+
+func _on_connection_lost() -> void:
+	_input_injector.release_buttons()
+	connection_lost.emit()
 
 
 func _on_process_frame() -> void:
 	_link.poll()
+	var captured := _mouse_captured()
+	if captured != _reported_capture:
+		_reported_capture = captured
+		_link.send(BridgeProtocol.encode_mouse_mode(captured))
+	var shape := DisplayServer.cursor_get_shape()
+	if shape != _reported_shape:
+		_reported_shape = shape
+		_link.send(BridgeProtocol.encode_cursor_shape(shape))
 	if _canvas_capture:
 		_canvas_capture.flush_reads()
 	# Held credits go out a frame after the place left NONE: given at once, they would capture the frame drawn before, which
@@ -254,6 +284,10 @@ func _place_canvas(place: int) -> void:
 	# Over the screen Minecraft's world shows through where the 2D draws nothing. A 2D scene keeps its clear colour, as in
 	# its own window.
 	get_tree().root.transparent_bg = place != BridgeProtocol.CanvasPlace.PANEL
+
+
+func _mouse_captured() -> bool:
+	return DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
 
 
 func _on_node_added(node: Node) -> void:

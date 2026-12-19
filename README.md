@@ -99,7 +99,13 @@ The game's window sits behind Minecraft's, at its place and size, and Minecraft 
 the game draws without vsync, up to 240 frames a second unless the project sets its own Max FPS, and each camera Minecraft
 sends is drawn without waiting for the screen's refresh. The game plays its sound as it
 would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
-Minecraft is paused. The game does not take your keys and mouse yet.
+Minecraft is paused.
+
+Press `K` while a game plays to control it (`[P]` key and name, "Control the game" in Controls). Every key, click, pointer move
+and wheel turn then goes to the game, as Focus gives them to the editor, while the world keeps running. The pointer falls on the
+game's window where its 2D shows: anywhere on the screen for a 3D scene, on the Editor Monitor's panel for a 2D one. When the game
+captures the mouse, as a first-person game does, Minecraft hides its pointer and sends how far the mouse moves. With more than one
+run instance, every game takes the same input. The Release Key, Right Ctrl by default, gives the keys back to Minecraft.
 
 The game's 2D nodes and UI show too, as its own window would draw them. While the scene's root is 3D, they lie over your screen,
 over Minecraft's HUD, clear where the world shows through, and `F1` hides them with the HUD. While the root is a Node2D or a
@@ -458,7 +464,9 @@ run takes `view_*.png` from four views and logs the pictures a second and how lo
 1920x1080 too. Then the run steps 48 blocks back and turns away from the games: for 20 frames game 0 must be asked for no
 picture and show none. Turned back to the games, game 0 must ask for less than a quarter of the full picture, and the run saves
 `view_far.png`. Back where it started, with the HUD shown, the sample's `HudLabel` must show its orange at its place on the screen
-while the sky shows round it, and the run saves `view_hud.png`. Then `G` brings Focus back, and `F8`
+while the sky shows round it, and the run saves `view_hud.png`. Then `K` hands the keys to the games: `R` must raise the
+sample's key marker and a click on its `RaiseButton` its click marker, both a block, in both games, and the Release Key must give
+the keys back. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

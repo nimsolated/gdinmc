@@ -1,10 +1,12 @@
 extends GdUnitTestSuite
 ## Each VIEW puts both of the view's cameras where Minecraft's camera stands, and the window leaves drawing and hearing 3D to them.
-## The VIEW_BOUNDS hold what the picture would draw. The window's 2D goes to Minecraft while some of it is visible.
+## The VIEW_BOUNDS hold what the picture would draw. The window's 2D goes to Minecraft while some of it is visible. The player's
+## keys reach the game, and the mod hears of a change of the mouse's capture once.
 
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const FrameCapture := preload("res://addons/gdinmc_bridge/frame_capture.gd")
 const GameView := preload("res://addons/gdinmc_bridge/game/game_view.gd")
+const InputInjector := preload("res://addons/gdinmc_bridge/input_injector.gd")
 
 var _root_disables_3d: bool
 var _root_hears_3d: bool
@@ -24,6 +26,10 @@ func after_test() -> void:
 	get_tree().root.audio_listener_enable_3d = _root_hears_3d
 	get_tree().root.transparent_bg = _root_transparent
 	get_tree().current_scene = _current_scene
+	# A failed key test must not leave R held for the suites after it.
+	if Input.is_physical_key_pressed(KEY_R):
+		Input.parse_input_event(InputInjector.key_event(_key(KEY_R, false)))
+		Input.flush_buffered_events()
 
 
 func test_a_view_places_both_cameras_and_the_window_leaves_3d_to_them() -> void:
@@ -197,6 +203,32 @@ func test_a_credit_held_while_no_2d_is_visible_goes_to_the_capture_a_frame_after
 	assert_int(view._canvas_capture._credits).is_equal(2)
 
 
+func test_a_key_from_the_mod_reaches_the_game_s_input() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._on_message(_key(KEY_R, true))
+	# Godot hands parsed events on at the frame's flush.
+	Input.flush_buffered_events()
+	assert_bool(Input.is_physical_key_pressed(KEY_R)).is_true()
+
+	view._on_message(_key(KEY_R, false))
+	Input.flush_buffered_events()
+	assert_bool(Input.is_physical_key_pressed(KEY_R)).is_false()
+
+
+func test_a_change_of_the_mouse_s_capture_is_sent_once() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._on_process_frame()
+	assert_array(_sent(view, BridgeProtocol.MessageType.MOUSE_MODE)).is_empty()
+
+	# As if the mod had heard of a capture that has ended since.
+	view._reported_capture = true
+	view._on_process_frame()
+	view._on_process_frame()
+	assert_array(_sent(view, BridgeProtocol.MessageType.MOUSE_MODE)).is_equal([BridgeProtocol.encode_mouse_mode(false)])
+
+
 ## [param scene] becomes a child of the root, as the tree's current scene must be.
 func _set_current_scene(scene: Node) -> void:
 	auto_free(scene)
@@ -214,3 +246,18 @@ func _box_at(parent: Node, place: Vector3) -> MeshInstance3D:
 
 func _bounds(kind: int, boxes: Array[AABB]) -> PackedByteArray:
 	return BridgeProtocol.encode_view_bounds(kind, boxes)
+
+
+## A KEY as the view link decodes it.
+func _key(key: Key, pressed: bool) -> Dictionary:
+	return {
+		&"type": BridgeProtocol.MessageType.KEY, &"keycode": key, &"label": key, &"unicode": 0,
+		&"location": KEY_LOCATION_UNSPECIFIED, &"pressed": pressed, &"echo": false, &"modifiers": 0,
+	}
+
+
+## The messages of [param type] the view queued on its link, which never connects in these tests.
+func _sent(view: GameView, type: int) -> Array[PackedByteArray]:
+	var sent: Array[PackedByteArray] = []
+	sent.assign(view._link._outgoing.filter(func(bytes: PackedByteArray) -> bool: return bytes[BridgeProtocol.LENGTH_BYTES] == type))
+	return sent

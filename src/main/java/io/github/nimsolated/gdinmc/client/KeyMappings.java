@@ -24,6 +24,9 @@ public final class KeyMappings {
     /** J is unbound in vanilla 1.21.1. */
     public static final KeyMapping TOGGLE_WATCHING = new KeyMapping("key.gdinmc.toggle_watching", KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, CATEGORY);
+    /** [P] Hands the keys and the pointer to the games that play. K is unbound in vanilla 1.21.1. */
+    public static final KeyMapping CONTROL_GAME = new KeyMapping("key.gdinmc.control_game", KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY);
     /** The Release Key. Right Ctrl is unbound in vanilla 1.21.1, and Godot's shortcuts use Ctrl from either side. */
     public static final KeyMapping RELEASE_EDITOR = new KeyMapping("key.gdinmc.release_editor", KeyConflictContext.GUI,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_CONTROL, CATEGORY);
@@ -45,6 +48,7 @@ public final class KeyMappings {
         event.register(OPEN_EDITOR);
         event.register(TOGGLE_MONITOR);
         event.register(TOGGLE_WATCHING);
+        event.register(CONTROL_GAME);
         event.register(RELEASE_EDITOR);
     }
 }
