@@ -18,6 +18,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
@@ -178,6 +179,25 @@ public final class GameViewRenderer {
     /** Whether the game in {@code slot} draws anything Minecraft's camera sees, so its picture shows. */
     static boolean drawing(int slot) {
         return GAMES[slot] != null && GAMES[slot].drawing;
+    }
+
+    /**
+     * For the client test run: what the last VIEW to the game in {@code slot} asked for, the bounds it came from, and the box whose
+     * pixels reach furthest, in the game's space, with the camera's place there.
+     */
+    static String lastAsk(int slot) {
+        ShownGame game = GAMES[slot];
+        if (game == null) {
+            return "no game";
+        }
+        ViewBounds bounds = game.askedBounds;
+        StringBuilder text = new StringBuilder("rect %s of %d pixels, from ".formatted(Arrays.toString(game.rect), game.fullPixels));
+        text.append(bounds == null ? "no bounds yet" : "bounds of kind %d with %d boxes".formatted(bounds.kind(), bounds.count()));
+        if (bounds != null && game.widestBox >= 0) {
+            text.append(", widest box %s showing as %s".formatted(Arrays.toString(Arrays.copyOfRange(bounds.boxes(), game.widestBox,
+                    game.widestBox + 6)), Arrays.toString(game.widestRect)));
+        }
+        return text.append(", camera at %s".formatted(Arrays.toString(game.current.origin))).toString();
     }
 
     /** The share of the full picture's pixels that the last VIEW to the game in {@code slot} asked for, for the client test run. */
@@ -345,6 +365,10 @@ public final class GameViewRenderer {
         private final float[] box = new float[6];
         private final int[] boxRect = new int[4];
         private final int[] rect = new int[4];
+        /** For {@link #lastAsk}: the bounds of the last ask, and the start in them of the box whose rect is biggest, or -1. */
+        private @Nullable ViewBounds askedBounds;
+        private int widestBox = -1;
+        private final int[] widestRect = new int[4];
 
         private ShownGame(GameLink.Game game, Placement placement) {
             this.game = game;
@@ -428,6 +452,8 @@ public final class GameViewRenderer {
         /** Puts into {@link #rect} the full picture's pixels that show what the game draws, and returns whether there are any. */
         private boolean inView(@Nullable ViewBounds bounds, int fullWidth, int fullHeight, float fullTanX, float fullTanY) {
             if (bounds == null || bounds.kind() == ViewBounds.EVERYWHERE) {
+                askedBounds = bounds;
+                widestBox = -1;
                 rect[0] = 0;
                 rect[1] = 0;
                 rect[2] = fullWidth;
@@ -436,10 +462,19 @@ public final class GameViewRenderer {
             }
             boolean any = false;
             float[] boxes = bounds.boxes();
+            askedBounds = bounds;
+            widestBox = -1;
+            long widestPixels = -1;
             for (int at = 0; at < boxes.length; at += 6) {
                 System.arraycopy(boxes, at, box, 0, 6);
                 if (!current.pixelsShowing(box, fullWidth, fullHeight, fullTanX, fullTanY, PICTURE_PADDING, PICTURE_STEP, boxRect)) {
                     continue;
+                }
+                long pixels = (long) (boxRect[2] - boxRect[0]) * (boxRect[3] - boxRect[1]);
+                if (pixels > widestPixels) {
+                    widestPixels = pixels;
+                    widestBox = at;
+                    System.arraycopy(boxRect, 0, widestRect, 0, 4);
                 }
                 if (!any) {
                     any = true;
