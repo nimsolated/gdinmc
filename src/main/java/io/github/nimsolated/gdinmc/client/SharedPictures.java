@@ -31,12 +31,17 @@ import org.slf4j.LoggerFactory;
  * which Minecraft pulls from the game's process and imports. The pool's first picture also comes over the view link with a SHA-256 of
  * its bytes: Minecraft reads the slot back once and answers whether the two match, so a driver that imports garbage falls back to the
  * view link by itself. Then the game puts its pictures into the pool's slots, and a slot goes back once Minecraft is done drawing from
- * it. Lives on the render thread, with the game's {@code ShownGame}.
+ * it. Once a new window size has held for {@link #RESIZE_SETTLE_NANOS}, Minecraft offers again with the next generation, and the game
+ * replaces its pool. Lives on the render thread, with the game's {@code ShownGame}.
  */
 final class SharedPictures {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SharedPictures.class);
     private static final int UUID_BYTES = 16;
+    /** [P] How long a new window size holds before Minecraft offers a pool of that size, so a dragged edge makes one pool, not dozens. */
+    private static final long RESIZE_SETTLE_NANOS = 300_000_000L;
+    /** The GL textures, memory objects and syncs every game's pool holds, for the client test run. */
+    private static int liveObjects;
     /** The kinds and adapter id every game's SHARE_OFFER carries, found once, as Minecraft's GL and GPU stay the same. */
     private static int offerKinds;
     private static byte @Nullable [] offerAdapter;
@@ -52,27 +57,37 @@ final class SharedPictures {
     }
 
     private final int slot;
-    private boolean offered;
+    /** Counts the offers to the game, 0 before the first. The wire carries it modulo 256. */
+    private int generation;
+    /** Sharing is off, or Minecraft's GL imports nothing, so the game is never offered. */
+    private boolean neverOffered;
+    private int offeredWidth;
+    private int offeredHeight;
+    /** A window size other than the offered one, and since when it has held. */
+    private int wantedWidth;
+    private int wantedHeight;
+    private long wantedSince;
     private boolean answerLogged;
     private @Nullable SharePool imported;
     private Proof proof = Proof.WAITING;
     /** Each slot's colour, then its depth: the memory objects and the textures made from them. */
     private int[] memoryObjects = new int[0];
     private int[] textures = new int[0];
-    /** The slot the screen shows, or -1. */
-    private int shownSlot = -1;
+    /** The shared picture the screen shows, or null. */
+    private @Nullable ViewShared shown;
+    /** The pool went while the screen showed one of its pictures. */
+    private boolean shownFreed;
     private long picturesShared;
+    /** The GL textures, memory objects and syncs this game's pool holds. */
+    private int objects;
 
     SharedPictures(int slot) {
         this.slot = slot;
     }
 
-    /** Offers to share once, logs the game's answer once it comes, imports the game's pool and gives back the slots GL is done with. */
+    /** Offers to share at the window's size, logs the game's first answer and gives back the slots GL is done with. */
     void follow(GameLink.View view) {
-        if (!offered) {
-            offered = true;
-            offer(view);
-        }
+        offer(view);
         ShareState state = view.shareState();
         if (state != null && !answerLogged) {
             answerLogged = true;
@@ -82,43 +97,55 @@ final class SharedPictures {
                 LOGGER.info("Game {} sends its pictures over its view link: {}", slot, state.reason());
             }
         }
-        SharePool pool = view.sharePool();
-        if (pool != null && imported == null) {
-            imported = pool;
-            importPool(view, pool);
-        }
-        view.sharedPictures().giveBackLeft(SharedPictures::signalled, GL32::glDeleteSync);
+        view.sharedPictures().giveBackLeft(SharedPictures::signalled, this::deleteSync);
     }
 
     /**
-     * The newest picture in a slot since the last frame that may show, or null. A pool's first is only read for the proof, as the same
-     * picture came over the view link. A picture that cannot show goes back at once.
+     * The newest picture in a slot since the last frame that may show, or null. It imports the pool of the newest offer first, in place
+     * of the one before. A pool's first picture is only read for the proof, as the same picture came over the view link. A picture that
+     * cannot show goes back at once, and one of a pool a newer one replaced goes nowhere, as the game freed that pool.
      */
     @Nullable ViewShared take(GameLink.View view) {
         ViewShared shared = view.sharedPictures().takeNew();
-        if (shared == null) {
+        // After the picture: a pool's SHARE_POOL comes before its pictures, so this sees the pool of any picture taken.
+        SharePool pool = view.sharePool();
+        if (pool != null && pool != imported && pool.generation() == (generation & 0xFF)) {
+            free(view);
+            imported = pool;
+            proof = Proof.WAITING;
+            importPool(view, pool);
+        }
+        if (shared == null || imported == null || shared.generation() != imported.generation()) {
             return null;
         }
         if (proof == Proof.PASSED && shared.slot() < textures.length / 2) {
             return shared;
         }
-        if (proof == Proof.WAITING && imported != null) {
+        if (proof == Proof.WAITING) {
             prove(view, shared);
         }
-        view.send(Messages.encodeSlotReturn(shared.slot()));
+        view.send(Messages.encodeSlotReturn(shared.generation(), shared.slot()));
         return null;
     }
 
-    /** The screen shows the picture in {@code shownSlot}, or -1 for one that came over the view link; a slot it no longer shows leaves. */
-    void show(GameLink.View view, int shownSlot) {
-        if (this.shownSlot >= 0 && this.shownSlot != shownSlot) {
+    /** The screen shows {@code shared}, or null for a picture that came over the view link; a slot it no longer shows leaves. */
+    void show(GameLink.View view, @Nullable ViewShared shared) {
+        if (shown != null && shown != shared) {
             // Every draw from the slot is in GL's queue before the sync, so it signals once GL is done with the slot.
-            view.sharedPictures().leave(this.shownSlot, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            view.sharedPictures().leave(shown, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            count(1);
         }
-        if (shownSlot >= 0 && shownSlot != this.shownSlot) {
+        if (shared != null && shared != shown) {
             picturesShared++;
         }
-        this.shownSlot = shownSlot;
+        shown = shared;
+    }
+
+    /** Whether the pool went since the last call while the screen showed one of its pictures, whose textures are gone. */
+    boolean takeShownFreed() {
+        boolean freed = shownFreed;
+        shownFreed = false;
+        return freed;
     }
 
     int colourTexture(int slot) {
@@ -138,34 +165,92 @@ final class SharedPictures {
         return picturesShared;
     }
 
-    /** Frees the pool's GL objects, when the game ends. Its slots go nowhere. */
+    /** The width of the pool's images, or 0 without one, for the client test run. */
+    int poolWidth() {
+        return imported == null || textures.length == 0 ? 0 : imported.width();
+    }
+
+    /** Whether the screen shows a shared picture, for the client test run. */
+    boolean showsShared() {
+        return shown != null;
+    }
+
+    /** The GL objects this game's pool holds, for the client test run. */
+    int objects() {
+        return objects;
+    }
+
+    /** The GL objects every game's pool holds, which the client test run checks are gone once the games are. */
+    static int liveObjects() {
+        return liveObjects;
+    }
+
+    /** Frees the pool's GL objects, when the game ends or a newer pool comes. Its slots go nowhere. */
     void free(@Nullable GameLink.View view) {
         if (view != null) {
-            view.sharedPictures().forget(GL32::glDeleteSync);
+            view.sharedPictures().forget(this::deleteSync);
         }
         for (int texture : textures) {
-            GlStateManager._deleteTexture(texture);
+            if (texture != 0) {
+                GlStateManager._deleteTexture(texture);
+                count(-1);
+            }
         }
         for (int memory : memoryObjects) {
-            EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+            if (memory != 0) {
+                EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+                count(-1);
+            }
         }
         textures = new int[0];
         memoryObjects = new int[0];
-        shownSlot = -1;
+        shownFreed |= shown != null;
+        shown = null;
     }
 
+    /**
+     * Offers to share at the window's size, and again with the next generation once a new size has held for
+     * {@link #RESIZE_SETTLE_NANOS}. Not after a failed import or proof, or once the game said it cannot share.
+     */
     private void offer(GameLink.View view) {
-        if (!ClientConfig.SHARE_PICTURES.get() || "off".equals(System.getProperty("gdinmc.testShare"))) {
-            LOGGER.info("Sharing pictures on the GPU is off, so game {} sends them over its view link", slot);
-            return;
-        }
-        findOffer();
-        if (offerAdapter == null) {
+        if (neverOffered) {
             return;
         }
         var target = Minecraft.getInstance().getMainRenderTarget();
-        view.send(Messages.encodeShareOffer(offerKinds, offerAdapter, GameViewRenderer.fullPictureSize(target.width),
-                GameViewRenderer.fullPictureSize(target.height)));
+        int width = GameViewRenderer.fullPictureSize(target.width);
+        int height = GameViewRenderer.fullPictureSize(target.height);
+        if (generation == 0) {
+            if (!ClientConfig.SHARE_PICTURES.get() || "off".equals(System.getProperty("gdinmc.testShare"))) {
+                LOGGER.info("Sharing pictures on the GPU is off, so game {} sends them over its view link", slot);
+                neverOffered = true;
+                return;
+            }
+            findOffer();
+            if (offerAdapter == null) {
+                neverOffered = true;
+                return;
+            }
+        } else {
+            ShareState state = view.shareState();
+            if (proof == Proof.FAILED || state != null && !state.shared() || width == offeredWidth && height == offeredHeight) {
+                wantedWidth = 0;
+                return;
+            }
+            if (width != wantedWidth || height != wantedHeight) {
+                wantedWidth = width;
+                wantedHeight = height;
+                wantedSince = System.nanoTime();
+                return;
+            }
+            if (System.nanoTime() - wantedSince < RESIZE_SETTLE_NANOS) {
+                return;
+            }
+        }
+        generation++;
+        offeredWidth = width;
+        offeredHeight = height;
+        wantedWidth = 0;
+        view.send(Messages.encodeShareOffer(generation & 0xFF, offerKinds, offerAdapter, width, height));
     }
 
     private static void findOffer() {
@@ -216,10 +301,12 @@ final class SharedPictures {
             textures = new int[pulled.length];
             for (int image = 0; image < pulled.length; image++) {
                 memoryObjects[image] = EXTMemoryObject.glCreateMemoryObjectsEXT();
+                count(1);
                 EXTMemoryObject.glMemoryObjectParameteriEXT(memoryObjects[image], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
                 EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
                         EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT, pulled[image]);
                 textures[image] = GlStateManager._genTexture();
+                count(1);
                 GlStateManager._bindTexture(textures[image]);
                 EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, pool.width(), pool.height(), memoryObjects[image], 0);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
@@ -273,16 +360,26 @@ final class SharedPictures {
             return;
         }
         proof = Proof.PASSED;
-        view.send(Messages.encodeShareResult(true, ""));
+        view.send(Messages.encodeShareResult(pool.generation(), true, ""));
         LOGGER.info("Game {} shares its pictures on the GPU: {} slots of {}x{}, and its first picture read back right", slot,
                 textures.length / 2, pool.width(), pool.height());
     }
 
     private void fail(GameLink.View view, String reason) {
         proof = Proof.FAILED;
-        view.send(Messages.encodeShareResult(false, reason));
+        view.send(Messages.encodeShareResult(imported.generation(), false, reason));
         LOGGER.warn("Game {} sends its pictures over its view link: {}", slot, reason);
         free(view);
+    }
+
+    private void deleteSync(long sync) {
+        GL32.glDeleteSync(sync);
+        count(-1);
+    }
+
+    private void count(int change) {
+        objects += change;
+        liveObjects += change;
     }
 
     private static boolean signalled(long sync) {

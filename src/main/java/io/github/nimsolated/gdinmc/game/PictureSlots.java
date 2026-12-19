@@ -3,7 +3,7 @@ package io.github.nimsolated.gdinmc.game;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewShared;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.IntConsumer;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
 import org.jetbrains.annotations.Nullable;
@@ -15,14 +15,17 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class PictureSlots {
 
-    private final IntConsumer giveBack;
+    private final Consumer<ViewShared> giveBack;
     private @Nullable ViewShared newest;
     private volatile int newestView = -1;
     /** Render thread only: slots that left the screen, each with the sync after its last draw. */
-    private final List<long[]> leaving = new ArrayList<>();
+    private final List<Leaving> leaving = new ArrayList<>();
 
-    /** {@code giveBack} sends a slot's SLOT_RETURN, from either thread. */
-    public PictureSlots(IntConsumer giveBack) {
+    private record Leaving(ViewShared shared, long sync) {
+    }
+
+    /** {@code giveBack} sends the SLOT_RETURN of a picture's slot, from either thread. */
+    public PictureSlots(Consumer<ViewShared> giveBack) {
         this.giveBack = giveBack;
     }
 
@@ -35,7 +38,7 @@ public final class PictureSlots {
         }
         newestView = Math.max(newestView, shared.view());
         if (replaced != null) {
-            giveBack.accept(replaced.slot());
+            giveBack.accept(replaced);
         }
     }
 
@@ -51,27 +54,27 @@ public final class PictureSlots {
         return taken;
     }
 
-    /** Render thread: {@code slot} left the screen, and {@code sync} signals once GL has drawn from it for the last time. */
-    public void leave(int slot, long sync) {
-        leaving.add(new long[] {slot, sync});
+    /** Render thread: {@code shared}'s slot left the screen, and {@code sync} signals once GL has drawn from it for the last time. */
+    public void leave(ViewShared shared, long sync) {
+        leaving.add(new Leaving(shared, sync));
     }
 
     /** Render thread: gives back each slot whose sync has signalled, and deletes the sync. */
     public void giveBackLeft(LongPredicate signalled, LongConsumer deleteSync) {
         leaving.removeIf(entry -> {
-            if (!signalled.test(entry[1])) {
+            if (!signalled.test(entry.sync())) {
                 return false;
             }
-            deleteSync.accept(entry[1]);
-            giveBack.accept((int) entry[0]);
+            deleteSync.accept(entry.sync());
+            giveBack.accept(entry.shared());
             return true;
         });
     }
 
     /** Render thread: deletes every sync still waiting, when the pool goes. Its slots go nowhere. */
     public void forget(LongConsumer deleteSync) {
-        for (long[] entry : leaving) {
-            deleteSync.accept(entry[1]);
+        for (Leaving entry : leaving) {
+            deleteSync.accept(entry.sync());
         }
         leaving.clear();
         synchronized (this) {

@@ -5,7 +5,10 @@ extends RefCounted
 ## has run the copy. What GDScript cannot do, reaching the renderer's GPU objects, is in the Bridge's optional native library
 ## (ADR 0009). It loads only here, in a game, when an offer comes: the editor never loads it, so it never holds the file. A
 ## pool's first picture also goes on the socket with a SHA-256 of its bytes, which Minecraft checks against what its GL reads.
-## Until Minecraft says the proof passed, and for good if it failed, pictures go on the socket.
+## Until Minecraft says the proof passed, and for good if it failed, pictures go on the socket. A newer offer, which Minecraft
+## sends when its window's size changes, replaces the pool, and its generation tells the messages about each pool apart.
+## Minecraft sends a SLOT_RETURN or SHARE_RESULT about the pool it imported, which a newer offer may have replaced by the time it
+## arrives, so those of another generation are dropped.
 
 const BridgeProtocol := preload("../bridge_protocol.gd")
 const PictureSlots := preload("picture_slots.gd")
@@ -39,6 +42,8 @@ var _library: Object
 ## Sends one message from any thread.
 var _send: Callable
 var _state := State.NO_POOL
+## The generation of the offer the pool answers.
+var _generation := 0
 var _pool_size := Vector2i.ZERO
 ## Each slot's colour texture, then its depth texture.
 var _textures: Array[RID] = []
@@ -67,6 +72,7 @@ func answer(offer: Dictionary) -> Array[PackedByteArray]:
 		reason = pool.get(&"reason", "")
 	if not reason.is_empty():
 		return [BridgeProtocol.encode_share_state(false, reason)]
+	_generation = offer[&"generation"]
 	_pool_size = offer[&"size"]
 	_textures.assign(pool[&"textures"])
 	_slots = PictureSlots.new(POOL_SLOTS)
@@ -75,7 +81,7 @@ func answer(offer: Dictionary) -> Array[PackedByteArray]:
 	_worker = Thread.new()
 	_worker.start(_wait_for_gpu)
 	return [BridgeProtocol.encode_share_state(true, ""),
-			BridgeProtocol.encode_share_pool(_pool_size, pool[&"memory_bytes"], pool[&"handles"])]
+			BridgeProtocol.encode_share_pool(_generation, _pool_size, pool[&"memory_bytes"], pool[&"handles"])]
 
 
 ## What the library says of the game's renderer: its [code]backend[/code], [code]kind[/code] and [code]adapter[/code] id, or a
@@ -108,7 +114,7 @@ func copy(view: int, colour: RID, depth: RID, size: Vector2i) -> Route:
 				0) != OK:
 			_slots.give_back(slot)
 			return Route.SOCKET
-	_unsubmitted.append({&"view": view, &"slot": slot, &"size": size, &"digest": PackedByteArray()})
+	_unsubmitted.append({&"view": view, &"generation": _generation, &"slot": slot, &"size": size, &"digest": PackedByteArray()})
 	return Route.PROOF if _state == State.PROVING else Route.SHARED
 
 
@@ -136,6 +142,8 @@ func submit_copies() -> void:
 ## Takes Minecraft's SHARE_RESULT: once the proof passed the game shares, and after a failure, which a failed import sends
 ## before any proof, it frees the pool.
 func take_result(result: Dictionary) -> void:
+	if result[&"generation"] != _generation:
+		return
 	if not result[&"ok"]:
 		close()
 	elif _state == State.AWAITING_RESULT:
@@ -144,8 +152,8 @@ func take_result(result: Dictionary) -> void:
 		_state = State.SHARING
 
 
-func return_slot(slot: int) -> void:
-	if _slots:
+func return_slot(generation: int, slot: int) -> void:
+	if _slots and generation == _generation:
 		_slots.give_back(slot)
 
 
@@ -205,7 +213,8 @@ func _wait_for_gpu() -> void:
 		while not _library.await_gpu(job[&"fence"], GPU_WAIT_MSEC):
 			if _is_stopping():
 				return
-		_send.call(BridgeProtocol.encode_view_shared(job[&"view"], job[&"slot"], job[&"size"], job[&"digest"]))
+		_send.call(BridgeProtocol.encode_view_shared(job[&"view"], job[&"generation"], job[&"slot"], job[&"size"],
+				job[&"digest"]))
 
 
 func _is_stopping() -> bool:

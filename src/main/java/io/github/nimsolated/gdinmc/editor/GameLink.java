@@ -528,7 +528,8 @@ public final class GameLink implements AutoCloseable {
         private volatile int cursorShape;
         private volatile @Nullable ShareState shareState;
         private volatile @Nullable SharePool sharePool;
-        private final PictureSlots sharedPictures = new PictureSlots(slot -> send(Messages.encodeSlotReturn(slot)));
+        private final PictureSlots sharedPictures = new PictureSlots(
+                shared -> send(Messages.encodeSlotReturn(shared.generation(), shared.slot())));
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;

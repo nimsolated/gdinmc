@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 10
+const PROTOCOL_VERSION := 11
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -31,7 +31,8 @@ enum MessageType {
 	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why.
 	SHARE_STATE = 9,
 	## [P] On a view link: the game's pool of shared images, a colour and a depth image for each slot, sized for the largest
-	## picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports.
+	## picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports. It
+	## carries its offer's generation, as do the messages about it, so each side drops one about a pool a newer offer replaced.
 	SHARE_POOL = 10,
 	## [P] On a view link: a picture for a VIEW that the game copied into a slot of its pool, which Minecraft shows from there
 	## until it returns the slot. A pool's first carries the SHA-256 of its colour and depth rows, which Minecraft checks against
@@ -53,6 +54,7 @@ enum MessageType {
 	## On a view link: where the game's world camera stands for its next picture, and how it sees.
 	VIEW = 112,
 	## [P] On a view link: the image handles Minecraft's GL imports, as [enum ShareKind] bits, and the id of the GPU it draws on.
+	## Minecraft offers again, with the next generation, when its window's size changes.
 	SHARE_OFFER = 113,
 	## [P] On a view link: whether Minecraft imported the game's pool and read its first picture right, and if not, why.
 	SHARE_RESULT = 114,
@@ -160,8 +162,9 @@ static func encode_share_state(shared: bool, reason: String) -> PackedByteArray:
 
 
 ## [param handles] holds each slot's colour handle, then its depth handle. Each image takes [param memory_bytes] of memory.
-static func encode_share_pool(size: Vector2i, memory_bytes: int, handles: PackedInt64Array) -> PackedByteArray:
+static func encode_share_pool(generation: int, size: Vector2i, memory_bytes: int, handles: PackedInt64Array) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
+	payload.put_u8(generation)
 	payload.put_u16(size.x)
 	payload.put_u16(size.y)
 	payload.put_u64(memory_bytes)
@@ -172,9 +175,10 @@ static func encode_share_pool(size: Vector2i, memory_bytes: int, handles: Packed
 
 
 ## [param digest] is empty but for a pool's first picture.
-static func encode_view_shared(view: int, slot: int, size: Vector2i, digest: PackedByteArray) -> PackedByteArray:
+static func encode_view_shared(view: int, generation: int, slot: int, size: Vector2i, digest: PackedByteArray) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
 	payload.put_u32(view)
+	payload.put_u8(generation)
 	payload.put_u8(slot)
 	payload.put_u16(size.x)
 	payload.put_u16(size.y)
@@ -287,27 +291,31 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				return {}
 			return {&"type": type, &"suspended": reader.get_u8() != 0}
 		MessageType.SHARE_OFFER:
-			if message.size() < HEADER_BYTES + 2:
-				return {}
-			var kinds := reader.get_u8()
-			var id_bytes := reader.get_u8()
-			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 2 + id_bytes + 4:
-				return {}
-			var adapter := message.slice(HEADER_BYTES + 2, HEADER_BYTES + 2 + id_bytes)
-			reader.seek(HEADER_BYTES + 2 + id_bytes)
-			var width := reader.get_u16()
-			return {&"type": type, &"kinds": kinds, &"adapter": adapter, &"size": Vector2i(width, reader.get_u16())}
-		MessageType.SHARE_RESULT:
 			if message.size() < HEADER_BYTES + 3:
 				return {}
+			var generation := reader.get_u8()
+			var kinds := reader.get_u8()
+			var id_bytes := reader.get_u8()
+			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 3 + id_bytes + 4:
+				return {}
+			var adapter := message.slice(HEADER_BYTES + 3, HEADER_BYTES + 3 + id_bytes)
+			reader.seek(HEADER_BYTES + 3 + id_bytes)
+			var width := reader.get_u16()
+			return {&"type": type, &"generation": generation, &"kinds": kinds, &"adapter": adapter,
+					&"size": Vector2i(width, reader.get_u16())}
+		MessageType.SHARE_RESULT:
+			if message.size() < HEADER_BYTES + 4:
+				return {}
+			var generation := reader.get_u8()
 			var ok := reader.get_u8() != 0
-			if message.size() != HEADER_BYTES + 3 + message.decode_u16(HEADER_BYTES + 1):
+			if message.size() != HEADER_BYTES + 4 + message.decode_u16(HEADER_BYTES + 2):
 				return {}
-			return {&"type": type, &"ok": ok, &"reason": _get_string(reader)}
+			return {&"type": type, &"generation": generation, &"ok": ok, &"reason": _get_string(reader)}
 		MessageType.SLOT_RETURN:
-			if message.size() != HEADER_BYTES + 1:
+			if message.size() != HEADER_BYTES + 2:
 				return {}
-			return {&"type": type, &"slot": reader.get_u8()}
+			var generation := reader.get_u8()
+			return {&"type": type, &"generation": generation, &"slot": reader.get_u8()}
 		MessageType.VIEW:
 			if message.size() != VIEW_BYTES:
 				return {}
