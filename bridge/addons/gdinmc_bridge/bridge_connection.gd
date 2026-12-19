@@ -84,6 +84,16 @@ func send(bytes: PackedByteArray) -> void:
 	_wake.post()
 
 
+## Queues the parts of one message together, so a message another thread sends cannot land between them.
+func send_all(parts: Array[PackedByteArray]) -> void:
+	if _lost:
+		return
+	_lock.lock()
+	_outgoing.append_array(parts)
+	_lock.unlock()
+	_wake.post()
+
+
 ## A deliberate close, so no [signal connection_lost]. Once the socket is up, what was queued still goes out first.
 func close() -> void:
 	_lost = true

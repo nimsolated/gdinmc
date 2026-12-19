@@ -25,6 +25,8 @@
   "gdinmc.configuration.allowedViewers.tooltip": "The players who may see your Editor Monitor while Watching is on. Empty lets everyone near you, unless you let your team watch.",
   "gdinmc.configuration.allowTeamViewers": "Let my team watch",
   "gdinmc.configuration.allowTeamViewers.tooltip": "Whether the players on your scoreboard team may see your Editor Monitor while Watching is on, beside the players listed. A server with an older GDinMC knows no teams, so there only the players listed may.",
+  "gdinmc.configuration.sharePictures": "Share game pictures on the GPU",
+  "gdinmc.configuration.sharePictures.tooltip": "Whether a running game shares its pictures with Minecraft on the GPU when it can. Off, every picture comes over the game's connection, which is slower.",
   "gdinmc.configuration.watchRange": "Watch range",
   "gdinmc.configuration.watchRange.tooltip": "How near, in blocks, a player must be to see a watched Editor Monitor.",
   "gdinmc.configuration.maxPictureWidth": "Largest picture width",

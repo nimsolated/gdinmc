@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(9)
+	assert_int(hello[&"version"]).is_equal(10)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -68,9 +68,29 @@ func test_share_offer_and_share_state_match_the_examples() -> void:
 	assert_int(offer[&"type"]).is_equal(BridgeProtocol.MessageType.SHARE_OFFER)
 	assert_int(offer[&"kinds"]).is_equal(BridgeProtocol.ShareKind.D3D12)
 	assert_str(offer[&"adapter"].hex_encode()).is_equal("c385010000000000")
+	assert_that(offer[&"size"]).is_equal(Vector2i(1280, 720))
 	# An id longer than any GPU's, with no bytes after it.
 	assert_dict(BridgeProtocol.decode(PackedByteArray([3, 0, 0, 0, 113, 1, 33]))).is_empty()
+	# The size cut off.
+	assert_dict(BridgeProtocol.decode(_examples["share_offer"].slice(0, -1))).is_empty()
 	assert_array(BridgeProtocol.encode_share_state(false, "no RenderingDevice")).is_equal(_examples["share_state"])
+
+
+func test_the_pool_s_messages_match_the_examples() -> void:
+	assert_array(BridgeProtocol.encode_share_pool(Vector2i(1280, 720), 3735552, PackedInt64Array([0x1a4, 0x1a8]))).is_equal(
+			_examples["share_pool"])
+	var digest := PackedByteArray()
+	for byte in 32:
+		digest.append(byte)
+	assert_array(BridgeProtocol.encode_view_shared(7, 2, Vector2i(640, 360), digest)).is_equal(_examples["view_shared"])
+	var result := BridgeProtocol.decode(_examples["share_result"])
+	assert_int(result[&"type"]).is_equal(BridgeProtocol.MessageType.SHARE_RESULT)
+	assert_bool(result[&"ok"]).is_false()
+	assert_str(result[&"reason"]).is_equal("GL read other bytes")
+	assert_dict(BridgeProtocol.decode(_examples["share_result"].slice(0, -1))).is_empty()
+	var slot_return := BridgeProtocol.decode(_examples["slot_return"])
+	assert_int(slot_return[&"type"]).is_equal(BridgeProtocol.MessageType.SLOT_RETURN)
+	assert_int(slot_return[&"slot"]).is_equal(3)
 
 
 func test_frame_credit_matches_the_example() -> void:

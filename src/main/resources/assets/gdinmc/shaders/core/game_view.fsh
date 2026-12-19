@@ -23,6 +23,8 @@ uniform vec3 PictureToViewShift;
 uniform mat3 ViewToWorld;
 // 0 draws the solid pixels with their depth, 1 blends the rest over the frame.
 uniform int Pass;
+// The picture's size in pixels. A shared picture fills only the top left of its slot's images.
+uniform ivec2 PictureSize;
 uniform float FogStart;
 uniform float FogEnd;
 uniform vec4 FogColor;
@@ -36,8 +38,7 @@ const float EMPTY = 16777215.0;
 
 // The picture's pixel at a place in it, 0 to 1 from its bottom left. The picture's first row is its top.
 ivec2 texelAt(vec2 place) {
-    ivec2 size = textureSize(DepthSampler, 0);
-    return clamp(ivec2(vec2(place.x, 1.0 - place.y) * vec2(size)), ivec2(0), size - 1);
+    return clamp(ivec2(vec2(place.x, 1.0 - place.y) * vec2(PictureSize)), ivec2(0), PictureSize - 1);
 }
 
 float depthBitsAt(ivec2 texel) {
@@ -148,7 +149,7 @@ void main() {
         discard;
     }
     // From the camera outwards, the first surface of the picture the ray meets.
-    float pixels = length((placeAt(high) - placeAt(low)) * vec2(textureSize(DepthSampler, 0)));
+    float pixels = length((placeAt(high) - placeAt(low)) * vec2(PictureSize));
     int steps = clamp(int(pixels / SEARCH_STEP) + 1, 1, MAX_SEARCH_STEPS);
     float before = high;
     int sideBefore = IN_FRONT;

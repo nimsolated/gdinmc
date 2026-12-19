@@ -15,6 +15,7 @@ import io.github.nimsolated.gdinmc.game.ViewPose;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewShared;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -30,6 +31,8 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -37,7 +40,9 @@ import org.lwjgl.opengl.GL11;
  * camera in the game's space, and lays the newest picture the game drew over the frame: its solid pixels after the entities, at
  * Minecraft's depth for their distance, so blocks and entities hide them and they hide what is behind them; the rest after the
  * translucent blocks, blended over. The camera has moved since the game drew the picture, so each pixel is moved to where the camera
- * now sees it, by its distance. A game's window, behind Minecraft's, follows Minecraft's window. Render thread only.
+ * now sees it, by its distance. A game's window, behind Minecraft's, follows Minecraft's window. A picture comes over the view link or,
+ * when the game shares them, in a slot of its pool on the GPU (SharedPictures), and whichever answers the newer VIEW shows. Render
+ * thread only.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameViewRenderer {
@@ -73,6 +78,7 @@ public final class GameViewRenderer {
     private static @Nullable Uniform pictureToViewShift;
     private static @Nullable Uniform viewToWorld;
     private static @Nullable Uniform pass;
+    private static @Nullable Uniform pictureSize;
 
     /** Reused every frame. */
     private static final float[] PROJECTION = new float[16];
@@ -83,6 +89,9 @@ public final class GameViewRenderer {
     /** Minecraft's depth terms in this frame, the same for every game. */
     private static float depthAtInfinity;
     private static float depthPerInverseDistance;
+    /** Minecraft's projection times its model view in the last frame, and its camera then, for the client test run. */
+    private static final Matrix4f LAST_CLIP = new Matrix4f();
+    private static Vec3 lastCamera = Vec3.ZERO;
 
     private GameViewRenderer() {
     }
@@ -108,6 +117,7 @@ public final class GameViewRenderer {
         pictureToViewShift = uniform(loaded, "PictureToViewShift");
         viewToWorld = uniform(loaded, "ViewToWorld");
         pass = uniform(loaded, "Pass");
+        pictureSize = uniform(loaded, "PictureSize");
         shader = loaded;
     }
 
@@ -152,6 +162,42 @@ public final class GameViewRenderer {
         return GAMES[slot] == null ? 0 : GAMES[slot].picturesShown;
     }
 
+    /** Of those, the ones shown from a slot of the game's pool, for the client test run. */
+    static long picturesShared(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.picturesShared();
+    }
+
+    /** How far sharing the pictures of the game in {@code slot} on the GPU got, for the client test run. */
+    static SharedPictures.Proof shareProof(int slot) {
+        return GAMES[slot] == null ? SharedPictures.Proof.WAITING : GAMES[slot].share.proof();
+    }
+
+    /** The time from each shown picture's VIEW to the frame that first shows it, added up over {@link #picturesShown}. */
+    static long delayNanos(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].delayNanos;
+    }
+
+    /**
+     * For the client test run: the pixel of Minecraft's last frame, counted from its top left, that shows the world point x, y, z, or
+     * false when the point is behind the camera.
+     */
+    static boolean screenPixel(double x, double y, double z, int[] pixel) {
+        Vector4f clip = LAST_CLIP.transform(new Vector4f((float) (x - lastCamera.x), (float) (y - lastCamera.y), (float) (z - lastCamera.z),
+                1f));
+        if (clip.w <= 0) {
+            return false;
+        }
+        var target = Minecraft.getInstance().getMainRenderTarget();
+        pixel[0] = (int) ((clip.x / clip.w * 0.5f + 0.5f) * target.width);
+        pixel[1] = (int) ((0.5f - clip.y / clip.w * 0.5f) * target.height);
+        return true;
+    }
+
+    /** The full picture's side for a screen side of {@code screenPixels}: {@link #PICTURE_MARGIN} past each edge, whole pixels. */
+    static int fullPictureSize(int screenPixels) {
+        return screenPixels + 2 * Math.round(screenPixels * PICTURE_MARGIN / 2);
+    }
+
     /** Puts each game's window, as a native handle, into {@code windows} from {@code at} on, and returns how many it put. */
     static int gameWindows(long[] windows, int at) {
         int count = 0;
@@ -177,6 +223,8 @@ public final class GameViewRenderer {
         event.getProjectionMatrix().get(PROJECTION);
         event.getModelViewMatrix().get(MODEL_VIEW);
         Vec3 camera = event.getCamera().getPosition();
+        LAST_CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+        lastCamera = camera;
         for (ShownGame game : GAMES) {
             GameLink.View view = game == null ? null : game.game.view();
             if (view != null && view.isOpen()) {
@@ -209,8 +257,9 @@ public final class GameViewRenderer {
             game.current.fromViewOf(game.shownPose, PICTURE_TO_VIEW, PICTURE_TO_VIEW_SHIFT);
             pictureToView.set(PICTURE_TO_VIEW);
             pictureToViewShift.set(PICTURE_TO_VIEW_SHIFT[0], PICTURE_TO_VIEW_SHIFT[1], PICTURE_TO_VIEW_SHIFT[2]);
-            shader.setSampler("ColourSampler", game.colour.getId());
-            shader.setSampler("DepthSampler", game.depth.getId());
+            pictureSize.set(game.shownWidth, game.shownHeight);
+            shader.setSampler("ColourSampler", game.shownColour);
+            shader.setSampler("DepthSampler", game.shownDepth);
             shader.apply();
             BufferBuilder quad = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION);
             quad.addVertex(-1, -1, 0);
@@ -265,8 +314,17 @@ public final class GameViewRenderer {
         private final SharedPictures share;
         private @Nullable EditorTexture colour;
         private @Nullable EditorTexture depth;
-        private @Nullable ViewFrameHead shown;
+        /** The VIEW the shown picture answers, or -1 before the first, its textures and its size, which may fill only part of them. */
+        private int shownView = -1;
+        private int shownColour;
+        private int shownDepth;
+        private int shownWidth;
+        private int shownHeight;
         private long picturesShown;
+        /** When each VIEW in {@link #sent} went out, by {@link System#nanoTime()}. */
+        private final long[] sentNanos = new long[SENT_POSES];
+        /** The time from each shown picture's VIEW to the frame that first shows it, added up. */
+        private long delayNanos;
         /** Whether Minecraft's camera sees anything the game draws, as of this frame. */
         private boolean drawing;
         /** The first VIEW after the game came back into view: older pictures do not show. */
@@ -315,8 +373,8 @@ public final class GameViewRenderer {
             depthAtInfinity = current.depthAtInfinity;
             depthPerInverseDistance = current.depthPerInverseDistance;
             var target = minecraft.getMainRenderTarget();
-            int fullWidth = target.width + 2 * Math.round(target.width * PICTURE_MARGIN / 2);
-            int fullHeight = target.height + 2 * Math.round(target.height * PICTURE_MARGIN / 2);
+            int fullWidth = fullPictureSize(target.width);
+            int fullHeight = fullPictureSize(target.height);
             float fullTanY = current.tanHalfFovY * fullHeight / target.height;
             // Godot keeps the field of view on the height and widens it by the picture's aspect.
             float fullTanX = fullTanY * fullWidth / fullHeight;
@@ -331,7 +389,7 @@ public final class GameViewRenderer {
                 answeredAtLeast = nextView - 1;
             }
             ViewFrameHead newest = view.pictures().newestMeta();
-            int answered = Math.max(answeredAtLeast, newest == null ? -1 : newest.view());
+            int answered = Math.max(Math.max(answeredAtLeast, newest == null ? -1 : newest.view()), view.sharedPictures().newestView());
             if (nextView - 1 - answered >= VIEWS_IN_FLIGHT) {
                 return;
             }
@@ -347,12 +405,13 @@ public final class GameViewRenderer {
             int height = rect[3] - rect[1];
             view.send(Messages.encodeView(nextView, width, height, pose.origin, pose.basis, pose.tanLeft, pose.tanRight, pose.tanBottom,
                     pose.tanTop, pose.near, pose.far));
+            sentNanos[Math.floorMod(nextView, SENT_POSES)] = System.nanoTime();
             nextView++;
         }
 
         /** A picture from before the game went out of view may show what has moved or gone since, so it does not show. */
         private boolean shows() {
-            return shown != null && drawing && shown.view() >= firstDrawnView;
+            return shownView >= 0 && drawing && shownView >= firstDrawnView;
         }
 
         /** Puts into {@link #rect} the full picture's pixels that show what the game draws, and returns whether there are any. */
@@ -384,9 +443,12 @@ public final class GameViewRenderer {
             return any;
         }
 
-        /** Uploads the newest picture, if one came since the last frame, with the pose it was drawn for. */
+        /** Shows the newest picture that came since the last frame, over the view link or in a slot, with the pose it was drawn for. */
         private void take(GameLink.View view) {
             view.pictures().takeNew((picture, head) -> {
+                if (head.view() <= shownView) {
+                    return;
+                }
                 if (colour == null) {
                     colour = new EditorTexture();
                     depth = new EditorTexture();
@@ -394,10 +456,30 @@ public final class GameViewRenderer {
                 int bytes = head.pictureBytes();
                 colour.upload(picture, head.width(), head.height());
                 depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
-                shownPose.copy(sent[Math.floorMod(head.view(), SENT_POSES)]);
-                shown = head;
-                picturesShown++;
+                share.show(view, -1);
+                show(head.view(), colour.getId(), depth.getId(), head.width(), head.height());
             });
+            ViewShared shared = share.take(view);
+            if (shared == null) {
+                return;
+            }
+            if (shared.view() <= shownView) {
+                view.send(Messages.encodeSlotReturn(shared.slot()));
+                return;
+            }
+            share.show(view, shared.slot());
+            show(shared.view(), share.colourTexture(shared.slot()), share.depthTexture(shared.slot()), shared.width(), shared.height());
+        }
+
+        private void show(int view, int colourTexture, int depthTexture, int width, int height) {
+            shownPose.copy(sent[Math.floorMod(view, SENT_POSES)]);
+            delayNanos += System.nanoTime() - sentNanos[Math.floorMod(view, SENT_POSES)];
+            shownView = view;
+            shownColour = colourTexture;
+            shownDepth = depthTexture;
+            shownWidth = width;
+            shownHeight = height;
+            picturesShown++;
         }
 
         private void free() {
@@ -405,6 +487,7 @@ public final class GameViewRenderer {
                 colour.releaseId();
                 depth.releaseId();
             }
+            share.free(game.view());
         }
     }
 }

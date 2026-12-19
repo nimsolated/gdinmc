@@ -15,6 +15,13 @@ func test_no_window_rect_yet_leaves_the_place_to_godot() -> void:
 	assert_bool("--position" in GameRun.windowed(PackedStringArray(), Rect2i())).is_false()
 
 
+func test_the_test_run_draws_with_d3d12_only_on_windows_with_a_rendering_device() -> void:
+	assert_array(GameRun.test_run_args("Windows", "forward_plus")).is_equal(PackedStringArray(["--audio-driver", "Dummy",
+			"--rendering-method", "forward_plus", "--rendering-driver", "d3d12"]))
+	assert_bool("--rendering-driver" in GameRun.test_run_args("Windows", "gl_compatibility")).is_false()
+	assert_bool("--rendering-driver" in GameRun.test_run_args("Linux", "forward_plus")).is_false()
+
+
 func test_a_minecraft_class_name_clashes_only_outside_the_bridge_s_folder() -> void:
 	var classes: Array[Dictionary] = [
 		{&"class": &"Minecraft", &"path": "res://addons/gdinmc_bridge/minecraft/minecraft.gd"},

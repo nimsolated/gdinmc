@@ -19,7 +19,7 @@ const BRIDGE_FOLDER := "res://addons/gdinmc_bridge/"
 ## [param minecraft_window] is where the window opens, over Minecraft's until the mod puts it
 ## behind. Godot passes a game none of the editor's display, audio or renderer options, so the
 ## game gets X11 on Linux as the editor does (ADR 0005). In the client test run it gets no sound
-## and the editor's renderer, which the run picks over the project's.
+## and the editor's renderer, which the run picks over the project's, as [method test_run_args] says.
 static func windowed(args: PackedStringArray, minecraft_window: Rect2i) -> PackedStringArray:
 	var result := PackedStringArray()
 	if minecraft_window.has_area():
@@ -29,8 +29,17 @@ static func windowed(args: PackedStringArray, minecraft_window: Rect2i) -> Packe
 		result.append_array(["--display-driver", "x11"])
 	if OS.get_environment("GDINMC_TEST") == "1":
 		# The engine keeps --rendering-method out of OS.get_cmdline_args(), so the editor asks its renderer.
-		result.append_array(["--audio-driver", "Dummy", "--rendering-method", RenderingServer.get_current_rendering_method()])
+		result.append_array(test_run_args(OS.get_name(), RenderingServer.get_current_rendering_method()))
 	result.append_array(args)
+	return result
+
+
+## A game's arguments in the client test run on [param os_name] with the editor's [param rendering_method]. On Windows a
+## RenderingDevice draws with D3D12, the one driver that shares its pictures with Minecraft there.
+static func test_run_args(os_name: String, rendering_method: String) -> PackedStringArray:
+	var result := PackedStringArray(["--audio-driver", "Dummy", "--rendering-method", rendering_method])
+	if os_name == "Windows" and rendering_method != "gl_compatibility":
+		result.append_array(["--rendering-driver", "d3d12"])
 	return result
 
 

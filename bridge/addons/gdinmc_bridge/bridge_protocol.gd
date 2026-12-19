@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 9
+const PROTOCOL_VERSION := 10
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -30,6 +30,13 @@ enum MessageType {
 	CANVAS_PLACE = 8,
 	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why.
 	SHARE_STATE = 9,
+	## [P] On a view link: the game's pool of shared images, a colour and a depth image for each slot, sized for the largest
+	## picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports.
+	SHARE_POOL = 10,
+	## [P] On a view link: a picture for a VIEW that the game copied into a slot of its pool, which Minecraft shows from there
+	## until it returns the slot. A pool's first carries the SHA-256 of its colour and depth rows, which Minecraft checks against
+	## what its GL reads.
+	VIEW_SHARED = 11,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -47,6 +54,10 @@ enum MessageType {
 	VIEW = 112,
 	## [P] On a view link: the image handles Minecraft's GL imports, as [enum ShareKind] bits, and the id of the GPU it draws on.
 	SHARE_OFFER = 113,
+	## [P] On a view link: whether Minecraft imported the game's pool and read its first picture right, and if not, why.
+	SHARE_RESULT = 114,
+	## [P] On a view link: Minecraft no longer reads a slot of the pool, so the game may copy into it again.
+	SLOT_RETURN = 115,
 }
 
 ## The image handles a SHARE_OFFER says Minecraft's GL imports: a D3D12 resource's NT handle, whose adapter id is the GPU's
@@ -57,6 +68,10 @@ enum ShareKind {
 }
 ## The longest adapter id a SHARE_OFFER carries.
 const MAX_ADAPTER_ID_BYTES := 32
+## The most slots a SHARE_POOL holds, as the mod reads them.
+const MAX_POOL_SLOTS := 8
+## A SHA-256, which a pool's first VIEW_SHARED carries.
+const SHARE_DIGEST_BYTES := 32
 
 ## What a VIEW_BOUNDS says the game's world draws: nothing, what is inside some boxes, or the whole screen, as a sky does.
 enum ViewBoundsKind {
@@ -142,6 +157,30 @@ static func encode_share_state(shared: bool, reason: String) -> PackedByteArray:
 	payload.put_u8(1 if shared else 0)
 	_put_string(payload, reason)
 	return _message(MessageType.SHARE_STATE, payload.data_array)
+
+
+## [param handles] holds each slot's colour handle, then its depth handle. Each image takes [param memory_bytes] of memory.
+static func encode_share_pool(size: Vector2i, memory_bytes: int, handles: PackedInt64Array) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u16(size.x)
+	payload.put_u16(size.y)
+	payload.put_u64(memory_bytes)
+	payload.put_u8(handles.size() / 2)
+	for handle in handles:
+		payload.put_u64(handle)
+	return _message(MessageType.SHARE_POOL, payload.data_array)
+
+
+## [param digest] is empty but for a pool's first picture.
+static func encode_view_shared(view: int, slot: int, size: Vector2i, digest: PackedByteArray) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u32(view)
+	payload.put_u8(slot)
+	payload.put_u16(size.x)
+	payload.put_u16(size.y)
+	payload.put_u8(digest.size())
+	payload.put_data(digest)
+	return _message(MessageType.VIEW_SHARED, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -252,9 +291,23 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				return {}
 			var kinds := reader.get_u8()
 			var id_bytes := reader.get_u8()
-			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 2 + id_bytes:
+			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 2 + id_bytes + 4:
 				return {}
-			return {&"type": type, &"kinds": kinds, &"adapter": message.slice(HEADER_BYTES + 2)}
+			var adapter := message.slice(HEADER_BYTES + 2, HEADER_BYTES + 2 + id_bytes)
+			reader.seek(HEADER_BYTES + 2 + id_bytes)
+			var width := reader.get_u16()
+			return {&"type": type, &"kinds": kinds, &"adapter": adapter, &"size": Vector2i(width, reader.get_u16())}
+		MessageType.SHARE_RESULT:
+			if message.size() < HEADER_BYTES + 3:
+				return {}
+			var ok := reader.get_u8() != 0
+			if message.size() != HEADER_BYTES + 3 + message.decode_u16(HEADER_BYTES + 1):
+				return {}
+			return {&"type": type, &"ok": ok, &"reason": _get_string(reader)}
+		MessageType.SLOT_RETURN:
+			if message.size() != HEADER_BYTES + 1:
+				return {}
+			return {&"type": type, &"slot": reader.get_u8()}
 		MessageType.VIEW:
 			if message.size() != VIEW_BYTES:
 				return {}

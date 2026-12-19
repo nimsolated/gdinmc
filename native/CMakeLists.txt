@@ -20,6 +20,9 @@ FetchContent_Declare(godot-cpp
 FetchContent_MakeAvailable(godot-cpp)
 
 add_library(gdinmc_share SHARED src/register_types.cpp src/shared_pictures.cpp)
+if(WIN32)
+    target_sources(gdinmc_share PRIVATE src/d3d12_pool.cpp)
+endif()
 target_compile_features(gdinmc_share PRIVATE cxx_std_23)
 target_compile_options(gdinmc_share PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(gdinmc_share PRIVATE godot::cpp)
