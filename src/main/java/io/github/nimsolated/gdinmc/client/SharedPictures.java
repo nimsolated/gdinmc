@@ -15,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.EXTMemoryObject;
+import org.lwjgl.opengl.EXTMemoryObjectFD;
 import org.lwjgl.opengl.EXTMemoryObjectWin32;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -281,18 +282,16 @@ final class SharedPictures {
     }
 
     private void importPool(GameLink.View view, SharePool pool) {
-        if (!GL.getCapabilities().GL_EXT_memory_object_win32) {
-            // shortcut: only the Windows import yet; the Linux one comes with the Vulkan pool.
-            fail(view, "Minecraft imports only D3D12 images yet");
-            return;
-        }
+        // findOffer offered only the kind this GL imports, so the game's pool is of that kind.
+        boolean d3d12 = offerKinds == Messages.SHARE_D3D12;
         long[] pulled;
         try {
-            pulled = NativeHandles.pullWindows(view.process(), pool.handles());
+            pulled = d3d12 ? NativeHandles.pullWindows(view.process(), pool.handles()) : NativeHandles.pullLinux(view.process(), pool.handles());
         } catch (IOException e) {
             fail(view, "Minecraft could not pull the game's image handles: " + e.getMessage());
             return;
         }
+        int importError = GL11.GL_NO_ERROR;
         try {
             // Earlier errors are not the import's. A lost context may keep one set, so the drain stops.
             for (int drained = 0; drained < 16 && GL11.glGetError() != GL11.GL_NO_ERROR; drained++) {
@@ -303,8 +302,20 @@ final class SharedPictures {
                 memoryObjects[image] = EXTMemoryObject.glCreateMemoryObjectsEXT();
                 count(1);
                 EXTMemoryObject.glMemoryObjectParameteriEXT(memoryObjects[image], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
-                EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
-                        EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT, pulled[image]);
+                if (d3d12) {
+                    EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
+                            EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT, pulled[image]);
+                } else {
+                    EXTMemoryObjectFD.glImportMemoryFdEXT(memoryObjects[image], pool.memoryBytes(), EXTMemoryObjectFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT,
+                            (int) pulled[image]);
+                    int error = GL11.glGetError();
+                    if (error == GL11.GL_NO_ERROR) {
+                        // A successful import gives the descriptor to GL, which closes it.
+                        pulled[image] = -1;
+                    } else if (importError == GL11.GL_NO_ERROR) {
+                        importError = error;
+                    }
+                }
                 textures[image] = GlStateManager._genTexture();
                 count(1);
                 GlStateManager._bindTexture(textures[image]);
@@ -313,13 +324,17 @@ final class SharedPictures {
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             }
             GlStateManager._bindTexture(0);
-            int error = GL11.glGetError();
+            int error = importError != GL11.GL_NO_ERROR ? importError : GL11.glGetError();
             if (error != GL11.GL_NO_ERROR) {
                 fail(view, "Minecraft's GL refused the game's images with error 0x%x".formatted(error));
             }
         } finally {
-            // GL keeps its own reference to an imported NT handle's image.
-            NativeHandles.closeWindows(pulled);
+            if (d3d12) {
+                // GL keeps its own reference to an imported NT handle's image.
+                NativeHandles.closeWindows(pulled);
+            } else {
+                NativeHandles.closeLinux(pulled);
+            }
         }
     }
 

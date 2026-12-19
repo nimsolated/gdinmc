@@ -18,5 +18,7 @@ The library loads from `share.cfg`, not from a `.gdextension` file, so the edito
 ## Consequences
 
 - The Bridge ships a native library for each system: CI builds the Linux and Windows ones. A local build needs CMake and a C++23 compiler, and without CMake the jar has no library and every game uses the socket.
-- Sharing needs Minecraft and the game on the same GPU. On a laptop with two GPUs, both programs must run on the same one.
+- Sharing needs Minecraft and the game on the same GPU. On a laptop with two GPUs, both programs must run on the same one. On Linux it also needs the same driver, as Vulkan's opaque file descriptors allow.
+- On Linux `pidfd_getfd` needs Linux 5.6 or newer, and Yama's `ptrace_scope` at 0 or 1 lets Minecraft pull from the game only because the game is its descendant. At 2 or 3 the pictures use the socket.
+- Godot leaves a copied image in Vulkan's transfer layout, and OpenGL reads it without a layout hand-over. Mesa's software drivers do not care. A GPU driver that does fails the first picture's check, and its pictures use the socket.
 - The socket path stays whole, so a game that cannot share looks the same as before, only slower.

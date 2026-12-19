@@ -32,7 +32,7 @@ public final class GodotLauncher {
         List<String> command = command(godotExecutable, project, System.getProperty("os.name"));
         String renderer = System.getProperty("gdinmc.testRenderer", "");
         if (testRun && !renderer.isEmpty()) {
-            // The test project uses Compatibility, which CI can draw. A local run can measure Forward+ or Mobile.
+            // The test project uses Compatibility. A run can pick Forward+ or Mobile, and CI also runs Forward+ on Mesa's software Vulkan.
             command.addAll(List.of("--rendering-method", renderer));
         }
         ProcessBuilder builder = new ProcessBuilder(command)
