@@ -106,6 +106,8 @@ You collide with each of the game's bodies at its newest transform.
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
 sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
+At Play the game waits for the first blocks before its first physics step, up to 5 seconds, so its bodies do not fall through a
+floor that has not come yet.
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Minecraft reads a
 block again only when it changes, when a body's region moves over it, when a chunk loads or unloads, or when the render distance
 changes. Moving pistons and shulker
@@ -437,7 +439,8 @@ flat test world, writes the test Godot's project list and lets `ScreenshotDirect
 until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
 instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Then it hides the GUI and checks the
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. Then it hides the GUI and checks the
 games' own pictures. The sample's `ShaderBox` must show its shader's green. The `TiltedBox`'s left face, which no light of the
 sample reaches, must be lit as plain Godot lights a world with no Environment: black on Compatibility, in the clear colour's
 light on Forward+. The `Origin` marker must show in front of a block
