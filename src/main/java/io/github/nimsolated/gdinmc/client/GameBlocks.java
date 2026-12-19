@@ -41,6 +41,8 @@ final class GameBlocks {
     /** Reused every tick that sends, by every game, so a tick allocates nothing once they have grown. A send copies them. */
     private static ByteBuffer cellsMessage = ByteBuffer.allocate(0);
     private static ByteBuffer ownerMessage = ByteBuffer.allocate(0);
+    /** For the client run: how many ticks each game's first blocks wait after its first regions came, as on a slow machine. */
+    static int firstBlocksHeldTicks;
 
     private final GameLink.Game game;
     private final Placement placement;
@@ -54,6 +56,9 @@ final class GameBlocks {
     private boolean warned;
     private boolean ownerSent;
     private boolean ownerPresent;
+    private int firstBlocksWaited;
+    /** Whether the game's first regions were answered. */
+    private boolean regionsAnswered;
 
     GameBlocks(GameLink.Game game, Placement placement) {
         this.game = game;
@@ -85,7 +90,7 @@ final class GameBlocks {
 
     void tick(ClientLevel level, LocalPlayer player) {
         // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the next scan and OWNER compare with what went.
-        if (!game.backlogged()) {
+        if (!game.backlogged() && !holdingTheFirstBlocks()) {
             send(level, player);
         }
         // After the lead went out, so the next tick's move meets the bodies where they are now.
@@ -93,9 +98,19 @@ final class GameBlocks {
         collision.update(bodies);
     }
 
+    /** Whether the client run still holds the game's first blocks back, counting ticks from its first regions. */
+    private boolean holdingTheFirstBlocks() {
+        if (regionsAnswered || firstBlocksWaited >= firstBlocksHeldTicks || firstBlocksWaited == 0 && !game.regions().fresh()) {
+            return false;
+        }
+        firstBlocksWaited++;
+        return true;
+    }
+
     /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */
     private void send(ClientLevel level, LocalPlayer player) {
-        cells.take(game.regions());
+        // The game holds its physics until its first regions are answered, so that answer goes even when they hold no block.
+        boolean firstAnswer = cells.take(game.regions()) && !regionsAnswered;
         READER.level = level;
         if (!cells.scan(READER) && !warned) {
             warned = true;
@@ -110,7 +125,8 @@ final class GameBlocks {
             game.send(GameMessages.encodeBlockShapes(shapes, shapesSent));
             shapesSent = shapes.size();
         }
-        if (cells.changeCount() > 0) {
+        if (cells.changeCount() > 0 || firstAnswer) {
+            regionsAnswered = true;
             cellsMessage = GameMessages.encodeBlockCells(cellsMessage, cells.changes(), cells.changeCount());
             game.send(cellsMessage);
         }

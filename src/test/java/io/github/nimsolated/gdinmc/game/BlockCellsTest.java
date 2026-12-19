@@ -46,6 +46,15 @@ class BlockCellsTest {
     }
 
     @Test
+    void takeSaysWhetherNewRegionsCame() throws ProtocolException {
+        latest.add(payload(0, 0, 0, 4, 4, 4));
+        assertTrue(latest.fresh());
+        assertTrue(cells.take(latest));
+        assertFalse(latest.fresh());
+        assertFalse(cells.take(latest));
+    }
+
+    @Test
     void aSecondScanWithNothingDirtyReadsNothing() throws ProtocolException {
         regions(0, 0, 0, 4, 4, 4);
         world.fill = STONE;
