@@ -7,7 +7,7 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
-import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
@@ -16,7 +16,6 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.IntPredicate;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -102,11 +101,12 @@ public final class ScreenshotDirector {
     private static final int TICKS_BEFORE_PLAYING_AGAIN = 100;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
-    /** Every object main.tscn sends, bodies too: the CSG root and the GridMap send a body each beside what they draw. */
-    private static final int SAMPLE_OBJECTS = 76;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
     private static final int GAMES = 2;
-    /** The scale of the Origin marker at the game's (0, 0, 0) in {@code bridge/sample/main.tscn}, which tells it from the others. */
+    /**
+     * The scale of the Origin marker at the game's (0, 0, 0) in {@code bridge/sample/main.tscn}, which tells it from the other bodies.
+     * The marker is a body with no shape, so the game sends its transform.
+     */
     private static final float ORIGIN_SCALE = 0.28f;
     /** How near the panel's centre the game's origin must be. */
     private static final double ORIGIN_TOLERANCE = 1e-3;
@@ -292,9 +292,10 @@ public final class ScreenshotDirector {
                 }
             }
             case WAITING_FOR_THE_OBJECTS -> {
-                if (waitUntil(gamesWithTheSample() == GAMES && GameObjectRenderer.objects(GAMES) == null,
-                        "the sample's objects in exactly %d games".formatted(GAMES))) {
-                    LOGGER.info("[screenshots] Both games sent the sample's {} objects", SAMPLE_OBJECTS);
+                if (waitUntil(gamesWithTheSample() == GAMES && GamePlay.bodies(GAMES) == null,
+                        "the sample's Origin marker in exactly %d games".formatted(GAMES))) {
+                    LOGGER.info("[screenshots] Both games sent the sample's Origin marker among {} and {} bodies", GamePlay.bodies(0).count(),
+                            GamePlay.bodies(1).count());
                     enter(Phase.CHECKING_THE_ORIGIN);
                 }
             }
@@ -503,11 +504,10 @@ public final class ScreenshotDirector {
                 }
             }
             case STOPPING -> {
-                if (waitUntil(!GamePlay.playing() && GameObjectRenderer.objects(0) == null && GameObjectRenderer.objects(1) == null
-                        && GameObjectRenderer.openBuffers() == 0 && GameObjectRenderer.openTextures() == 0
+                if (waitUntil(!GamePlay.playing() && GamePlay.bodies(0) == null && GamePlay.bodies(1) == null
                         && !GameViewRenderer.showing(0) && !GameViewRenderer.showing(1),
-                        "F8 to stop both games and clear their objects")) {
-                    LOGGER.info("[screenshots] F8 stopped both games, and their objects, buffers and textures are gone");
+                        "F8 to stop both games and clear their bodies and pictures")) {
+                    LOGGER.info("[screenshots] F8 stopped both games, and their bodies and pictures are gone");
                     enter(Phase.REMOVING_THE_AUTOLOAD);
                 }
             }
@@ -662,38 +662,31 @@ public final class ScreenshotDirector {
         return "rgb(%d, %d, %d)".formatted(red(abgr), green(abgr), blue(abgr));
     }
 
-    /** The live marker of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */
-    private static int marker(GameObjects objects, float scale) {
-        return firstObject(objects, id -> Math.abs(objects.transform(id, 0) - scale) < 1e-4
-                && Math.abs(objects.transform(id, 4) - scale) < 1e-4 && Math.abs(objects.transform(id, 8) - scale) < 1e-4);
-    }
-
-    /** The first live object that passes {@code test}, or -1. */
-    private static int firstObject(GameObjects objects, IntPredicate test) {
-        for (int id = 0; id < objects.capacity(); id++) {
-            if (objects.live(id) && test.test(id)) {
+    /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */
+    private static int marker(GameBodies bodies, float scale) {
+        for (int id = 0; id < bodies.capacity(); id++) {
+            if (bodies.placed(id) && Math.abs(bodies.transform(id, 0) - scale) < 1e-4 && Math.abs(bodies.transform(id, 4) - scale) < 1e-4
+                    && Math.abs(bodies.transform(id, 8) - scale) < 1e-4) {
                 return id;
             }
         }
         return -1;
     }
 
-    /** How many games have drawn the sample's objects, each in its own slot. */
+    /** How many games have sent the sample's Origin marker, each in its own slot. */
     private static int gamesWithTheSample() {
         int games = 0;
         for (int slot = 0; slot < GAMES; slot++) {
-            GameObjects objects = GameObjectRenderer.objects(slot);
-            games += objects != null && objects.count() == SAMPLE_OBJECTS ? 1 : 0;
+            games += markerPlace(slot, ORIGIN_SCALE) != null ? 1 : 0;
         }
         return games;
     }
 
     /** Where the marker with {@code scale} stands in the game in {@code slot}, or null without it. */
     private static double[] markerPlace(int slot, float scale) {
-        GameObjects objects = GameObjectRenderer.objects(slot);
-        int marker = objects == null ? -1 : marker(objects, scale);
-        return marker < 0 ? null
-                : new double[] {objects.transform(marker, 9), objects.transform(marker, 10), objects.transform(marker, 11)};
+        GameBodies bodies = GamePlay.bodies(slot);
+        int marker = bodies == null ? -1 : marker(bodies, scale);
+        return marker < 0 ? null : new double[] {bodies.transform(marker, 9), bodies.transform(marker, 10), bodies.transform(marker, 11)};
     }
 
     /** The centre of the Editor Monitor's panel where it floats at rest now, as the monitor draws it. Its size does not move it. */

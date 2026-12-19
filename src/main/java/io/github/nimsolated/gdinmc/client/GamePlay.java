@@ -4,8 +4,8 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.GameMessages;
-import io.github.nimsolated.gdinmc.game.GameObjects;
 import io.github.nimsolated.gdinmc.game.Placement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -73,6 +73,11 @@ public final class GamePlay {
 
     static void showMonitor() {
         hidesMonitor = false;
+    }
+
+    /** The bodies of the game in {@code slot}, or null while no game is in it. */
+    static @Nullable GameBodies bodies(int slot) {
+        return GAMES[slot] == null ? null : GAMES[slot].bodies();
     }
 
     /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
@@ -241,9 +246,8 @@ public final class GamePlay {
         Placement at = placement.movedRight(GAME_SPACING * slot);
         // First of all, so the game knows where its cells sit before any block comes.
         game.send(GameMessages.encodePlacement(at.corner(), at.cellOrigin(), at.turns()));
-        GameObjects objects = GameObjectRenderer.start(slot, game.inbox(), at);
         GameViewRenderer.start(slot, game, at);
-        GAMES[slot] = new GameBlocks(game, at, objects);
+        GAMES[slot] = new GameBlocks(game, at);
         WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
     }
 
@@ -265,7 +269,6 @@ public final class GamePlay {
     private static void free(int slot) {
         GAMES[slot] = null;
         WORLDS[slot] = null;
-        GameObjectRenderer.end(slot);
         GameViewRenderer.end(slot);
     }
 

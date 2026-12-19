@@ -14,7 +14,7 @@ const TONE_HZ := 440.0
 const FRAMES_PER_READING := 4096
 
 @onready var _tone: AudioStreamPlayer3D = $Tone
-@onready var _louder: MeshInstance3D = $Louder
+@onready var _louder: StaticBody3D = $Louder
 var _capture: AudioEffectCapture
 
 

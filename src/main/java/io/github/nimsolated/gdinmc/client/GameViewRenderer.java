@@ -139,7 +139,7 @@ public final class GameViewRenderer {
         }
     }
 
-    /** Whether the game in {@code slot} shows its own picture, so its objects need not be drawn. */
+    /** Whether the game in {@code slot} shows its own picture. */
     static boolean showing(int slot) {
         return GAMES[slot] != null && GAMES[slot].shown != null;
     }

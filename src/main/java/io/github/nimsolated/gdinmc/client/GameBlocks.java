@@ -5,7 +5,7 @@ import io.github.nimsolated.gdinmc.collision.OwnerCollision;
 import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameMessages;
-import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -45,8 +45,8 @@ final class GameBlocks {
     private final GameLink.Game game;
     private final Placement placement;
     private final BlockCells cells;
-    /** What the game draws, whose bodies the Owner meets. */
-    private final GameObjects objects;
+    /** The game's bodies, which the Owner meets. */
+    private final GameBodies bodies = new GameBodies();
     private final OwnerCollision collision = new OwnerCollision();
     private final double[] sentOwnerBox = new double[6];
     private final double[] sentOwnerLead = new double[3];
@@ -55,10 +55,9 @@ final class GameBlocks {
     private boolean ownerSent;
     private boolean ownerPresent;
 
-    GameBlocks(GameLink.Game game, Placement placement, GameObjects objects) {
+    GameBlocks(GameLink.Game game, Placement placement) {
         this.game = game;
         this.placement = placement;
-        this.objects = objects;
         cells = new BlockCells(placement);
     }
 
@@ -68,6 +67,10 @@ final class GameBlocks {
 
     Placement placement() {
         return placement;
+    }
+
+    GameBodies bodies() {
+        return bodies;
     }
 
     /** The game's blocks, which the same game's entities are near or not. */
@@ -86,7 +89,8 @@ final class GameBlocks {
             send(level, player);
         }
         // After the lead went out, so the next tick's move meets the bodies where they are now.
-        collision.update(objects);
+        game.inbox().replay(bodies);
+        collision.update(bodies);
     }
 
     /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */

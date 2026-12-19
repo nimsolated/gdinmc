@@ -9,8 +9,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.BodyShape;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
-import io.github.nimsolated.gdinmc.game.GameMessages.GameObject;
-import io.github.nimsolated.gdinmc.game.GameObjects;
+import io.github.nimsolated.gdinmc.game.GameBodies;
 import java.lang.management.ManagementFactory;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +22,7 @@ class OwnerCollisionTest {
     private static final double STEP = 0.6;
     private static final double CLOSE = 1e-6;
 
-    private final GameObjects objects = new GameObjects();
+    private final GameBodies bodies = new GameBodies();
     private final OwnerCollision collision = new OwnerCollision();
 
     @Test
@@ -193,7 +192,7 @@ class OwnerCollisionTest {
     @Test
     void theEdgeCheckFindsTheBodyUnderTheFeet() {
         body(0, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
-        collision.update(objects);
+        collision.update(bodies);
         assertTrue(collision.overlaps(underFeet(0, 0.8, 0)), "resting in its top");
         // The step's far face is at z -0.5, and the box is 0.6 deep.
         assertTrue(collision.overlaps(underFeet(0, 0.8, -0.75)), "over its edge by 0.05");
@@ -203,13 +202,11 @@ class OwnerCollisionTest {
     }
 
     @Test
-    void theEdgeCheckSkipsAnAreaAndAFreedBody() {
-        // The Bridge sends no body for an Area3D, only an object for what it draws.
-        objects.apply(new GameObject(0, -1, true, new int[0]));
-        place(0, at(0, 0.4f, 0));
+    void theEdgeCheckSkipsABodyOffTheOwnersLayerAndAFreedBody() {
+        body(0, 1, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
         body(1, OwnerCollision.OWNER_LAYER, 0, at(0, 0.4f, 0), box(1, 0.8f, 1));
-        objects.apply(new Free(GameMessages.FREE_OBJECT, 1));
-        collision.update(objects);
+        bodies.apply(new Free(GameMessages.FREE_OBJECT, 1));
+        collision.update(bodies);
         assertFalse(collision.overlaps(underFeet(0, 0.8, 0)));
     }
 
@@ -237,8 +234,8 @@ class OwnerCollisionTest {
             long before = threads.getCurrentThreadAllocatedBytes();
             for (int i = window * 300; i < (window + 1) * 300; i++) {
                 platform[10] = (i % 40) * 0.01f;
-                objects.applyTransform(0, platform, 0, 0);
-                collision.update(objects);
+                bodies.applyTransform(0, platform, 0);
+                collision.update(bodies);
                 // Round a circle 3 blocks wide, through the bodies. Each lap starts again from the same spot, because the box stuck in
                 // a corner shifts the rest of its lap away from them.
                 int step = i % 63;
@@ -272,19 +269,19 @@ class OwnerCollisionTest {
     }
 
     private double[] tick(double[] box, boolean onGround, double x, double y, double z) {
-        collision.update(objects);
+        collision.update(bodies);
         double[] move = {x, y, z};
         collision.adjust(box, move, onGround, STEP);
         return move;
     }
 
     private void body(int id, int mask, int flags, float[] transform, BodyShape... shapes) {
-        objects.apply(new Body(id, mask, flags, shapes));
+        bodies.apply(new Body(id, mask, flags, shapes));
         place(id, transform);
     }
 
     private void place(int id, float[] transform) {
-        objects.applyTransform(id, transform, 0, 0);
+        bodies.applyTransform(id, transform, 0);
     }
 
     private static BodyShape box(float x, float y, float z) {

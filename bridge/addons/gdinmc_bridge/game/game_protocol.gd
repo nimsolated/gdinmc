@@ -4,16 +4,10 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 6
+const GAME_PROTOCOL_VERSION := 7
 const HEADER_BYTES := 5
 
-## Every MATERIAL message has this size, so a material is checked for changes in a reused array.
-const MATERIAL_MESSAGE_BYTES := HEADER_BYTES + 47
-## Every SPRITE message has this size, so a sprite is checked for changes in a reused array.
-const SPRITE_MESSAGE_BYTES := HEADER_BYTES + 42
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
-## A POINTS message's first point starts here, after its object id and its count. Each point is x, y, z as f32.
-const POINTS_FIRST_BYTE := HEADER_BYTES + 8
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
 const REGION_BYTES := 6 * 4
 ## A box of a block shape is min x, y, z then max x, y, z, as f32.
@@ -60,19 +54,13 @@ const EFFECT_BYTES := 4 + 1 + 4
 ## ENTITIES' TARGET: the target's entity id, -1 for none.
 const TARGET_BYTES := 4
 
+## 2 to 7 and 12 stay reserved: they carried the scene Minecraft drew before Godot drew it itself.
 enum MessageType {
 	HELLO = 1,
-	MESH = 2,
-	TEXTURE = 3,
-	MATERIAL = 4,
-	OBJECT = 5,
-	SPRITE = 6,
-	INSTANCES = 7,
 	FREE = 8,
 	TRANSFORMS = 9,
 	BLOCK_REGIONS = 10,
 	BODY = 11,
-	POINTS = 12,
 	QUERY = 13,
 	## The first message of the game's second connection, its view link, which carries its pictures.
 	VIEW_HELLO = 14,
@@ -175,10 +163,8 @@ enum ShapeType {
 	PLANE = 7,
 }
 
+## 1 to 3 stay reserved: they freed the meshes, textures and materials Minecraft drew with.
 enum FreeKind {
-	MESH = 1,
-	TEXTURE = 2,
-	MATERIAL = 3,
 	OBJECT = 4,
 }
 
@@ -207,114 +193,6 @@ static func encode_hello(token: String) -> PackedByteArray:
 	message.put_u16(bytes.size())
 	message.put_data(bytes)
 	return message.data_array
-
-
-## [param surfaces] holds one array per surface in [method Mesh.surface_get_arrays]'s layout, with the vertex, normal, UV
-## and index arrays filled and the colour array null when the surface has none; an empty array is a surface sent empty.
-static func encode_mesh(id: int, surfaces: Array[Array]) -> PackedByteArray:
-	var message := _begin(MessageType.MESH)
-	message.put_u32(id)
-	message.put_u32(surfaces.size())
-	for surface in surfaces:
-		if surface.is_empty():
-			message.put_u32(0)
-			message.put_u32(0)
-			message.put_u8(0)
-			continue
-		var vertices: PackedVector3Array = surface[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = surface[Mesh.ARRAY_NORMAL]
-		var uvs: PackedVector2Array = surface[Mesh.ARRAY_TEX_UV]
-		var indices: PackedInt32Array = surface[Mesh.ARRAY_INDEX]
-		var colors: Variant = surface[Mesh.ARRAY_COLOR]
-		message.put_u32(vertices.size())
-		message.put_u32(indices.size())
-		message.put_u8(0 if colors == null else 1)
-		message.put_data(vertices.to_byte_array())
-		message.put_data(normals.to_byte_array())
-		message.put_data(uvs.to_byte_array())
-		if colors != null:
-			for color: Color in colors:
-				message.put_u8(color.r8)
-				message.put_u8(color.g8)
-				message.put_u8(color.b8)
-				message.put_u8(color.a8)
-		message.put_data(indices.to_byte_array())
-	return _end(message)
-
-
-## [param rgba] is [code]width * height * 4[/code] bytes, row 0 at the top.
-static func encode_texture(id: int, width: int, height: int, rgba: PackedByteArray) -> PackedByteArray:
-	var message := _begin(MessageType.TEXTURE)
-	message.put_u32(id)
-	message.put_u16(width)
-	message.put_u16(height)
-	message.put_data(rgba)
-	return _end(message)
-
-
-## Writes a whole MATERIAL message into [param bytes] in place, so polling a material allocates nothing.
-static func write_material(bytes: PackedByteArray, id: int, albedo: Color, texture_id: int, transparency: int,
-		alpha_threshold: float, cull: int, flags: int, uv_scale: Vector2, uv_offset: Vector2) -> void:
-	bytes.resize(MATERIAL_MESSAGE_BYTES)
-	bytes.encode_u32(0, MATERIAL_MESSAGE_BYTES - 4)
-	bytes[4] = MessageType.MATERIAL
-	bytes.encode_u32(5, id)
-	bytes.encode_float(9, albedo.r)
-	bytes.encode_float(13, albedo.g)
-	bytes.encode_float(17, albedo.b)
-	bytes.encode_float(21, albedo.a)
-	bytes.encode_s32(25, texture_id)
-	bytes[29] = transparency
-	bytes.encode_float(30, alpha_threshold)
-	bytes[34] = cull
-	bytes[35] = flags
-	bytes.encode_float(36, uv_scale.x)
-	bytes.encode_float(40, uv_scale.y)
-	bytes.encode_float(44, uv_offset.x)
-	bytes.encode_float(48, uv_offset.y)
-
-
-static func encode_object(id: int, mesh_id: int, visible: bool, material_ids: PackedInt32Array) -> PackedByteArray:
-	var message := _begin(MessageType.OBJECT)
-	message.put_u32(id)
-	message.put_32(mesh_id)
-	message.put_u8(1 if visible else 0)
-	message.put_u16(material_ids.size())
-	message.put_data(material_ids.to_byte_array())
-	return _end(message)
-
-
-## Writes a whole SPRITE message into [param bytes] in place, so a frame change allocates nothing. [param rect] is the quad on
-## the plane of [param axis] in the sprite's own space; [param uv_scale] and [param uv_offset] put the frame on the quad.
-## [param billboard] is the sprite's BaseMaterial3D.BillboardMode: disabled, enabled or Y-billboard.
-static func write_sprite(bytes: PackedByteArray, id: int, texture_id: int, axis: Vector3.Axis, rect: Rect2, uv_scale: Vector2,
-		uv_offset: Vector2, billboard: BaseMaterial3D.BillboardMode) -> void:
-	bytes.resize(SPRITE_MESSAGE_BYTES)
-	bytes.encode_u32(0, SPRITE_MESSAGE_BYTES - 4)
-	bytes[4] = MessageType.SPRITE
-	bytes.encode_u32(5, id)
-	bytes.encode_s32(9, texture_id)
-	bytes[13] = axis
-	bytes.encode_float(14, rect.position.x)
-	bytes.encode_float(18, rect.position.y)
-	bytes.encode_float(22, rect.size.x)
-	bytes.encode_float(26, rect.size.y)
-	bytes.encode_float(30, uv_scale.x)
-	bytes.encode_float(34, uv_scale.y)
-	bytes.encode_float(38, uv_offset.x)
-	bytes.encode_float(42, uv_offset.y)
-	bytes[46] = billboard
-
-
-## [param floats] is a MultiMesh buffer's floats for each instance: its transform a row at a time, then its colour and its custom
-## data when [param flags] says (1 colours, 2 custom data).
-static func encode_instances(id: int, floats: PackedFloat32Array, flags: int) -> PackedByteArray:
-	var message := _begin(MessageType.INSTANCES)
-	message.put_u32(id)
-	message.put_u32(floats.size() / (12 + (4 if flags & 1 else 0) + (4 if flags & 2 else 0)))
-	message.put_u8(flags)
-	message.put_data(floats.to_byte_array())
-	return _end(message)
 
 
 static func encode_free(kind: FreeKind, id: int) -> PackedByteArray:
@@ -380,16 +258,6 @@ static func write_transform(bytes: PackedByteArray, index: int, id: int, transfo
 	bytes.encode_float(at + 40, transform.origin.x)
 	bytes.encode_float(at + 44, transform.origin.y)
 	bytes.encode_float(at + 48, transform.origin.z)
-
-
-## Makes [param bytes] a whole POINTS message for object [param id] with room for [param count] points, x, y, z each from
-## [constant POINTS_FIRST_BYTE] on, in the game's space. Allocates nothing once [param bytes] has had this size.
-static func begin_points(bytes: PackedByteArray, id: int, count: int) -> void:
-	bytes.resize(POINTS_FIRST_BYTE + count * 12)
-	bytes.encode_u32(0, bytes.size() - 4)
-	bytes[4] = MessageType.POINTS
-	bytes.encode_u32(HEADER_BYTES, id)
-	bytes.encode_u32(HEADER_BYTES + 4, count)
 
 
 ## Region [param index] of a BLOCK_REGIONS message in [param bytes], which grows to hold it. [param region] holds whole cells.
