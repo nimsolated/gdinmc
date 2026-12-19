@@ -84,11 +84,11 @@ public final class BlockCells {
         cellOrigin = placement.cellOrigin();
     }
 
-    /** Takes the game's latest regions, if new ones came since the last call. */
-    public void take(Regions latest) {
+    /** Takes the game's latest regions, if new ones came since the last call, and says whether they did. */
+    public boolean take(Regions latest) {
         synchronized (latest) {
             if (!latest.fresh) {
-                return;
+                return false;
             }
             if (regions.length < latest.count * GameMessages.REGION_INTS) {
                 regions = new int[latest.boxes.length];
@@ -97,6 +97,7 @@ public final class BlockCells {
             regionCount = latest.count;
             latest.fresh = false;
             regionsMoved = true;
+            return true;
         }
     }
 
@@ -518,6 +519,11 @@ public final class BlockCells {
             GameMessages.decodeRegions(payload, regions, boxes);
             count = regions;
             fresh = true;
+        }
+
+        /** Whether regions came that the client tick has not taken yet. */
+        public synchronized boolean fresh() {
+            return fresh;
         }
     }
 }

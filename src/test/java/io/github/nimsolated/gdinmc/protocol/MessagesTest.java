@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
@@ -41,8 +42,8 @@ class MessagesTest {
 
     @Test
     void helloMatchesTheExample() throws ProtocolException {
-        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(5, "abc123", 0x000a0b2cL))));
-        assertEquals(new Hello(5, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
+        assertArrayEquals(examples.get("hello"), bytes(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, "abc123", 0x000a0b2cL))));
+        assertEquals(new Hello(Messages.PROTOCOL_VERSION, "abc123", 0x000a0b2cL), Messages.decodeHello(payload("hello")));
     }
 
     @Test
@@ -77,7 +78,37 @@ class MessagesTest {
     @Test
     void viewMatchesTheExample() {
         float[] identity = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-        assertArrayEquals(examples.get("view"), bytes(Messages.encodeView(7, 4, 2, new float[] {1, 2, 3}, identity, 0.5f, 0.05f, 256)));
+        assertArrayEquals(examples.get("view"),
+                bytes(Messages.encodeView(7, 4, 2, new float[] {1, 2, 3}, identity, -0.5f, 0.75f, -0.25f, 0.5f, 0.05f, 256)));
+    }
+
+    @Test
+    void viewBoundsMatchTheExample() throws ProtocolException {
+        ViewBounds bounds = Messages.decodeViewBounds(payload("view_bounds"));
+        assertEquals(ViewBounds.BOXES, bounds.kind());
+        assertArrayEquals(new float[] {-1, -2, -3, 4, 5, 6, 16, 0, 16, 17, 1, 17}, bounds.boxes());
+    }
+
+    @Test
+    void viewBoundsWithAnUnknownKindOrAWrongCountAreRefusedAndABrokenBoxIsEverywhere() throws ProtocolException {
+        ByteBuffer unknown = copyOf(payload("view_bounds"));
+        unknown.put(0, (byte) 3);
+        assertThrows(ProtocolException.class, () -> Messages.decodeViewBounds(unknown));
+        ByteBuffer nothingWithBoxes = copyOf(payload("view_bounds"));
+        nothingWithBoxes.put(0, (byte) ViewBounds.NOTHING);
+        assertThrows(ProtocolException.class, () -> Messages.decodeViewBounds(nothingWithBoxes));
+        ByteBuffer oneTooMany = copyOf(payload("view_bounds"));
+        oneTooMany.order(ByteOrder.LITTLE_ENDIAN).putShort(1, (short) 3);
+        assertThrows(ProtocolException.class, () -> Messages.decodeViewBounds(oneTooMany));
+        // The second box's min y, the 3 bytes of kind and count and 7 floats in.
+        int secondMinY = Messages.VIEW_BOUNDS_HEAD_BYTES + 7 * 4;
+        ByteBuffer inside = copyOf(payload("view_bounds"));
+        inside.order(ByteOrder.LITTLE_ENDIAN).putFloat(secondMinY, Float.NaN);
+        assertEquals(ViewBounds.EVERYWHERE, Messages.decodeViewBounds(inside).kind());
+        ByteBuffer turned = copyOf(payload("view_bounds"));
+        turned.order(ByteOrder.LITTLE_ENDIAN).putFloat(secondMinY, 9);
+        assertEquals(ViewBounds.EVERYWHERE, Messages.decodeViewBounds(turned).kind());
+        assertEquals(ViewBounds.NOTHING, Messages.decodeViewBounds(ByteBuffer.wrap(new byte[] {0, 0, 0})).kind());
     }
 
     @Test
@@ -153,6 +184,11 @@ class MessagesTest {
     private static ByteBuffer payload(String name) {
         byte[] message = examples.get(name);
         return ByteBuffer.wrap(message, Messages.HEADER_BYTES, message.length - Messages.HEADER_BYTES).slice();
+    }
+
+    /** A copy to change, since an example's payload shares the example's bytes. */
+    private static ByteBuffer copyOf(ByteBuffer payload) {
+        return ByteBuffer.allocate(payload.remaining()).put(payload).flip();
     }
 
     private static byte[] bytes(ByteBuffer buffer) {

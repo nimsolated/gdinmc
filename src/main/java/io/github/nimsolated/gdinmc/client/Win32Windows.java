@@ -12,7 +12,8 @@ import org.lwjgl.glfw.GLFWNativeWin32;
 /** {@link WindowStacking} on Windows. Window handles are GLFW's for Minecraft and the Bridge's HWND for the editor. */
 final class Win32Windows {
 
-    private static final int RESTACK_ONLY = WinUser.SWP_NOMOVE | WinUser.SWP_NOSIZE | WinUser.SWP_NOACTIVATE;
+    /** Posted, not sent, so Minecraft does not stop while a game or the editor handles no window messages, as in a long wait. */
+    private static final int RESTACK_ONLY = WinUser.SWP_NOMOVE | WinUser.SWP_NOSIZE | WinUser.SWP_NOACTIVATE | WinUser.SWP_ASYNCWINDOWPOS;
     private static final DWORD NEXT = new DWORD(WinUser.GW_HWNDNEXT);
     /** Hidden windows to step over, such as the input method windows each program owns. Far more than a desktop has between two. */
     private static final int MOST_HIDDEN_WINDOWS = 64;

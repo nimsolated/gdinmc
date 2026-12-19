@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(5)
+	assert_int(hello[&"version"]).is_equal(6)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -39,9 +39,17 @@ func test_frame_header_then_pixels_match_the_example() -> void:
 func test_view_matches_the_example() -> void:
 	assert_dict(BridgeProtocol.decode(_examples["view"])).is_equal({
 		&"type": BridgeProtocol.MessageType.VIEW, &"view": 7, &"size": Vector2i(4, 2),
-		&"transform": Transform3D(Basis.IDENTITY, Vector3(1, 2, 3)), &"tan_half_fov": 0.5, &"near": 0.05000000074505806,
-		&"far": 256.0,
+		&"transform": Transform3D(Basis.IDENTITY, Vector3(1, 2, 3)), &"window": Rect2(-0.5, -0.25, 1.25, 0.75),
+		&"near": 0.05000000074505806, &"far": 256.0,
 	})
+
+
+func test_view_bounds_match_the_example() -> void:
+	var boxes: Array[AABB] = [AABB(Vector3(-1, -2, -3), Vector3(5, 7, 9)), AABB(Vector3(16, 0, 16), Vector3.ONE)]
+	assert_array(BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.BOXES, boxes)).is_equal(_examples["view_bounds"])
+	# Any kind but boxes sends none.
+	var everywhere := "04000000070200 00".replace(" ", "").hex_decode()
+	assert_array(BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, boxes)).is_equal(everywhere)
 
 
 func test_view_frame_header_then_colour_and_depth_match_the_example() -> void:

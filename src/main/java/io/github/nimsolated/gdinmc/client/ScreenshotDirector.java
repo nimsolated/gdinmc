@@ -8,6 +8,7 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.game.GameBodies;
+import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import java.io.IOException;
@@ -65,7 +66,8 @@ import org.slf4j.Logger;
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's 76 Game Objects in each game. In each game the sample's
  * Origin marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
- * it floated at rest at Play, game 1's 16 blocks east of it.
+ * it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back 25 ticks, as a slow Minecraft
+ * does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
  *
  * <p>Then it checks the games' own pictures in the world (ADR 0008), with the GUI hidden so no crosshair or hand covers them. The
  * sample's ShaderBox, which only Godot can draw, must show its shader's green. The TiltedBox's left face, which no light of the
@@ -137,6 +139,18 @@ public final class ScreenshotDirector {
      */
     private static final float HELD_TURN = -20f;
     private static final double HELD_STEP_EAST = 1;
+    /** How long the run holds back each game's first blocks after its first regions, as a slow Minecraft does on CI. */
+    private static final int FIRST_BLOCKS_HELD_TICKS = 25;
+    /** The sample's FrontBall and Character: x and z in the game's space, then how high the body's origin rests over the floor. */
+    private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}};
+    /** How long the resting bodies must stay put, so a body falling past its resting height does not count. */
+    private static final int TICKS_AT_REST = 20;
+    /** How far the Owner steps back from where it started, along the games' +Z, to look away from them and then see them small. */
+    private static final double FAR_AWAY = 48;
+    /** Frames that must pass with no VIEW asking for a picture while the games are behind the camera. */
+    private static final int FRAMES_LOOKING_AWAY = 20;
+    /** From afar, the sample shows in a small part of the screen, and its picture must cover less than this share of the full one. */
+    private static final double MAX_SHARE_FROM_AFAR = 0.25;
     /**
      * How many pixels the Origin marker's left, top and bottom edge in the held picture may sit from where the game draws them from the
      * new place. Its right edge borders the east face the step shows, which the held picture never saw.
@@ -152,10 +166,12 @@ public final class ScreenshotDirector {
 
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, WAITING_FOR_THE_PICTURES,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
+        WAITING_FOR_THE_PICTURES,
         CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
         CHECKING_THE_ENTITY_IN_FRONT, HOLDING_THE_VIEWS, CHECKING_THE_HELD_PICTURE, CHECKING_THE_NEW_PICTURE, STEPPING_BACK,
-        HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, FOCUS_TO_STOP, STOPPING,
+        HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, LOOKING_AWAY, SEEING_NO_VIEWS, FACING_FROM_AFAR, LEAVING_AFAR,
+        FOCUS_TO_STOP, STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -189,9 +205,11 @@ public final class ScreenshotDirector {
     private static long picturesBefore;
     private static long framesDrawn;
     private static long framesBefore;
+    private static int viewsBefore;
     /** {@link GameViewRenderer#delayNanos} when the measuring began. */
     private static long delayBefore;
     private static boolean measuredLarge;
+    private static int ticksAtRest;
 
     private ScreenshotDirector() {
     }
@@ -283,6 +301,7 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_FIRST_SCAN -> {
                 // The editor's first scan of the fresh project can end after its first picture, and Play does nothing until then.
                 if (ticksInPhase >= TICKS_FOR_THE_FIRST_SCAN) {
+                    GameBlocks.firstBlocksHeldTicks = FIRST_BLOCKS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     enter(Phase.STARTING_THE_GAMES);
                 }
@@ -312,6 +331,17 @@ public final class ScreenshotDirector {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
                     minecraft.options.hideGui = true;
+                    enter(Phase.CHECKING_THE_BODIES_REST);
+                }
+            }
+            case CHECKING_THE_BODIES_REST -> {
+                double feet = minecraft.player.getY();
+                ticksAtRest = bodiesAtRest(0, feet) && bodiesAtRest(1, feet) ? ticksAtRest + 1 : 0;
+                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall and Character to rest on the floor in both games, with their first"
+                        + " blocks %d ticks late, the bodies nearest are %s and %s".formatted(FIRST_BLOCKS_HELD_TICKS, bodiesNear(0, feet),
+                        bodiesNear(1, feet)))) {
+                    LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
+                            FIRST_BLOCKS_HELD_TICKS);
                     enter(Phase.WAITING_FOR_THE_PICTURES);
                 }
             }
@@ -502,11 +532,56 @@ public final class ScreenshotDirector {
                         GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), 1920, 1080);
                         enter(Phase.MEASURING);
                     } else {
-                        minecraft.options.hideGui = false;
-                        // Play ended Focus, so G brings it back for F8.
-                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                        enter(Phase.FOCUS_TO_STOP);
+                        placeBeforeTheMove = minecraft.player.position();
+                        double[] back = {0, 0, 1};
+                        GamePlay.placement(0).turnToWorld(back);
+                        minecraft.player.moveTo(placeBeforeTheMove.x + back[0] * FAR_AWAY, placeBeforeTheMove.y,
+                                placeBeforeTheMove.z + back[2] * FAR_AWAY, yaw, pitch);
+                        yaw = START_YAW - 180;
+                        enter(Phase.LOOKING_AWAY);
                     }
+                }
+            }
+            case LOOKING_AWAY -> {
+                if (waitUntil(!GameViewRenderer.drawing(0) && !GameViewRenderer.drawing(1), "both games to be out of view")) {
+                    viewsBefore = GameViewRenderer.viewsSent(0);
+                    framesBefore = framesDrawn;
+                    enter(Phase.SEEING_NO_VIEWS);
+                }
+            }
+            case SEEING_NO_VIEWS -> {
+                if (GameViewRenderer.viewsSent(0) != viewsBefore || GameViewRenderer.showing(0)) {
+                    throw failed("Game 0 was asked for a picture, or showed one, while it was behind the camera");
+                }
+                if (waitUntil(framesDrawn >= framesBefore + FRAMES_LOOKING_AWAY, "frames while looking away from the games")) {
+                    LOGGER.info("[screenshots] Looking away from both games {} blocks back, game 0 was asked for no picture in {} frames",
+                            (int) FAR_AWAY, FRAMES_LOOKING_AWAY);
+                    yaw = START_YAW;
+                    picturesBefore = GameViewRenderer.picturesShown(0);
+                    enter(Phase.FACING_FROM_AFAR);
+                }
+            }
+            case FACING_FROM_AFAR -> {
+                // Waited for, not read once: a body the Owner pushed, or a probe marker that follows the Owner, may pass near the
+                // camera for a while, and the game then rightly asks for more of the picture.
+                double share = GameViewRenderer.lastPictureShare(0);
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP
+                        && share < MAX_SHARE_FROM_AFAR, "game 0 to ask for less than %.0f%% of the full picture from %d blocks back, it"
+                        .formatted(MAX_SHARE_FROM_AFAR * 100, (int) FAR_AWAY) + " asked for %.0f%%: %s".formatted(share * 100,
+                        GameViewRenderer.lastAsk(0)))) {
+                    LOGGER.info("[screenshots] From {} blocks back, game 0 asks for {}% of the full picture: {}", (int) FAR_AWAY,
+                            String.format(Locale.ROOT, "%.1f", share * 100), GameViewRenderer.lastAsk(0));
+                    pendingShot = "view_far.png";
+                    enter(Phase.LEAVING_AFAR);
+                }
+            }
+            case LEAVING_AFAR -> {
+                if (pendingShot == null) {
+                    minecraft.player.moveTo(placeBeforeTheMove.x, placeBeforeTheMove.y, placeBeforeTheMove.z, yaw, pitch);
+                    minecraft.options.hideGui = false;
+                    // Play ended Focus, so G brings it back for F8.
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    enter(Phase.FOCUS_TO_STOP);
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -683,6 +758,64 @@ public final class ScreenshotDirector {
             }
         }
         return -1;
+    }
+
+    /** Whether a body of the game in {@code slot} rests at each of RESTING_BODIES' places, over the floor at {@code feet}. */
+    private static boolean bodiesAtRest(int slot, double feet) {
+        GameBodies bodies = GamePlay.bodies(slot);
+        Placement placement = GamePlay.placement(slot);
+        if (bodies == null || placement == null) {
+            return false;
+        }
+        for (double[] resting : RESTING_BODIES) {
+            boolean rests = false;
+            for (int id = 0; id < bodies.capacity() && !rests; id++) {
+                if (bodies.placed(id) && Math.abs(bodies.transform(id, 9) - resting[0]) < 0.25
+                        && Math.abs(bodies.transform(id, 11) - resting[1]) < 0.25) {
+                    double[] at = {bodies.transform(id, 9), bodies.transform(id, 10), bodies.transform(id, 11)};
+                    placement.toWorld(at);
+                    rests = Math.abs(at[1] - feet - resting[2]) < 0.1;
+                }
+            }
+            if (!rests) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * For a failed rest: how far the game in {@code slot} got, and the body nearest each of RESTING_BODIES' places, as game x, height
+     * over {@code feet}, game z.
+     */
+    private static String bodiesNear(int slot, double feet) {
+        GameBodies bodies = GamePlay.bodies(slot);
+        Placement placement = GamePlay.placement(slot);
+        if (bodies == null || placement == null) {
+            return "none in game " + slot;
+        }
+        StringBuilder text = new StringBuilder("%d transform changes and %d pictures shown [".formatted(bodies.transformChanges(),
+                GameViewRenderer.picturesShown(slot)));
+        for (double[] resting : RESTING_BODIES) {
+            int nearest = -1;
+            double nearestDistance = Double.MAX_VALUE;
+            for (int id = 0; id < bodies.capacity(); id++) {
+                double distance = bodies.placed(id) ? Math.hypot(bodies.transform(id, 9) - resting[0], bodies.transform(id, 11) - resting[1])
+                        : Double.MAX_VALUE;
+                if (distance < nearestDistance) {
+                    nearest = id;
+                    nearestDistance = distance;
+                }
+            }
+            if (nearest < 0) {
+                text.append(" none");
+                continue;
+            }
+            double[] at = {bodies.transform(nearest, 9), bodies.transform(nearest, 10), bodies.transform(nearest, 11)};
+            placement.toWorld(at);
+            text.append(" (%.2f, %.2f, %.2f)".formatted(bodies.transform(nearest, 9), at[1] - feet, bodies.transform(nearest, 11)));
+        }
+        return text.append(" ]").toString();
     }
 
     /** How many games have sent the sample's Origin marker, each in its own slot. */

@@ -4,7 +4,8 @@ extends Node
 ## the mod puts it, at Minecraft's camera with its bobbing, and draws the world the game's scene lives in on a clear background.
 ## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader. Both go back on the view link, the
 ## game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
-## 3D, and the mod keeps it behind Minecraft's window.
+## 3D, and the mod keeps it behind Minecraft's window. A VIEW_BOUNDS tells the mod what the world draws, so a VIEW asks only for
+## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all.
 
 signal connection_lost
 
@@ -17,6 +18,11 @@ const WORLD_DEPTH_SHADER := preload("world_depth.gdshader")
 const DEPTH_LAYER := 1 << 19
 ## The game's frame rate when its project sets none, as the editor's Bridge paces the editor behind Minecraft.
 const MAX_FPS_BEHIND_MINECRAFT := 240
+## How often a VIEW_BOUNDS goes out. A node that moves out of the last bounds is cut off at their edge until the next.
+const BOUNDS_PER_SECOND := 20
+## [P] The side of the cells the bounds gather nodes in, one box per cell, so a node far from the rest, such as one that follows
+## the player, has a box of its own and does not stretch the scene's box round the camera.
+const BOUNDS_CELL_SIZE := 16.0
 ## The root's quality settings, which the picture's viewport takes so the world looks as the project sets it.
 const QUALITY_SETTINGS: Array[StringName] = [&"msaa_3d", &"screen_space_aa", &"use_taa", &"use_debanding",
 		&"scaling_3d_mode", &"scaling_3d_scale", &"fsr_sharpness", &"texture_mipmap_bias", &"anisotropic_filtering_level",
@@ -37,6 +43,11 @@ var _plain_environment := Environment.new()
 var _next_view: Dictionary = {}
 ## The VIEW drawn in this frame, read once the frame is drawn, or -1.
 var _drawn_view := -1
+## Every GeometryInstance3D and FogVolume in the tree but this node's own, as a set: what the world's bounds are made of.
+var _drawables: Dictionary[VisualInstance3D, bool] = {}
+## Per cell of BOUNDS_CELL_SIZE, the box round the nodes whose centre is in it. Kept to be cleared, not made, at each VIEW_BOUNDS.
+var _cell_boxes: Dictionary[Vector3i, AABB] = {}
+var _next_bounds_usec := 0
 
 
 ## [param game] is the id this game's WELCOME gave.
@@ -97,9 +108,16 @@ func _ready() -> void:
 		var viewport: SubViewport = pair[0]
 		var camera: Camera3D = pair[1]
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		# The frustum's height is set and its width follows the picture's aspect, which Minecraft makes the window's own.
+		camera.keep_aspect = Camera3D.KEEP_HEIGHT
 		viewport.add_child(camera)
 		camera.current = true
 		add_child(viewport)
+	var tree := get_tree()
+	for node in tree.root.find_children("*", "VisualInstance3D", true, false):
+		_on_node_added(node)
+	tree.node_added.connect(_on_node_added)
+	tree.node_removed.connect(_on_node_removed)
 
 
 func _exit_tree() -> void:
@@ -116,21 +134,27 @@ func _on_message(message: Dictionary) -> void:
 
 func _on_process_frame() -> void:
 	_link.poll()
+	var now := Time.get_ticks_usec()
+	if now >= _next_bounds_usec:
+		_next_bounds_usec = now + 1000000 / BOUNDS_PER_SECOND
+		_link.send(_view_bounds())
 	if _next_view.is_empty():
 		return
 	var view := _next_view
 	_next_view = {}
+	for camera: Camera3D in [_picture_camera, _depth_camera]:
+		camera.transform = view[&"transform"]
+	# A VIEW with no picture still moves the cameras, as the game's sound is heard from the picture's.
 	var size: Vector2i = view[&"size"]
+	if size.x == 0 or size.y == 0:
+		return
+	var window: Rect2 = view[&"window"]
 	var near: float = view[&"near"]
 	var far: float = view[&"far"]
-	var tan_half_fov: float = view[&"tan_half_fov"]
 	_picture.size = size
 	_depth.size = size
 	for camera: Camera3D in [_picture_camera, _depth_camera]:
-		camera.transform = view[&"transform"]
-		camera.fov = rad_to_deg(2.0 * atan(tan_half_fov))
-		camera.near = near
-		camera.far = far
+		camera.set_frustum(window.size.y * near, window.get_center() * near, near, far)
 	# The game's own camera says what its world looks like. It no longer says where it is seen from.
 	var game_camera := get_tree().root.get_camera_3d()
 	var environment: Environment = null
@@ -148,6 +172,51 @@ func _on_process_frame() -> void:
 	_picture.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_depth.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_drawn_view = view[&"view"]
+
+
+## The VIEW_BOUNDS of what the picture would draw now, in the world's global space.
+func _view_bounds() -> PackedByteArray:
+	var game_camera := get_tree().root.get_camera_3d()
+	var world := _picture.find_world_3d()
+	var environment := game_camera.environment if game_camera and game_camera.environment else world.environment
+	if environment == null:
+		environment = world.fallback_environment
+	# A background or volumetric fog covers the whole picture, wherever the nodes are.
+	if environment and (environment.background_mode != Environment.BG_CLEAR_COLOR or environment.volumetric_fog_enabled):
+		return BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, [])
+	var cull_mask := game_camera.cull_mask if game_camera else 0xFFFFFFFF
+	_cell_boxes.clear()
+	for node: VisualInstance3D in _drawables:
+		if node.is_visible_in_tree() and (node.layers & cull_mask) != 0 and node.get_world_3d() == world:
+			var box := node.global_transform * node.get_aabb()
+			if not box.is_finite():
+				return BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, [])
+			var cell := Vector3i((box.get_center() / BOUNDS_CELL_SIZE).floor())
+			var cell_box: AABB = _cell_boxes.get(cell, box)
+			_cell_boxes[cell] = cell_box.merge(box)
+	if _cell_boxes.is_empty():
+		return BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.NOTHING, [])
+	var boxes: Array[AABB] = []
+	boxes.assign(_cell_boxes.values())
+	# shortcut: past the most boxes one box goes round them all, so a scene spread over that many cells asks for the space
+	# between them too; merge the nearest boxes instead if that ever matters.
+	if boxes.size() > BridgeProtocol.MAX_VIEW_BOUNDS_BOXES:
+		var all := boxes[0]
+		for box in boxes:
+			all = all.merge(box)
+		boxes = [all]
+	return BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.BOXES, boxes)
+
+
+func _on_node_added(node: Node) -> void:
+	if (node is GeometryInstance3D or node is FogVolume) and not is_ancestor_of(node):
+		_drawables[node as VisualInstance3D] = true
+
+
+func _on_node_removed(node: Node) -> void:
+	# A typed Dictionary refuses a key of another type, even to erase it.
+	if node is VisualInstance3D:
+		_drawables.erase(node)
 
 
 ## shortcut: get_image() waits for the GPU, about 4 ms a picture at 1080p; read asynchronously, as frame_capture.gd does, if that

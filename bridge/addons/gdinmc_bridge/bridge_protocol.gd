@@ -6,13 +6,13 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 5
+const PROTOCOL_VERSION := 6
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
 ## A VIEW_FRAME's header: its view id, width and height.
 const VIEW_FRAME_HEADER_BYTES := HEADER_BYTES + 12
-const VIEW_BYTES := HEADER_BYTES + 72
+const VIEW_BYTES := HEADER_BYTES + 84
 
 enum MessageType {
 	HELLO = 1,
@@ -22,6 +22,8 @@ enum MessageType {
 	CURSOR_SHAPE = 5,
 	## On a view link: the game's picture of its world for a VIEW, its colour then its depth.
 	VIEW_FRAME = 6,
+	## On a view link: what the game's world draws, so Minecraft asks only for the part of its screen that shows it.
+	VIEW_BOUNDS = 7,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -38,6 +40,15 @@ enum MessageType {
 	## On a view link: where the game's world camera stands for its next picture, and how it sees.
 	VIEW = 112,
 }
+
+## What a VIEW_BOUNDS says the game's world draws: nothing, what is inside some boxes, or the whole screen, as a sky does.
+enum ViewBoundsKind {
+	NOTHING = 0,
+	BOXES = 1,
+	EVERYWHERE = 2,
+}
+## [P] The most boxes a VIEW_BOUNDS holds, as the mod reads them.
+const MAX_VIEW_BOUNDS_BOXES := 64
 
 
 ## [param editor_window] is the editor window's native handle, which the mod uses to keep
@@ -77,6 +88,22 @@ static func encode_view_frame_header(view: int, size: Vector2i) -> PackedByteArr
 	header.put_u32(size.x)
 	header.put_u32(size.y)
 	return header.data_array
+
+
+## [param boxes], at most [constant MAX_VIEW_BOUNDS_BOXES], are in the game's world space and only sent for
+## [constant ViewBoundsKind.BOXES]. The other kinds send none.
+static func encode_view_bounds(kind: int, boxes: Array[AABB]) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u8(kind)
+	if kind != ViewBoundsKind.BOXES:
+		payload.put_u16(0)
+		return _message(MessageType.VIEW_BOUNDS, payload.data_array)
+	payload.put_u16(boxes.size())
+	for box in boxes:
+		for corner: Vector3 in [box.position, box.end]:
+			for axis in 3:
+				payload.put_float(corner[axis])
+	return _message(MessageType.VIEW_BOUNDS, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -192,10 +219,17 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			var x_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
 			var y_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
 			var z_axis := Vector3(reader.get_float(), reader.get_float(), reader.get_float())
+			# The window is where the picture's edges lie at distance 1 along the view, x to the right and y up: its position
+			# is the left and bottom edge, its end the right and top. A size of 0 asks for no picture.
+			var left := reader.get_float()
+			var right := reader.get_float()
+			var bottom := reader.get_float()
+			var top := reader.get_float()
 			return {
 				&"type": type, &"view": view, &"size": Vector2i(width, height),
-				&"transform": Transform3D(Basis(x_axis, y_axis, z_axis), origin), &"tan_half_fov": reader.get_float(),
-				&"near": reader.get_float(), &"far": reader.get_float(),
+				&"transform": Transform3D(Basis(x_axis, y_axis, z_axis), origin),
+				&"window": Rect2(left, bottom, right - left, top - bottom), &"near": reader.get_float(),
+				&"far": reader.get_float(),
 			}
 	return {}
 
