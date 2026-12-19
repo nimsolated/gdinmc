@@ -3,7 +3,7 @@ extends EditorPlugin
 
 ## GDinMC's Bridge. It does nothing unless GDinMC started this editor, which it can
 ## tell from the GDINMC_PORT and GDINMC_TOKEN environment variables. Then a Play runs the
-## game in the Minecraft world, unless the scene's root is 2D or Control.
+## game in the Minecraft world.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
@@ -182,8 +182,8 @@ func _on_connection_lost() -> void:
 
 
 ## Godot calls this at every Play, after the build and before the game starts.
-func _run_scene(scene: String, args: PackedStringArray) -> PackedStringArray:
-	var in_minecraft := _connection != null and not _connection.is_lost() and GameRun.plays_in_minecraft(scene)
+func _run_scene(_scene: String, args: PackedStringArray) -> PackedStringArray:
+	var in_minecraft := _connection != null and not _connection.is_lost()
 	GameRun.set_autoload(in_minecraft)
 	return GameRun.windowed(args, _minecraft_window) if in_minecraft else args
 

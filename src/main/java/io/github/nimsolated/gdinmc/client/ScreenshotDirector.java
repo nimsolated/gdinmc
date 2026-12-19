@@ -143,6 +143,11 @@ public final class ScreenshotDirector {
     private static final int FRAMES_LOOKING_AWAY = 20;
     /** From afar, the sample shows in a small part of the screen, and its picture must cover less than this share of the full one. */
     private static final double MAX_SHARE_FROM_AFAR = 0.25;
+    /** The middle of the sample's HudLabel, in the game's window and so in Minecraft's, and the label's background. */
+    private static final int[] HUD_LABEL_MIDDLE = {72, 40};
+    private static final int[] HUD_LABEL_RGB = {255, 136, 0};
+    /** A pixel of sky, where the game's 2D is clear, so the world must show through it. */
+    private static final int[] SKY_UNDER_THE_HUD = {1200, 60};
     /**
      * How many pixels the Origin marker's left, top and bottom edge in the held picture may sit from where the game draws them from the
      * new place. Its right edge borders the east face the step shows, which the held picture never saw.
@@ -162,7 +167,7 @@ public final class ScreenshotDirector {
         CHECKING_THE_SHADER_BOX, CHECKING_THE_SHADE, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_MARKER_AGAIN,
         CHECKING_THE_ENTITY_IN_FRONT, HOLDING_THE_VIEWS, CHECKING_THE_HELD_PICTURE, CHECKING_THE_NEW_PICTURE, STEPPING_BACK,
         HEARING_THE_RIGHT, HEARING_THE_LEFT, SHOOTING_THE_VIEWS, MEASURING, LOOKING_AWAY, SEEING_NO_VIEWS, FACING_FROM_AFAR, LEAVING_AFAR,
-        FOCUS_TO_STOP, STOPPING,
+        CHECKING_THE_HUD, LEAVING_THE_HUD, FOCUS_TO_STOP, STOPPING,
         REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -181,6 +186,10 @@ public final class ScreenshotDirector {
     private static double[] pixelAt;
     /** The last pixel read, red in the low byte as NativeImage gives it, or -1 before the first. */
     private static int pixel = -1;
+    /** The pixels of Minecraft's frame, counted from its top left, to read in the next frame, or null. */
+    private static int[][] screenPixelsAt;
+    /** The pixels read there, as {@link #pixel} holds one, or null before they are read. */
+    private static int[] screenPixels;
     /** The Origin marker's pixel with only a block behind it. */
     private static int markerColour;
     /** The world point whose marker the next frame measures, or null. */
@@ -556,6 +565,32 @@ public final class ScreenshotDirector {
                 if (pendingShot == null) {
                     minecraft.player.moveTo(placeBeforeTheMove.x, placeBeforeTheMove.y, placeBeforeTheMove.z, yaw, pitch);
                     minecraft.options.hideGui = false;
+                    screenPixels = null;
+                    enter(Phase.CHECKING_THE_HUD);
+                }
+            }
+            case CHECKING_THE_HUD -> {
+                if (GameScreen.showsOnScreen(0) && screenPixels == null && screenPixelsAt == null) {
+                    screenPixelsAt = new int[][] {HUD_LABEL_MIDDLE, SKY_UNDER_THE_HUD};
+                }
+                int label = screenPixels == null ? -1 : screenPixels[0];
+                int sky = screenPixels == null ? -1 : screenPixels[1];
+                boolean labelShows = label != -1 && Math.abs(red(label) - HUD_LABEL_RGB[0]) <= 8
+                        && Math.abs(green(label) - HUD_LABEL_RGB[1]) <= 8 && Math.abs(blue(label) - HUD_LABEL_RGB[2]) <= 8;
+                if (screenPixels != null && !(labelShows && blue(sky) > red(sky) + 40)) {
+                    // Read again, as a picture of the 2D may have come from before the camera settled.
+                    screenPixels = null;
+                }
+                if (waitUntil(labelShows && blue(sky) > red(sky) + 40, "the game's HudLabel over the screen with the sky showing round it,"
+                        + " the label's pixel is %s and the sky's %s".formatted(colour(label), colour(sky)))) {
+                    LOGGER.info("[screenshots] The game's HudLabel shows over the screen, {}, and the sky round it, {}", colour(label),
+                            colour(sky));
+                    pendingShot = "view_hud.png";
+                    enter(Phase.LEAVING_THE_HUD);
+                }
+            }
+            case LEAVING_THE_HUD -> {
+                if (pendingShot == null) {
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
@@ -641,6 +676,16 @@ public final class ScreenshotDirector {
             }
             // One read a tick: a whole frame's readback is slow under CI's software rendering.
             pixelAt = null;
+        } else if (screenPixelsAt != null) {
+            try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                int[] read = new int[screenPixelsAt.length];
+                for (int i = 0; i < read.length; i++) {
+                    read[i] = frame.getPixelRGBA(Math.clamp(screenPixelsAt[i][0], 0, frame.getWidth() - 1),
+                            Math.clamp(screenPixelsAt[i][1], 0, frame.getHeight() - 1));
+                }
+                screenPixels = read;
+            }
+            screenPixelsAt = null;
         } else if (spanAt != null) {
             int[] at = new int[2];
             markerSpan = null;

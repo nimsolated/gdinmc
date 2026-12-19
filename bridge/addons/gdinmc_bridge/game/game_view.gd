@@ -5,12 +5,14 @@ extends Node
 ## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader. Both go back on the view link, the
 ## game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
 ## 3D, and the mod keeps it behind Minecraft's window. A VIEW_BOUNDS tells the mod what the world draws, so a VIEW asks only for
-## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all.
+## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
+## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
 
 signal connection_lost
 
 const BridgeConnection := preload("../bridge_connection.gd")
 const BridgeProtocol := preload("../bridge_protocol.gd")
+const FrameCapture := preload("../frame_capture.gd")
 const GameProtocol := preload("game_protocol.gd")
 const WindowFollower := preload("../window_follower.gd")
 const WORLD_DEPTH_SHADER := preload("world_depth.gdshader")
@@ -48,6 +50,14 @@ var _drawables: Dictionary[VisualInstance3D, bool] = {}
 ## Per cell of BOUNDS_CELL_SIZE, the box round the nodes whose centre is in it. Kept to be cleared, not made, at each VIEW_BOUNDS.
 var _cell_boxes: Dictionary[Vector3i, AABB] = {}
 var _next_bounds_usec := 0
+## Every CanvasItem in the tree but this node's own, as a set: what the window's 2D may be made of.
+var _canvas_items: Dictionary[CanvasItem, bool] = {}
+## Sends the window's 2D, as the editor's Bridge sends the editor's. Made once the view link is up.
+var _canvas_capture: FrameCapture
+## The CanvasPlace the mod last heard of, or -1 before the first.
+var _canvas_place := -1
+## FRAME_CREDITs that came while the mod had no 2D to show, kept for when it has.
+var _held_credits := 0
 
 
 ## [param game] is the id this game's WELCOME gave.
@@ -56,6 +66,8 @@ func start(port: int, token: String, game: int) -> Error:
 	var error := _link.connect_to_mod(port, GameProtocol.encode_view_hello(token, game, window, OS.get_process_id()))
 	if error != OK:
 		return error
+	_canvas_capture = FrameCapture.new(get_tree().root, _link)
+	_canvas_capture.start()
 	_link.message_received.connect(_on_message)
 	_link.connection_lost.connect(connection_lost.emit)
 	# process_frame comes while Minecraft's pause suspends the tree, so the picture follows the camera then too.
@@ -114,13 +126,15 @@ func _ready() -> void:
 		camera.current = true
 		add_child(viewport)
 	var tree := get_tree()
-	for node in tree.root.find_children("*", "VisualInstance3D", true, false):
+	for node in tree.root.find_children("*", "", true, false):
 		_on_node_added(node)
 	tree.node_added.connect(_on_node_added)
 	tree.node_removed.connect(_on_node_removed)
 
 
 func _exit_tree() -> void:
+	if _canvas_capture:
+		_canvas_capture.stop()
 	_link.close()
 
 
@@ -128,16 +142,30 @@ func _on_message(message: Dictionary) -> void:
 	match message[&"type"]:
 		BridgeProtocol.MessageType.VIEW:
 			_next_view = message
+		BridgeProtocol.MessageType.FRAME_CREDIT:
+			if _canvas_place > BridgeProtocol.CanvasPlace.NONE:
+				_canvas_capture.add_credit()
+			else:
+				_held_credits += 1
 		BridgeProtocol.MessageType.WINDOW_RECT:
 			WindowFollower.apply(get_window(), message[&"rect"])
 
 
 func _on_process_frame() -> void:
 	_link.poll()
+	if _canvas_capture:
+		_canvas_capture.flush_reads()
+	# Held credits go out a frame after the place left NONE: given at once, they would capture the frame drawn before, which
+	# lacks the place's background.
+	if _canvas_place > BridgeProtocol.CanvasPlace.NONE:
+		for _credit in _held_credits:
+			_canvas_capture.add_credit()
+		_held_credits = 0
 	var now := Time.get_ticks_usec()
 	if now >= _next_bounds_usec:
 		_next_bounds_usec = now + 1000000 / BOUNDS_PER_SECOND
 		_link.send(_view_bounds())
+		_place_canvas(_canvas_place_now())
 	if _next_view.is_empty():
 		return
 	var view := _next_view
@@ -208,15 +236,39 @@ func _view_bounds() -> PackedByteArray:
 	return BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.BOXES, boxes)
 
 
+## Where the window's 2D shows now: over Minecraft's screen as a HUD when the scene is 3D, on the Editor Monitor's panel when
+## the scene's root is 2D or Control, as it fills the window in plain Godot, and nowhere while none of it is visible.
+func _canvas_place_now() -> int:
+	var tree := get_tree()
+	for item: CanvasItem in _canvas_items:
+		if item.is_visible_in_tree() and item.get_viewport() == tree.root:
+			return BridgeProtocol.CanvasPlace.PANEL if tree.current_scene is CanvasItem else BridgeProtocol.CanvasPlace.SCREEN
+	return BridgeProtocol.CanvasPlace.NONE
+
+
+func _place_canvas(place: int) -> void:
+	if place == _canvas_place:
+		return
+	_canvas_place = place
+	_link.send(BridgeProtocol.encode_canvas_place(place))
+	# Over the screen Minecraft's world shows through where the 2D draws nothing. A 2D scene keeps its clear colour, as in
+	# its own window.
+	get_tree().root.transparent_bg = place != BridgeProtocol.CanvasPlace.PANEL
+
+
 func _on_node_added(node: Node) -> void:
 	if (node is GeometryInstance3D or node is FogVolume) and not is_ancestor_of(node):
 		_drawables[node as VisualInstance3D] = true
+	elif node is CanvasItem and not is_ancestor_of(node):
+		_canvas_items[node as CanvasItem] = true
 
 
 func _on_node_removed(node: Node) -> void:
 	# A typed Dictionary refuses a key of another type, even to erase it.
 	if node is VisualInstance3D:
 		_drawables.erase(node)
+	elif node is CanvasItem:
+		_canvas_items.erase(node)
 
 
 ## shortcut: get_image() waits for the GPU, about 4 ms a picture at 1080p; read asynchronously, as frame_capture.gd does, if that

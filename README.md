@@ -99,7 +99,13 @@ The game's window sits behind Minecraft's, at its place and size, and Minecraft 
 the game draws without vsync, up to 240 frames a second unless the project sets its own Max FPS, and each camera Minecraft
 sends is drawn without waiting for the screen's refresh. The game plays its sound as it
 would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
-Minecraft is paused. The game does not show its 2D nodes or its UI yet, and it does not take your keys and mouse yet.
+Minecraft is paused. The game does not take your keys and mouse yet.
+
+The game's 2D nodes and UI show too, as its own window would draw them. While the scene's root is 3D, they lie over your screen,
+over Minecraft's HUD, clear where the world shows through, and `F1` hides them with the HUD. While the root is a Node2D or a
+Control, the game shows on the Editor Monitor's panel, which comes out for it, in place of the editor's picture. Minecraft takes up
+to 30 pictures a second of them, and none while they would not show: while no CanvasItem of the game's window is visible, while
+the HUD is hidden, or while the panel is put away.
 
 You collide with each of the game's bodies at its newest transform.
 
@@ -164,8 +170,6 @@ physics body, SoftBody3D, CSG node with collision, GridMap, RayCast3D, ShapeCast
 node enters the tree and again while the game runs. A mask of 0 stays 0, and the Bridge leaves Area3D nodes alone, so areas do not
 notice blocks or you unless you put layer 32 in their mask yourself. A ray, cast or slide that hits a block reports the
 `MinecraftBlocks` node as its collider, and one that hits you reports `MinecraftOwner`. These names may still change.
-
-A scene whose root is a Node2D or a Control runs in its own desktop window, as in plain Godot.
 
 With Godot's Run Instances above 1 (Debug, Customize Run Instances), up to 4 instances come into Minecraft, for example to test a
 multiplayer game. Godot does not number its instances, so they take their places in the order they connect. The first starts where
@@ -450,7 +454,8 @@ sound probe plays a tone on your right and must hear it louder on the right, the
 run takes `view_*.png` from four views and logs the pictures a second and how long a picture takes from its camera to its upload. With `-Pgdinmc.renderer=forward_plus` it measures at
 1920x1080 too. Then the run steps 48 blocks back and turns away from the games: for 20 frames game 0 must be asked for no
 picture and show none. Turned back to the games, game 0 must ask for less than a quarter of the full picture, and the run saves
-`view_far.png`. Then `G` brings Focus back, and `F8`
+`view_far.png`. Back where it started, with the HUD shown, the sample's `HudLabel` must show its orange at its place on the screen
+while the sky shows round it, and the run saves `view_hud.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

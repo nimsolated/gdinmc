@@ -247,6 +247,7 @@ public final class GamePlay {
         // First of all, so the game knows where its cells sit before any block comes.
         game.send(GameMessages.encodePlacement(at.corner(), at.cellOrigin(), at.turns()));
         GameViewRenderer.start(slot, game, at);
+        GameScreen.start(slot, game);
         GAMES[slot] = new GameBlocks(game, at);
         WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
     }
@@ -270,6 +271,7 @@ public final class GamePlay {
         GAMES[slot] = null;
         WORLDS[slot] = null;
         GameViewRenderer.end(slot);
+        GameScreen.end(slot);
     }
 
     private static void clear() {

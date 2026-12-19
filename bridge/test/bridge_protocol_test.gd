@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(6)
+	assert_int(hello[&"version"]).is_equal(7)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -50,6 +50,10 @@ func test_view_bounds_match_the_example() -> void:
 	# Any kind but boxes sends none.
 	var everywhere := "04000000070200 00".replace(" ", "").hex_decode()
 	assert_array(BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, boxes)).is_equal(everywhere)
+
+
+func test_canvas_place_matches_the_example() -> void:
+	assert_array(BridgeProtocol.encode_canvas_place(BridgeProtocol.CanvasPlace.PANEL)).is_equal(_examples["canvas_place"])
 
 
 func test_view_frame_header_then_colour_and_depth_match_the_example() -> void:

@@ -236,6 +236,9 @@ size = Vector3(1, 0.8, 1)
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_step"]
 albedo_color = Color(0.95, 0.5, 0.1, 1)
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hud"]
+bg_color = Color(1, 0.53333336, 0, 1)
+
 [node name="Main" type="Node3D"]
 
 [node name="TexturedBox" type="MeshInstance3D" parent="."]
@@ -650,6 +653,7 @@ transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 4)
 
 [node name="ViewportWorld" type="SubViewportContainer" parent="."]
+visible = false
 
 [node name="Viewport" type="SubViewport" parent="ViewportWorld"]
 
@@ -660,6 +664,18 @@ surface_material_override/0 = SubResource("StandardMaterial3D_viewport_box")
 
 [node name="ViewportCamera" type="Camera3D" parent="ViewportWorld/Viewport"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 3, -2)
+
+; [P] Hud and HudLabel are stop-gap names.
+[node name="Hud" type="CanvasLayer" parent="."]
+
+[node name="HudLabel" type="Label" parent="Hud"]
+offset_left = 24.0
+offset_top = 24.0
+offset_right = 120.0
+offset_bottom = 56.0
+theme_override_colors/font_color = Color(0, 0, 0, 1)
+theme_override_styles/normal = SubResource("StyleBoxFlat_hud")
+text = "GDinMC"
 
 [connection signal="body_entered" from="Platform/Trigger" to="Platform" method="start"]
 [connection signal="body_entered" from="Wall/Trigger" to="Wall" method="start"]

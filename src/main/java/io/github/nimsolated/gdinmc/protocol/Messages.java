@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 6;
+    public static final int PROTOCOL_VERSION = 7;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -30,6 +30,17 @@ public final class Messages {
     public static final byte VIEW_FRAME = 6;
     /** On a view link: the box the game draws in, 20 times a second, so Minecraft asks only for the part of the screen it covers. */
     public static final byte VIEW_BOUNDS = 7;
+    /**
+     * [P] On a view link: where the game's 2D shows, one of {@link #CANVAS_NONE}, {@link #CANVAS_SCREEN} and {@link #CANVAS_PANEL}, sent
+     * when it changes. Its pictures come as FRAMEs, one for each FRAME_CREDIT, which the game holds while it has no 2D to show.
+     */
+    public static final byte CANVAS_PLACE = 8;
+    /** No CanvasItem of the game's root viewport is visible. */
+    public static final int CANVAS_NONE = 0;
+    /** Over Minecraft's screen, as the scene's root is 3D, so the picture is clear where the world shows through. */
+    public static final int CANVAS_SCREEN = 1;
+    /** On the Editor Monitor's panel, as the scene's root is a 2D or Control node. */
+    public static final int CANVAS_PANEL = 2;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -316,6 +327,18 @@ public final class Messages {
             throw new ProtocolException("MOUSE_MODE has the wrong length");
         }
         return payload.get() != 0;
+    }
+
+    /** Reads a CANVAS_PLACE payload: one of {@link #CANVAS_NONE}, {@link #CANVAS_SCREEN} and {@link #CANVAS_PANEL}. */
+    public static int decodeCanvasPlace(ByteBuffer payload) throws ProtocolException {
+        if (payload.remaining() != 1) {
+            throw new ProtocolException("CANVAS_PLACE has the wrong length");
+        }
+        int place = payload.get();
+        if (place < CANVAS_NONE || place > CANVAS_PANEL) {
+            throw new ProtocolException("CANVAS_PLACE has place %d".formatted(place));
+        }
+        return place;
     }
 
     /** Reads a CURSOR_SHAPE payload: one of Godot's DisplayServer.CursorShape numbers. */
