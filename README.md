@@ -95,7 +95,9 @@ When the game draws with D3D12 on Minecraft's GPU, the picture does not leave th
 they are, instead of reading it back and sending it over its connection. Godot draws with Vulkan on Windows unless the project
 says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. It works on Forward+ for
 now. On Compatibility, Mobile, Vulkan, macOS and Linux, and when Minecraft and the game draw on different GPUs, the picture comes
-over the connection as before. Minecraft's log says which way each game's pictures come, and why. Turn off Share game pictures on
+over the connection as before. When you resize Minecraft's window, the game makes new images for the new size once the size has
+held for a moment, and the pictures come over the connection until then. Minecraft's log says which way each game's pictures come,
+and why. Turn off Share game pictures on
 the GPU in Mods, GDinMC, Config if a driver shows them wrong.
 
 The picture arrives a few frames after the camera moved. Minecraft moves each of its pixels, by its distance, to where the camera
@@ -469,8 +471,11 @@ Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east
 pictures must then show. On Forward+ on Windows each game must share its pictures on the GPU, and its first shared picture must read
 back right. Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then
 logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and on Forward+
-at least one must have come shared. A run that picks a renderer measures again at 1920x1080. Then `G` brings Focus back, and `F8`
-stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
+at least one must have come shared. A run that picks a renderer measures again at 1920x1080. On Forward+ on Windows both games
+must share again at that size, and again once the window is back at 1280x720. Then the run kills game 0's process while it shows a
+shared picture: Minecraft must keep drawing, game 1 must keep sharing, and only game 1's shared GL objects may be left. Then `G` brings Focus back, and `F8`
+stops both games and leaves no body, picture or shared GL object behind. On Forward+ on Windows, `F5` then plays again, both games
+must share again, and `F8` stops them once more. `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 6 and of the work merged between them are in the file's git history and come back when that

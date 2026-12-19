@@ -172,6 +172,22 @@ public final class GameViewRenderer {
         return GAMES[slot] == null ? SharedPictures.Proof.WAITING : GAMES[slot].share.proof();
     }
 
+    /** The width of the images the game in {@code slot} shares its pictures in, or 0, for the client test run. */
+    static int sharedPoolWidth(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.poolWidth();
+    }
+
+    /** The GL objects the pool of the game in {@code slot} holds, for the client test run. */
+    static int sharedObjects(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.objects();
+    }
+
+    /** Whether the game in {@code slot} shows a picture it shared on the GPU, for the client test run. */
+    static boolean showsShared(int slot) {
+        ShownGame game = GAMES[slot];
+        return game != null && game.shows() && game.share.showsShared();
+    }
+
     /** The time from each shown picture's VIEW to the frame that first shows it, added up over {@link #picturesShown}. */
     static long delayNanos(int slot) {
         return GAMES[slot] == null ? 0 : GAMES[slot].delayNanos;
@@ -411,7 +427,7 @@ public final class GameViewRenderer {
 
         /** A picture from before the game went out of view may show what has moved or gone since, so it does not show. */
         private boolean shows() {
-            return shownView >= 0 && drawing && shownView >= firstDrawnView;
+            return shownView >= 0 && shownColour != 0 && drawing && shownView >= firstDrawnView;
         }
 
         /** Puts into {@link #rect} the full picture's pixels that show what the game draws, and returns whether there are any. */
@@ -456,18 +472,23 @@ public final class GameViewRenderer {
                 int bytes = head.pictureBytes();
                 colour.upload(picture, head.width(), head.height());
                 depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
-                share.show(view, -1);
+                share.show(view, null);
                 show(head.view(), colour.getId(), depth.getId(), head.width(), head.height());
             });
             ViewShared shared = share.take(view);
+            if (share.takeShownFreed()) {
+                // Nothing shows until the next picture, as the pool of the one shown is gone.
+                shownColour = 0;
+                shownDepth = 0;
+            }
             if (shared == null) {
                 return;
             }
             if (shared.view() <= shownView) {
-                view.send(Messages.encodeSlotReturn(shared.slot()));
+                view.send(Messages.encodeSlotReturn(shared.generation(), shared.slot()));
                 return;
             }
-            share.show(view, shared.slot());
+            share.show(view, shared);
             show(shared.view(), share.colourTexture(shared.slot()), share.depthTexture(shared.slot()), shared.width(), shared.height());
         }
 

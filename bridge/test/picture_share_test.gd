@@ -3,8 +3,9 @@ extends GdUnitTestSuite
 
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const PictureShare := preload("res://addons/gdinmc_bridge/game/picture_share.gd")
+const PictureSlots := preload("res://addons/gdinmc_bridge/game/picture_slots.gd")
 
-var _d3d12_offer := {&"kinds": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([0xc3, 0x85, 1, 0, 0, 0, 0, 0]),
+var _d3d12_offer := {&"generation": 1, &"kinds": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([0xc3, 0x85, 1, 0, 0, 0, 0, 0]),
 		&"size": Vector2i(1280, 720)}
 var _d3d12 := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"adapter": _d3d12_offer[&"adapter"]}
 
@@ -28,6 +29,20 @@ func test_mobile_s_half_floats_and_a_window_with_no_size_stop_the_share() -> voi
 	var minimized := _d3d12_offer.duplicate()
 	minimized[&"size"] = Vector2i.ZERO
 	assert_str(PictureShare.reason_not_shared(minimized, _d3d12, "forward_plus")).is_equal("Minecraft's window has no size")
+
+
+func test_a_result_or_a_slot_of_a_pool_a_newer_offer_replaced_changes_nothing() -> void:
+	var share := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass)
+	share._generation = 2
+	share._state = PictureShare.State.AWAITING_RESULT
+	share._slots = PictureSlots.new(PictureShare.POOL_SLOTS)
+	var lent := share._slots.take()
+	share.take_result({&"generation": 1, &"ok": false, &"reason": "GL read other bytes"})
+	assert_int(share._state).is_equal(PictureShare.State.AWAITING_RESULT)
+	share.return_slot(1, lent)
+	assert_int(share._slots.take()).is_not_equal(lent)
+	share.return_slot(2, lent)
+	assert_int(share._slots.take()).is_equal(lent)
 
 
 func test_the_proof_s_digest_is_the_sha_256_of_the_colour_then_the_depth() -> void:

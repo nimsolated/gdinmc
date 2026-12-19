@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 10;
+    public static final int PROTOCOL_VERSION = 11;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -48,7 +48,8 @@ public final class Messages {
     public static final byte SHARE_STATE = 9;
     /**
      * [P] On a view link: the game's pool of shared images, a colour and a depth image for each slot, sized for the largest picture the
-     * SHARE_OFFER asked for, and their handles in the game's process, which the mod pulls and imports.
+     * SHARE_OFFER asked for, and their handles in the game's process, which the mod pulls and imports. It carries its offer's generation,
+     * as do the VIEW_SHAREDs, SHARE_RESULT and SLOT_RETURNs about it, so each side drops a message about a pool a newer offer replaced.
      */
     public static final byte SHARE_POOL = 10;
     /**
@@ -75,7 +76,8 @@ public final class Messages {
     public static final byte VIEW = 112;
     /**
      * [P] On a view link: the image handles Minecraft's GL can import, as {@link #SHARE_D3D12} and {@link #SHARE_OPAQUE_FD} bits, and
-     * the id of the GPU it draws on, which a game must match to share its pictures.
+     * the id of the GPU it draws on, which a game must match to share its pictures. The mod offers again when its window's size changes,
+     * with the next generation, and the game replaces its pool.
      */
     public static final byte SHARE_OFFER = 113;
     /** A D3D12 resource's NT handle, which GL_EXT_memory_object_win32 imports. Its adapter id is the GPU's 8-byte LUID. */
@@ -92,8 +94,8 @@ public final class Messages {
     public static final int MAX_POOL_SLOTS = 8;
     /** A SHA-256, which a pool's first VIEW_SHARED carries. */
     public static final int SHARE_DIGEST_BYTES = 32;
-    public static final int MAX_SHARE_POOL_BYTES = 2 + 2 + 8 + 1 + 2 * 8 * MAX_POOL_SLOTS;
-    public static final int MAX_VIEW_SHARED_BYTES = 4 + 1 + 2 + 2 + 1 + SHARE_DIGEST_BYTES;
+    public static final int MAX_SHARE_POOL_BYTES = 1 + 2 + 2 + 8 + 1 + 2 * 8 * MAX_POOL_SLOTS;
+    public static final int MAX_VIEW_SHARED_BYTES = 4 + 1 + 1 + 2 + 2 + 1 + SHARE_DIGEST_BYTES;
     /** The longest SHARE_STATE payload the mod reads: a flag and a short reason. */
     public static final int MAX_SHARE_STATE_BYTES = 1 + 2 + 512;
 
@@ -140,8 +142,11 @@ public final class Messages {
     public record ShareState(boolean shared, String reason) {
     }
 
-    /** A game's pool: its slots' images are {@code width}x{@code height}, each in {@code memoryBytes}, a colour then a depth handle each. */
-    public record SharePool(int width, int height, long memoryBytes, long[] handles) {
+    /**
+     * A game's pool for the offer of {@code generation}: its slots' images are {@code width}x{@code height}, each in {@code memoryBytes},
+     * a colour then a depth handle each.
+     */
+    public record SharePool(int generation, int width, int height, long memoryBytes, long[] handles) {
 
         public int slots() {
             return handles.length / 2;
@@ -149,7 +154,7 @@ public final class Messages {
     }
 
     /** A picture in a slot of the pool, in its top left {@code width}x{@code height}. {@code digest} is empty but for a pool's first. */
-    public record ViewShared(int view, int slot, int width, int height, byte[] digest) {
+    public record ViewShared(int view, int generation, int slot, int width, int height, byte[] digest) {
     }
 
     /**
@@ -207,25 +212,28 @@ public final class Messages {
         return message.flip();
     }
 
-    /** {@code width} and {@code height} are the largest picture the mod will ask for, which the pool's images take. */
-    public static ByteBuffer encodeShareOffer(int kinds, byte[] adapterId, int width, int height) {
+    /**
+     * {@code width} and {@code height} are the largest picture the mod will ask for, which the pool's images take. {@code generation}
+     * counts the offers to one game, modulo 256.
+     */
+    public static ByteBuffer encodeShareOffer(int generation, int kinds, byte[] adapterId, int width, int height) {
         if (adapterId.length > MAX_ADAPTER_ID_BYTES) {
             throw new IllegalArgumentException("An adapter id of %d bytes".formatted(adapterId.length));
         }
-        ByteBuffer message = message(SHARE_OFFER, 2 + adapterId.length + 4);
-        message.put((byte) kinds).put((byte) adapterId.length).put(adapterId).putShort((short) width).putShort((short) height);
+        ByteBuffer message = message(SHARE_OFFER, 3 + adapterId.length + 4);
+        message.put((byte) generation).put((byte) kinds).put((byte) adapterId.length).put(adapterId).putShort((short) width).putShort((short) height);
         return message.flip();
     }
 
-    public static ByteBuffer encodeShareResult(boolean ok, String reason) {
+    public static ByteBuffer encodeShareResult(int generation, boolean ok, String reason) {
         byte[] text = reason.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer message = message(SHARE_RESULT, 1 + 2 + text.length);
-        message.put((byte) (ok ? 1 : 0)).putShort((short) text.length).put(text);
+        ByteBuffer message = message(SHARE_RESULT, 2 + 2 + text.length);
+        message.put((byte) generation).put((byte) (ok ? 1 : 0)).putShort((short) text.length).put(text);
         return message.flip();
     }
 
-    public static ByteBuffer encodeSlotReturn(int slot) {
-        return message(SLOT_RETURN, 1).put((byte) slot).flip();
+    public static ByteBuffer encodeSlotReturn(int generation, int slot) {
+        return message(SLOT_RETURN, 2).put((byte) generation).put((byte) slot).flip();
     }
 
     public static ByteBuffer encodeKey(Key key) {
@@ -420,9 +428,10 @@ public final class Messages {
     /** Reads a SHARE_POOL payload, the bytes after the type byte. */
     public static SharePool decodeSharePool(ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 13) {
+        if (payload.remaining() < 14) {
             throw new ProtocolException("SHARE_POOL is too short");
         }
+        int generation = Byte.toUnsignedInt(payload.get());
         int width = Short.toUnsignedInt(payload.getShort());
         int height = Short.toUnsignedInt(payload.getShort());
         long memoryBytes = payload.getLong();
@@ -434,16 +443,17 @@ public final class Messages {
         for (int i = 0; i < handles.length; i++) {
             handles[i] = payload.getLong();
         }
-        return new SharePool(width, height, memoryBytes, handles);
+        return new SharePool(generation, width, height, memoryBytes, handles);
     }
 
     /** Reads a VIEW_SHARED payload, the bytes after the type byte. */
     public static ViewShared decodeViewShared(ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 10) {
+        if (payload.remaining() < 11) {
             throw new ProtocolException("VIEW_SHARED is too short");
         }
         int view = payload.getInt();
+        int generation = Byte.toUnsignedInt(payload.get());
         int slot = Byte.toUnsignedInt(payload.get());
         int width = Short.toUnsignedInt(payload.getShort());
         int height = Short.toUnsignedInt(payload.getShort());
@@ -454,7 +464,7 @@ public final class Messages {
         }
         byte[] digest = new byte[digestBytes];
         payload.get(digest);
-        return new ViewShared(view, slot, width, height, digest);
+        return new ViewShared(view, generation, slot, width, height, digest);
     }
 
     public static int decodeCanvasPlace(ByteBuffer payload) throws ProtocolException {

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class PictureSlotsTest {
 
     private final List<Integer> returned = new ArrayList<>();
-    private final PictureSlots slots = new PictureSlots(returned::add);
+    private final PictureSlots slots = new PictureSlots(shared -> returned.add(shared.slot()));
 
     @Test
     void aNewerPictureSendsBackTheSlotOfOneNeverTaken() {
@@ -29,8 +29,8 @@ class PictureSlotsTest {
     void aSlotLeavingTheScreenGoesBackOnlyOnceItsSyncSignalled() {
         Set<Long> signalled = new HashSet<>();
         List<Long> deleted = new ArrayList<>();
-        slots.leave(2, 20L);
-        slots.leave(3, 30L);
+        slots.leave(shared(4, 2), 20L);
+        slots.leave(shared(5, 3), 30L);
         slots.giveBackLeft(signalled::contains, deleted::add);
         assertEquals(List.of(), returned);
         signalled.add(30L);
@@ -43,6 +43,6 @@ class PictureSlotsTest {
     }
 
     private static ViewShared shared(int view, int slot) {
-        return new ViewShared(view, slot, 64, 32, new byte[0]);
+        return new ViewShared(view, 1, slot, 64, 32, new byte[0]);
     }
 }

@@ -175,7 +175,7 @@ func _on_message(message: Dictionary) -> void:
 		BridgeProtocol.MessageType.SHARE_RESULT:
 			_picture_share.take_result(message)
 		BridgeProtocol.MessageType.SLOT_RETURN:
-			_picture_share.return_slot(message[&"slot"])
+			_picture_share.return_slot(message[&"generation"], message[&"slot"])
 
 
 func _on_connection_lost() -> void:
