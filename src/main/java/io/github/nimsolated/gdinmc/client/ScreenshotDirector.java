@@ -540,13 +540,13 @@ public final class ScreenshotDirector {
                 }
             }
             case FACING_FROM_AFAR -> {
-                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP,
-                        "game 0's pictures from afar")) {
-                    double share = GameViewRenderer.lastPictureShare(0);
-                    if (share >= MAX_SHARE_FROM_AFAR) {
-                        throw failed("From %d blocks back, game 0 asked for %.0f%% of the full picture: %s".formatted((int) FAR_AWAY,
-                                share * 100, GameViewRenderer.lastAsk(0)));
-                    }
+                // Waited for, not read once: a body the Owner pushed, or a probe marker that follows the Owner, may pass near the
+                // camera for a while, and the game then rightly asks for more of the picture.
+                double share = GameViewRenderer.lastPictureShare(0);
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.picturesShown(0) >= picturesBefore + PICTURES_TO_CATCH_UP
+                        && share < MAX_SHARE_FROM_AFAR, "game 0 to ask for less than %.0f%% of the full picture from %d blocks back, it"
+                        .formatted(MAX_SHARE_FROM_AFAR * 100, (int) FAR_AWAY) + " asked for %.0f%%: %s".formatted(share * 100,
+                        GameViewRenderer.lastAsk(0)))) {
                     LOGGER.info("[screenshots] From {} blocks back, game 0 asks for {}% of the full picture: {}", (int) FAR_AWAY,
                             String.format(Locale.ROOT, "%.1f", share * 100), GameViewRenderer.lastAsk(0));
                     pendingShot = "view_far.png";
