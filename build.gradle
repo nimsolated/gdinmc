@@ -51,7 +51,7 @@ neoForge {
             systemProperty 'gdinmc.screenshots', 'true'
             systemProperty 'gdinmc.testGodot', godotBinary.absolutePath
             systemProperty 'gdinmc.testProject', testProjectDir.absolutePath
-            // -Pgdinmc.renderer=forward_plus measures the speed on Forward+, which CI cannot draw.
+            // -Pgdinmc.renderer=forward_plus runs the games on Forward+, where they share their pictures on the GPU on Windows and Linux.
             systemProperty 'gdinmc.testRenderer', findProperty('gdinmc.renderer') ?: ''
             // -Pgdinmc.share=off holds back the offer to share the pictures on the GPU, to measure the view link beside it.
             systemProperty 'gdinmc.testShare', findProperty('gdinmc.share') ?: ''

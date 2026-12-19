@@ -21,7 +21,7 @@ jobs:
         include:
           - system: linux
             runner: ubuntu-22.04
-            packages: g++-12
+            packages: g++-12 libvulkan-dev
             configure: -DCMAKE_CXX_COMPILER=g++-12
           - system: windows
             runner: ubuntu-24.04
@@ -91,10 +91,20 @@ jobs:
   # pictures and logs are kept as an artifact.
   client:
     needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - renderer: compatibility
+            arguments: ''
+          # The games draw with Vulkan on Mesa's lavapipe and Minecraft with OpenGL on llvmpipe, which imports lavapipe's images, so
+          # the run checks that the games share their pictures on the GPU.
+          - renderer: forward-plus
+            arguments: -Pgdinmc.renderer=forward_plus
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # Godot's own CI does this: Vulkan does not work on the runners, and the editor draws with OpenGL on Mesa's software driver.
+      # Godot's own CI does this. Everything draws on Mesa's software drivers.
       DRI_PRIME: 0
     steps:
       - uses: actions/checkout@v7
@@ -112,15 +122,15 @@ jobs:
         with:
           path: runs/godot
           key: godot-${{ env.GODOT_VERSION }}-linux
-      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libopenal1 libxcursor1 libxinerama1 libxrandr2 libxi6 openbox
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 libopenal1 libxcursor1 libxinerama1 libxrandr2 libxi6 openbox
       # The screen is bigger than the game's 1280x720 window, so the editor's first-start maximize never gives it the size the Bridge
       # sets next, which would not resize it for real. Openbox stacks the windows as a desktop does, so the run can check that GDinMC
       # keeps the editor window behind Minecraft's.
-      - run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & ./gradlew runClientShots -Pgdinmc.prebuiltNative'
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox & ./gradlew runClientShots -Pgdinmc.prebuiltNative ${{ matrix.arguments }}'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.renderer }}
           path: |
             runs/shots/screenshots
             runs/shots/crash-reports

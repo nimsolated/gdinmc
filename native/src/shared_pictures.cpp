@@ -2,6 +2,8 @@
 
 #ifdef _WIN32
 #include "d3d12_pool.hpp"
+#elif defined(__linux__)
+#include "vulkan_pool.hpp"
 #endif
 
 #include <godot_cpp/classes/rendering_device.hpp>
@@ -34,8 +36,9 @@ using godot::String;
 
 namespace {
 
-// bridge_protocol.gd's ShareKind.D3D12.
+// bridge_protocol.gd's ShareKind.D3D12 and OPAQUE_FD.
 constexpr int SHARE_D3D12 = 1;
+constexpr int SHARE_OPAQUE_FD = 2;
 
 #ifdef _WIN32
 // The LUID as GL_EXT_memory_object_win32 gives Minecraft's: the low part, then the high part, each little-endian.
@@ -54,7 +57,7 @@ constexpr int SHARE_D3D12 = 1;
 
 } // namespace
 
-#ifndef _WIN32
+#ifndef GDINMC_HAS_POOL
 class SharedPool {};
 #endif
 
@@ -74,14 +77,14 @@ void GDinMCSharedPictures::_bind_methods() {
 Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
     m_pool.reset();
     Dictionary made;
-#ifdef _WIN32
+#ifdef GDINMC_HAS_POOL
     RenderingDevice *const device = RenderingServer::get_singleton()->get_rendering_device();
     if (device == nullptr) {
         made["reason"] = "The game has no RenderingDevice";
         return made;
     }
     String failure;
-    m_pool = D3d12Pool::m_create(*device, slots, size.x, size.y, failure);
+    m_pool = SharedPool::m_create(*device, slots, size.x, size.y, failure);
     if (m_pool == nullptr) {
         made["reason"] = failure;
         return made;
@@ -96,13 +99,13 @@ Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
 #else
     (void)slots;
     (void)size;
-    made["reason"] = "Sharing on this system is not built yet";
+    made["reason"] = "The Bridge does not share pictures on this system";
 #endif
     return made;
 }
 
 std::int64_t GDinMCSharedPictures::m_markSubmitted() {
-#ifdef _WIN32
+#ifdef GDINMC_HAS_POOL
     if (m_pool != nullptr) {
         return static_cast<std::int64_t>(m_pool->m_markSubmitted());
     }
@@ -111,7 +114,7 @@ std::int64_t GDinMCSharedPictures::m_markSubmitted() {
 }
 
 bool GDinMCSharedPictures::m_awaitGpu(std::int64_t value, int timeout_ms) const {
-#ifdef _WIN32
+#ifdef GDINMC_HAS_POOL
     return m_pool != nullptr && m_pool->m_awaitGpu(static_cast<std::uint64_t>(value), timeout_ms);
 #else
     (void)value;
@@ -121,7 +124,7 @@ bool GDinMCSharedPictures::m_awaitGpu(std::int64_t value, int timeout_ms) const 
 }
 
 void GDinMCSharedPictures::m_closeHandles() {
-#ifdef _WIN32
+#ifdef GDINMC_HAS_POOL
     if (m_pool != nullptr) {
         m_pool->m_closeHandles();
     }
@@ -154,9 +157,22 @@ Dictionary GDinMCSharedPictures::m_describe() const {
     described["backend"] = "D3D12";
     described["kind"] = SHARE_D3D12;
     described["adapter"] = luidBytes(d3d12->GetAdapterLuid());
+#elif defined(__linux__)
+    if (driver != "vulkan") {
+        described["reason"] = godot::vformat("The game draws with %s, and only Vulkan shares on Linux", driver);
+        return described;
+    }
+    String failure;
+    const godot::PackedByteArray adapter = VulkanPool::m_adapterId(*device, failure);
+    if (adapter.is_empty()) {
+        described["reason"] = failure;
+        return described;
+    }
+    described["backend"] = "Vulkan";
+    described["kind"] = SHARE_OPAQUE_FD;
+    described["adapter"] = adapter;
 #else
-    // shortcut: no Vulkan backend yet, so Linux never shares; it comes with the Vulkan pool.
-    described["reason"] = godot::vformat("The game draws with %s, and sharing on it is not built yet", driver);
+    described["reason"] = godot::vformat("The game draws with %s, and the Bridge does not share pictures on this system", driver);
 #endif
     return described;
 }

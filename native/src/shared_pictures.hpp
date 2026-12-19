@@ -8,10 +8,15 @@
 #include <memory>
 
 #ifdef _WIN32
+#define GDINMC_HAS_POOL 1
 class D3d12Pool;
 using SharedPool = D3d12Pool;
+#elif defined(__linux__)
+#define GDINMC_HAS_POOL 1
+class VulkanPool;
+using SharedPool = VulkanPool;
 #else
-// shortcut: no Vulkan pool yet, so Linux never makes one; it comes with the Linux backend.
+// macOS's GL imports no shared images, so the library makes no pool there.
 class SharedPool;
 #endif
 

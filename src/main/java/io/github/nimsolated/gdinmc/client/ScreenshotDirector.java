@@ -380,7 +380,7 @@ public final class ScreenshotDirector {
                         throw failed("No shared picture showed while the run measured");
                     }
                     if (!measuredLarge && !System.getProperty("gdinmc.testRenderer", "").isEmpty()) {
-                        // Only a local run picks a renderer, and only there is 1080p worth its time.
+                        // The Compatibility run in CI skips it, as its pictures always go over the view links.
                         measuredLarge = true;
                         resize(minecraft, 1920, 1080);
                     } else if (sharesInThisRun()) {
@@ -645,9 +645,13 @@ public final class ScreenshotDirector {
         return !renderer().equals("gl_compatibility") || !state.shared() && state.reason().startsWith("The game has no RenderingDevice");
     }
 
-    /** Whether the games must share their pictures: on Forward+ on Windows the run's games draw with D3D12, unless the offer is held back. */
+    /**
+     * Whether the games must share their pictures: on Forward+ the run's games draw with D3D12 on Windows and with Vulkan on Linux, the
+     * drivers that share there, unless the offer is held back.
+     */
     private static boolean sharesInThisRun() {
-        return renderer().equals("forward_plus") && System.getProperty("os.name").startsWith("Windows")
+        String system = System.getProperty("os.name");
+        return renderer().equals("forward_plus") && (system.startsWith("Windows") || system.startsWith("Linux"))
                 && !"off".equals(System.getProperty("gdinmc.testShare"));
     }
 

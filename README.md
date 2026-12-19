@@ -90,12 +90,14 @@ box is behind you or off screen, the game draws nothing and only moves its camer
 that draws a background, such as a sky or a colour, or that has volumetric fog, makes the game draw the whole picture. A game
 whose objects fill more than 64 cells sends one box round them all, and then draws the space between them too.
 
-When the game draws with D3D12 on Minecraft's GPU, the picture does not leave the GPU
+When the game draws on Minecraft's GPU with D3D12 on Windows or Vulkan on Linux, the picture does not leave the GPU
 ([ADR 0009](docs/adr/0009-a-native-library-shares-the-game-view.md)). The game copies it into images Minecraft's OpenGL reads where
 they are, instead of reading it back and sending it over its connection. Godot draws with Vulkan on Windows unless the project
-says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. It works on Forward+ for
-now. On Compatibility, Mobile, Vulkan, macOS and Linux, and when Minecraft and the game draw on different GPUs, the picture comes
-over the connection as before. When you resize Minecraft's window, the game makes new images for the new size once the size has
+says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. On Linux Godot's default
+Vulkan shares, and Minecraft pulls the game's images with `pidfd_getfd`, which needs Linux 5.6 or newer and
+`kernel.yama.ptrace_scope` at 0 or 1, as most distributions set it. It works on Forward+ for now. On Compatibility, Mobile, Vulkan
+on Windows and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
+before. When you resize Minecraft's window, the game makes new images for the new size once the size has
 held for a moment, and the pictures come over the connection until then. Minecraft's log says which way each game's pictures come,
 and why. Turn off Share game pictures on
 the GPU in Mods, GDinMC, Config if a driver shows them wrong.
@@ -436,7 +438,7 @@ Viewers then see no new picture.
 ```
 
 The build needs CMake and a C++23 compiler on the PATH for the Bridge's native library: on Windows, MinGW-w64 GCC 14 with
-`mingw32-make`, and on Linux GCC 12 or newer. The first build fetches godot-cpp and takes about a minute, and later builds compile only
+`mingw32-make`, and on Linux GCC 12 or newer with the Vulkan headers, `libvulkan-dev` on Debian and Ubuntu. The first build fetches godot-cpp and takes about a minute, and later builds compile only
 what changed. Without CMake the build warns and the jar has no native library, so every game sends its pictures over its view link.
 With `-Pgdinmc.prebuiltNative` the build uses the libraries already in that folder, as CI does with the ones its `native` job builds.
 
@@ -468,13 +470,13 @@ instances, as the test project's Run Instances asks, and the run waits for the s
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
 25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Both games'
-pictures must then show. On Forward+ on Windows each game must share its pictures on the GPU, and its first shared picture must read
+pictures must then show. On Forward+ on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read
 back right. Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then
 logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and on Forward+
-at least one must have come shared. A run that picks a renderer measures again at 1920x1080. On Forward+ on Windows both games
+at least one must have come shared. A run that picks a renderer measures again at 1920x1080. On Forward+ both games
 must share again at that size, and again once the window is back at 1280x720. Then the run kills game 0's process while it shows a
 shared picture: Minecraft must keep drawing, game 1 must keep sharing, and only game 1's shared GL objects may be left. Then `G` brings Focus back, and `F8`
-stops both games and leaves no body, picture or shared GL object behind. On Forward+ on Windows, `F5` then plays again, both games
+stops both games and leaves no body, picture or shared GL object behind. On Forward+, `F5` then plays again, both games
 must share again, and `F8` stops them once more. `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -501,8 +503,9 @@ a pig; a held picture moved to a new camera within 2 pixels; a tone heard louder
 second and their delay; from 48 blocks back no picture asked for while looking away and less than a quarter of the screen while
 facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
-The test project uses the Compatibility renderer, which CI can draw. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus`
-runs the editor on Forward+ instead, and on Windows its games draw with D3D12, so they share their pictures.
+The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
+Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
+Forward+ run draws the games with Mesa's software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
