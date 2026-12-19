@@ -182,8 +182,8 @@ public final class GameViewRenderer {
     }
 
     /**
-     * For the client test run: what the last VIEW to the game in {@code slot} asked for, the bounds it came from, and the box whose
-     * pixels reach furthest, in the game's space, with the camera's place there.
+     * For the client test run: what the last VIEW to the game in {@code slot} asked for, the bounds it came from, and each box in view
+     * with its pixels, in the game's space, with the camera's place there.
      */
     static String lastAsk(int slot) {
         ShownGame game = GAMES[slot];
@@ -193,9 +193,14 @@ public final class GameViewRenderer {
         ViewBounds bounds = game.askedBounds;
         StringBuilder text = new StringBuilder("rect %s of %d pixels, from ".formatted(Arrays.toString(game.rect), game.fullPixels));
         text.append(bounds == null ? "no bounds yet" : "bounds of kind %d with %d boxes".formatted(bounds.kind(), bounds.count()));
-        if (bounds != null && game.widestBox >= 0) {
-            text.append(", widest box %s showing as %s".formatted(Arrays.toString(Arrays.copyOfRange(bounds.boxes(), game.widestBox,
-                    game.widestBox + 6)), Arrays.toString(game.widestRect)));
+        if (bounds != null && bounds.kind() != ViewBounds.EVERYWHERE) {
+            float[] boxes = bounds.boxes();
+            for (int box = 0; box < bounds.count(); box++) {
+                if (game.boxRects[box * 4] >= 0) {
+                    text.append(", box %s as %s".formatted(Arrays.toString(Arrays.copyOfRange(boxes, box * 6, box * 6 + 6)),
+                            Arrays.toString(Arrays.copyOfRange(game.boxRects, box * 4, box * 4 + 4))));
+                }
+            }
         }
         return text.append(", camera at %s".formatted(Arrays.toString(game.current.origin))).toString();
     }
@@ -367,8 +372,8 @@ public final class GameViewRenderer {
         private final int[] rect = new int[4];
         /** For {@link #lastAsk}: the bounds of the last ask, and the start in them of the box whose rect is biggest, or -1. */
         private @Nullable ViewBounds askedBounds;
-        private int widestBox = -1;
-        private final int[] widestRect = new int[4];
+        /** Each box's pixels in the last ask, 4 per box, or -1 first for a box out of view. */
+        private int[] boxRects = new int[0];
 
         private ShownGame(GameLink.Game game, Placement placement) {
             this.game = game;
@@ -453,7 +458,6 @@ public final class GameViewRenderer {
         private boolean inView(@Nullable ViewBounds bounds, int fullWidth, int fullHeight, float fullTanX, float fullTanY) {
             if (bounds == null || bounds.kind() == ViewBounds.EVERYWHERE) {
                 askedBounds = bounds;
-                widestBox = -1;
                 rect[0] = 0;
                 rect[1] = 0;
                 rect[2] = fullWidth;
@@ -463,19 +467,16 @@ public final class GameViewRenderer {
             boolean any = false;
             float[] boxes = bounds.boxes();
             askedBounds = bounds;
-            widestBox = -1;
-            long widestPixels = -1;
+            if (boxRects.length < boxes.length / 6 * 4) {
+                boxRects = new int[boxes.length / 6 * 4];
+            }
             for (int at = 0; at < boxes.length; at += 6) {
                 System.arraycopy(boxes, at, box, 0, 6);
                 if (!current.pixelsShowing(box, fullWidth, fullHeight, fullTanX, fullTanY, PICTURE_PADDING, PICTURE_STEP, boxRect)) {
+                    boxRects[at / 6 * 4] = -1;
                     continue;
                 }
-                long pixels = (long) (boxRect[2] - boxRect[0]) * (boxRect[3] - boxRect[1]);
-                if (pixels > widestPixels) {
-                    widestPixels = pixels;
-                    widestBox = at;
-                    System.arraycopy(boxRect, 0, widestRect, 0, 4);
-                }
+                System.arraycopy(boxRect, 0, boxRects, at / 6 * 4, 4);
                 if (!any) {
                     any = true;
                     System.arraycopy(boxRect, 0, rect, 0, 4);
