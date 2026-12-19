@@ -114,12 +114,15 @@ func _exit_tree() -> void:
 func take(message: Dictionary) -> void:
 	match message[&"type"]:
 		GameProtocol.MessageType.PLACEMENT:
+			print("GDinMC diag: PLACEMENT at %d ms, physics frame %d" % [Time.get_ticks_msec(), Engine.get_physics_frames()])
 			_cell_origin = message[&"cell_origin"]
 		GameProtocol.MessageType.BLOCK_SHAPES:
 			var shapes: Dictionary[int, PackedFloat32Array] = message[&"shapes"]
 			for id in shapes:
 				_add_shape(id, shapes[id])
 		GameProtocol.MessageType.BLOCK_CELLS:
+			if not _first_blocks_came:
+				print("GDinMC diag: first BLOCK_CELLS at %d ms, %d cells" % [Time.get_ticks_msec(), (message[&"cells"] as PackedInt32Array).size() / 4])
 			_first_blocks_came = true
 			_set_cells(message[&"cells"])
 		GameProtocol.MessageType.OWNER:
@@ -164,12 +167,16 @@ func need_path(from: Vector3, to: Vector3) -> void:
 ## a floor that has not come yet. On a slow Minecraft the first blocks can come over a second after Play.
 func _wait_for_the_first_blocks() -> void:
 	_poll()
+	var started := Time.get_ticks_msec()
+	print("GDinMC diag: first physics frame at %d ms, frame %d, %d regions, %d masked, cell origin %s" % [started,
+			Engine.get_physics_frames(), _sent_region_count, _masked.size(), _cell_origin])
 	if _sent_region_count == 0:
 		return
 	var give_up_at := Time.get_ticks_msec() + FIRST_BLOCKS_WAIT_MSEC
 	while not _first_blocks_came and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
 		_connection.poll()
 		OS.delay_msec(1)
+	print("GDinMC diag: waited %d ms, came %s, lost %s" % [Time.get_ticks_msec() - started, _first_blocks_came, _connection.is_lost()])
 	if not _first_blocks_came and not _connection.is_lost():
 		push_warning("GDinMC: Minecraft's first blocks did not come in %d ms, so the game's bodies may fall through them"
 				% FIRST_BLOCKS_WAIT_MSEC)

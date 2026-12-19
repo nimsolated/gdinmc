@@ -42,6 +42,7 @@ func _ready() -> void:
 	while not _has_values and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
 		_connection.poll()
 		OS.delay_msec(1)
+	print("GDinMC diag: values wait ended at %d ms, values %s, blocks %s" % [Time.get_ticks_msec(), _has_values, _blocks != null])
 
 
 func _exit_tree() -> void:
@@ -61,6 +62,7 @@ func _exit_tree() -> void:
 func _on_message(message: Dictionary) -> void:
 	match message[&"type"]:
 		GameProtocol.MessageType.WELCOME:
+			print("GDinMC diag: WELCOME at %d ms, frame %d" % [Time.get_ticks_msec(), Engine.get_physics_frames()])
 			if _tracker == null:
 				_tracker = SceneTracker.new(get_tree(), _connection, self)
 				_blocks = GameBlocks.new(_connection)
