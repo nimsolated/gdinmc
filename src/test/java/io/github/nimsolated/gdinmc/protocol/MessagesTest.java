@@ -160,6 +160,13 @@ class MessagesTest {
     }
 
     @Test
+    void canvasPlaceMatchesTheExample() throws ProtocolException {
+        assertEquals(Messages.CANVAS_PANEL, Messages.decodeCanvasPlace(payload("canvas_place")));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasPlace(ByteBuffer.allocate(2)));
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasPlace(ByteBuffer.wrap(new byte[] {3})));
+    }
+
+    @Test
     void cursorShapeMatchesTheExample() throws ProtocolException {
         assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));

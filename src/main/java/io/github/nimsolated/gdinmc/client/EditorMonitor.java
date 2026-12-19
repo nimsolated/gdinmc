@@ -90,6 +90,11 @@ public final class EditorMonitor {
         return PLACEMENT.anchorYaw();
     }
 
+    /** Whether Focus hides Minecraft's HUD, as it does from the moment it begins to bring the panel in until it is gone. */
+    static boolean hidesHud() {
+        return focus > 0f;
+    }
+
     /** Whether the panel is in the world: out, not hidden by a game, and with an editor. */
     static boolean inWorld(Minecraft minecraft) {
         return out && !GamePlay.hidesMonitor() && EditorSessions.current() != null && minecraft.player != null;
@@ -171,9 +176,10 @@ public final class EditorMonitor {
             placed = false;
             Minecraft minecraft = Minecraft.getInstance();
             EditorSession session = EditorSessions.current();
-            EditorTexture texture = EditorSessions.texture(minecraft);
-            boolean showsPicture = session != null && session.state() != EditorSession.State.ENDED && session.framesReceived() > 0
-                    && texture.width() > 0;
+            EditorTexture game = GameScreen.panelPicture();
+            EditorTexture texture = game != null ? game : EditorSessions.texture(minecraft);
+            boolean showsPicture = game != null || session != null && session.state() != EditorSession.State.ENDED
+                    && session.framesReceived() > 0 && texture.width() > 0;
             draw(minecraft, event, lastPanel, showsPicture ? texture : null,
                     showsPicture || session == null ? null : status(session), false, 0);
         }
@@ -186,7 +192,9 @@ public final class EditorMonitor {
         if (!inWorld(minecraft) || session == null) {
             return false;
         }
-        EditorTexture texture = EditorSessions.texture(minecraft);
+        // A 2D game shows its own picture there, while the editor's waits.
+        EditorTexture game = GameScreen.panelPicture();
+        EditorTexture texture = game != null ? game : EditorSessions.texture(minecraft);
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Vec3 eyes = minecraft.player.getEyePosition(partialTick);
         double aspect = texture.width() > 0 ? (double) texture.height() / texture.width() : DEFAULT_ASPECT;
@@ -210,7 +218,7 @@ public final class EditorMonitor {
         WORLD_TO_CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
         CLIP_TO_WORLD.set(WORLD_TO_CLIP).invert();
         // A panel out of view asks for nothing, so it costs the editor nothing.
-        if (session.state() != EditorSession.State.ENDED && event.getFrustum().isVisible(bounds(panel))) {
+        if (game == null && session.state() != EditorSession.State.ENDED && event.getFrustum().isVisible(bounds(panel))) {
             // Focus needs every pixel to point at; a panel at rest often covers fewer pixels than the editor has.
             session.pictureScale(into == 0f
                     ? MonitorPlacement.pictureDivisor(width, ClientConfig.MONITOR_DISTANCE.get(), 1.0 / event.getProjectionMatrix().m00())

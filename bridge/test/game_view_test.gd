@@ -1,22 +1,29 @@
 extends GdUnitTestSuite
 ## Each VIEW puts both of the view's cameras where Minecraft's camera stands, and the window leaves drawing and hearing 3D to them.
-## The VIEW_BOUNDS hold what the picture would draw.
+## The VIEW_BOUNDS hold what the picture would draw. The window's 2D goes to Minecraft while some of it is visible.
 
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
+const FrameCapture := preload("res://addons/gdinmc_bridge/frame_capture.gd")
 const GameView := preload("res://addons/gdinmc_bridge/game/game_view.gd")
 
 var _root_disables_3d: bool
 var _root_hears_3d: bool
+var _root_transparent: bool
+var _current_scene: Node
 
 
 func before_test() -> void:
 	_root_disables_3d = get_tree().root.disable_3d
 	_root_hears_3d = get_tree().root.audio_listener_enable_3d
+	_root_transparent = get_tree().root.transparent_bg
+	_current_scene = get_tree().current_scene
 
 
 func after_test() -> void:
 	get_tree().root.disable_3d = _root_disables_3d
 	get_tree().root.audio_listener_enable_3d = _root_hears_3d
+	get_tree().root.transparent_bg = _root_transparent
+	get_tree().current_scene = _current_scene
 
 
 func test_a_view_places_both_cameras_and_the_window_leaves_3d_to_them() -> void:
@@ -127,6 +134,74 @@ func test_a_sky_draws_everywhere() -> void:
 	world_environment.environment = environment
 	add_child(world_environment)
 	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, []))
+
+
+func test_the_2d_shows_on_the_screen_of_a_3d_scene_while_some_is_visible() -> void:
+	_set_current_scene(Node3D.new())
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	assert_int(view._canvas_place_now()).is_equal(BridgeProtocol.CanvasPlace.NONE)
+
+	var layer: CanvasLayer = auto_free(CanvasLayer.new())
+	add_child(layer)
+	var hud: Control = auto_free(Control.new())
+	layer.add_child(hud)
+	assert_int(view._canvas_place_now()).is_equal(BridgeProtocol.CanvasPlace.SCREEN)
+	layer.visible = false
+	assert_int(view._canvas_place_now()).is_equal(BridgeProtocol.CanvasPlace.NONE)
+	layer.visible = true
+	hud.visible = false
+	assert_int(view._canvas_place_now()).is_equal(BridgeProtocol.CanvasPlace.NONE)
+
+
+func test_the_2d_of_a_canvas_item_scene_shows_on_the_panel_with_its_clear_colour() -> void:
+	var scene := Control.new()
+	_set_current_scene(scene)
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._on_process_frame()
+	assert_int(view._canvas_place).is_equal(BridgeProtocol.CanvasPlace.PANEL)
+	assert_bool(get_tree().root.transparent_bg).is_false()
+
+	scene.visible = false
+	view._next_bounds_usec = 0
+	view._on_process_frame()
+	assert_int(view._canvas_place).is_equal(BridgeProtocol.CanvasPlace.NONE)
+	assert_bool(get_tree().root.transparent_bg).is_true()
+
+
+func test_a_credit_held_while_no_2d_is_visible_goes_to_the_capture_a_frame_after_some_is() -> void:
+	_set_current_scene(Node3D.new())
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._canvas_capture = FrameCapture.new(get_tree().root, view._link)
+	# The last picture went out, so a credit waits in the capture for the next frame instead of reading the window at once.
+	view._canvas_capture._unsent_picture = false
+	view._on_process_frame()
+	view._on_message({&"type": BridgeProtocol.MessageType.FRAME_CREDIT})
+	assert_int(view._held_credits).is_equal(1)
+	assert_int(view._canvas_capture._credits).is_equal(0)
+
+	var layer: CanvasLayer = auto_free(CanvasLayer.new())
+	layer.add_child(Control.new())
+	add_child(layer)
+	view._next_bounds_usec = 0
+	view._on_process_frame()
+	assert_int(view._canvas_place).is_equal(BridgeProtocol.CanvasPlace.SCREEN)
+	assert_bool(get_tree().root.transparent_bg).is_true()
+	assert_int(view._canvas_capture._credits).is_equal(0)
+	view._on_process_frame()
+	assert_int(view._held_credits).is_equal(0)
+	assert_int(view._canvas_capture._credits).is_equal(1)
+	view._on_message({&"type": BridgeProtocol.MessageType.FRAME_CREDIT})
+	assert_int(view._canvas_capture._credits).is_equal(2)
+
+
+## [param scene] becomes a child of the root, as the tree's current scene must be.
+func _set_current_scene(scene: Node) -> void:
+	auto_free(scene)
+	get_tree().root.add_child(scene)
+	get_tree().current_scene = scene
 
 
 func _box_at(parent: Node, place: Vector3) -> MeshInstance3D:

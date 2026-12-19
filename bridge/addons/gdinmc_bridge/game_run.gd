@@ -1,9 +1,8 @@
 extends RefCounted
 
-## How a Play runs while GDinMC holds the editor. A scene with a 2D or Control root runs in its
-## own desktop window, as in plain Godot. Any other scene runs in the Minecraft world, with the
+## How a Play runs while GDinMC holds the editor. Every scene runs in the Minecraft world, with the
 ## game-side script added as an autoload: its window opens behind Minecraft's, and Minecraft shows
-## what the game draws.
+## what the game draws, its 2D included.
 
 ## [P] The game-side script's name in the project's Autoload list.
 const AUTOLOAD_SETTING := &"autoload/GDinMCGame"
@@ -13,20 +12,6 @@ const AUTOLOAD_VALUE := "*res://addons/gdinmc_bridge/game/gdinmc_game.gd"
 const MINECRAFT_CLASSES: Array[StringName] = [&"Minecraft", &"MinecraftEntity", &"MinecraftLivingEntity",
 		&"MinecraftPlayer", &"MinecraftItemEntity", &"MinecraftItem"]
 const BRIDGE_FOLDER := "res://addons/gdinmc_bridge/"
-
-
-## Whether the scene's root is anything but a CanvasItem. scene_path may be a uid:// path,
-## which is what Run Project hands over when the main scene is set by uid.
-static func plays_in_minecraft(scene_path: String) -> bool:
-	var scene := load(scene_path) as PackedScene
-	while scene:
-		var state := scene.get_state()
-		var type := state.get_node_type(0)
-		if type != &"":
-			return not ClassDB.is_parent_class(type, &"CanvasItem")
-		# The root is an instance of another scene, as in an inherited scene: its type is in that one.
-		scene = state.get_node_instance(0)
-	return true
 
 
 ## Godot puts these after "--scene <path>" and its own --position, and the project's run arguments

@@ -7,6 +7,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
@@ -332,11 +333,27 @@ public final class GameLink implements AutoCloseable {
         ByteBuffer headBytes = ByteBuffer.allocate(Messages.VIEW_FRAME_HEAD_BYTES);
         ByteBuffer boundsBytes = ByteBuffer.allocate(Messages.VIEW_BOUNDS_HEAD_BYTES + Messages.MAX_VIEW_BOUNDS_BOXES
                 * Messages.VIEW_BOUNDS_BOX_BYTES);
+        ByteBuffer frameSizeBytes = ByteBuffer.allocate(Messages.FRAME_SIZE_BYTES);
+        ByteBuffer placeByte = ByteBuffer.allocate(1);
         String reason;
         try {
             while (true) {
                 EditorSession.readFully(view.channel, header.clear());
                 int payloadLength = header.getInt(0) - 1;
+                if (header.get(Messages.LENGTH_BYTES) == Messages.FRAME && payloadLength >= Messages.FRAME_SIZE_BYTES) {
+                    EditorSession.readFully(view.channel, frameSizeBytes.clear());
+                    FrameSize size = Messages.decodeFrameSize(frameSizeBytes.flip(), payloadLength);
+                    ByteBuffer pixels = view.canvas.next(size.pixelBytes());
+                    EditorSession.readFully(view.channel, pixels);
+                    view.canvas.publish(pixels.flip(), size);
+                    continue;
+                }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.CANVAS_PLACE && payloadLength == 1) {
+                    EditorSession.readFully(view.channel, placeByte.clear());
+                    // Read here, in order with the FRAMEs, so the pictures from before the change are known exactly.
+                    view.canvasPlace = new CanvasPlace(Messages.decodeCanvasPlace(placeByte.flip()), view.canvas.received());
+                    continue;
+                }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
                         && payloadLength <= boundsBytes.capacity()) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
@@ -475,6 +492,9 @@ public final class GameLink implements AutoCloseable {
         private final long process;
         private final FrameBuffers<ViewFrameHead> pictures = new FrameBuffers<>();
         private volatile @Nullable ViewBounds bounds;
+        /** The game's 2D, which it sends as FRAMEs on credit. */
+        private final FrameBuffers<FrameSize> canvas = new FrameBuffers<>();
+        private volatile CanvasPlace canvasPlace = new CanvasPlace(Messages.CANVAS_NONE, 0);
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -494,6 +514,15 @@ public final class GameLink implements AutoCloseable {
         /** Each picture is the colour, then the depth, of the VIEW its head names. */
         public FrameBuffers<ViewFrameHead> pictures() {
             return pictures;
+        }
+
+        public FrameBuffers<FrameSize> canvas() {
+            return canvas;
+        }
+
+        /** Where the game's 2D shows, as its newest CANVAS_PLACE gave it. */
+        public CanvasPlace canvasPlace() {
+            return canvasPlace;
         }
 
         /** What the game draws, as its newest VIEW_BOUNDS gave it, or null before the first. */
@@ -523,5 +552,12 @@ public final class GameLink implements AutoCloseable {
     private static void refuse(SocketChannel candidate) {
         LOGGER.warn("Refused a connection to the GDinMC game port that did not carry the session token");
         EditorSession.closeQuietly(candidate);
+    }
+
+    /**
+     * Where a game's 2D shows, one of Messages' CANVAS_ places, and how many of its pictures had come when it changed: those show what
+     * the game drew before, so only a later one counts.
+     */
+    public record CanvasPlace(int place, long picturesBefore) {
     }
 }

@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 6
+const PROTOCOL_VERSION := 7
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -24,6 +24,8 @@ enum MessageType {
 	VIEW_FRAME = 6,
 	## On a view link: what the game's world draws, so Minecraft asks only for the part of its screen that shows it.
 	VIEW_BOUNDS = 7,
+	## On a view link: where Minecraft shows the game's 2D, a [enum CanvasPlace], so it asks for pictures of it only while some is seen.
+	CANVAS_PLACE = 8,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -49,6 +51,15 @@ enum ViewBoundsKind {
 }
 ## [P] The most boxes a VIEW_BOUNDS holds, as the mod reads them.
 const MAX_VIEW_BOUNDS_BOXES := 64
+
+## Where Minecraft shows the game's 2D, the CanvasItems of its root viewport: nowhere while none is visible, over Minecraft's
+## screen as a HUD when the scene is 3D, or on the Editor Monitor's panel when the scene's root is 2D or Control, which in plain
+## Godot fills the game's window.
+enum CanvasPlace {
+	NONE = 0,
+	SCREEN = 1,
+	PANEL = 2,
+}
 
 
 ## [param editor_window] is the editor window's native handle, which the mod uses to keep
@@ -104,6 +115,10 @@ static func encode_view_bounds(kind: int, boxes: Array[AABB]) -> PackedByteArray
 			for axis in 3:
 				payload.put_float(corner[axis])
 	return _message(MessageType.VIEW_BOUNDS, payload.data_array)
+
+
+static func encode_canvas_place(place: int) -> PackedByteArray:
+	return _message(MessageType.CANVAS_PLACE, PackedByteArray([place]))
 
 
 static func encode_frame_credit() -> PackedByteArray:
