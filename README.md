@@ -76,12 +76,17 @@ monitor hidden, the scene starts where the panel would float if you showed it, s
 eye level, so a scene built when the origin was the block under the panel at your feet starts about 1.6 blocks higher than before.
 One unit in Godot is one block. Godot draws the game itself, with every node, material, shader, light and environment it draws in
 a window of its own ([ADR 0008](docs/adr/0008-godot-draws-the-game-and-minecraft-composites-it.md)). Each frame, Minecraft sends
-the game its camera. The game draws its world from that camera with the project's renderer, at the size of Minecraft's window, and
-sends back the picture with each pixel's distance. Minecraft lays the picture over its world. The game's opaque pixels sit at
+the game its camera. The game draws its world from that camera with the project's renderer, reaching a tenth further past each
+edge of Minecraft's window at the same pixel size, and sends back the picture with each pixel's distance. Minecraft lays the picture over its world. The game's opaque pixels sit at
 their distance, so blocks and entities in front of them hide them and they hide what is behind them, and Minecraft's fog covers
 them as it covers blocks. Transparent pixels blend over the world after Minecraft's water and glass. A transparent pixel with no
 opaque pixel of the game behind it, such as a particle against the sky, draws over everything. The game is lit only by its own
-lights and environment, not by Minecraft's daylight or block light. Its picture arrives a frame or two after the camera moved.
+lights and environment, not by Minecraft's daylight or block light.
+
+The picture arrives a few frames after the camera moved. Minecraft moves each of its pixels, by its distance, to where the camera
+sees it now, so the game stays in place as you turn and walk. A moving game object still trails by those frames. A fast turn can
+show a strip with no picture at the screen's edge until the next picture comes. Where you step aside and see what an object hid,
+the picture has nothing, and the object's edge stretches across that gap until the next picture.
 
 The game's window sits behind Minecraft's, at its place and size, and Minecraft keeps the focus. The game plays its sound as it
 would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
@@ -427,7 +432,11 @@ Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east
 games' own pictures. The sample's `ShaderBox` must show its shader's green. The `TiltedBox`'s left face, which no light of the
 sample reaches, must be lit as plain Godot lights a world with no Environment: black on Compatibility, in the clear colour's
 light on Forward+. The `Origin` marker must show in front of a block
-behind it, hide behind a block placed in front of it, show again once that block is gone, and hide behind a pig. The sample's
+behind it, hide behind a block placed in front of it, show again once that block is gone, and hide behind a pig. Then the run holds
+back the games' VIEWs, turns 20 degrees left and steps a block east. Moved to the new camera, the held picture must put the
+`Origin` marker's left, top and bottom edge within 2 pixels of where the game draws them from there, and the run saves both as
+`view_held.png` and `view_moved.png`. The marker's right edge is left out: it borders the east face the step shows, which the held
+picture never saw. The sample's
 sound probe plays a tone on your right and must hear it louder on the right, then louder on the left once you turn round. The
 run takes `view_*.png` from four views and logs the pictures a second. With `-Pgdinmc.renderer=forward_plus` it measures at
 1920x1080 too. Then `G` brings Focus back, and `F8`

@@ -11,7 +11,8 @@ public final class ViewPose {
     public final float[] origin = new float[3];
     /** The camera's x, y and z axes in the game's space, one after the other, as a Godot Basis's columns. */
     public final float[] basis = new float[9];
-    /** The tangent of half the vertical field of view. */
+    /** The tangents of half the horizontal and the vertical field of view. */
+    public float tanHalfFovX;
     public float tanHalfFovY;
     public float near;
     /** Only close: a float projection carries its far plane to about 0.05%. */
@@ -43,6 +44,7 @@ public final class ViewPose {
         double f = projection[14] - e * shiftZ;
         depthAtInfinity = (float) -e;
         depthPerInverseDistance = (float) f;
+        tanHalfFovX = (float) (1 / a);
         tanHalfFovY = (float) (1 / b);
         near = (float) (f / (e - 1));
         far = (float) (f / (e + 1));
@@ -84,11 +86,33 @@ public final class ViewPose {
     public void copy(ViewPose other) {
         System.arraycopy(other.origin, 0, origin, 0, 3);
         System.arraycopy(other.basis, 0, basis, 0, 9);
+        tanHalfFovX = other.tanHalfFovX;
         tanHalfFovY = other.tanHalfFovY;
         near = other.near;
         far = other.far;
         depthAtInfinity = other.depthAtInfinity;
         depthPerInverseDistance = other.depthPerInverseDistance;
+    }
+
+    /**
+     * Puts into {@code turn} and {@code shift} what takes a point from the view space of {@code picture}'s camera into this camera's:
+     * {@code turn * point + shift}, with {@code turn} column-major as a GLSL mat3 takes it.
+     */
+    public void fromViewOf(ViewPose picture, float[] turn, float[] shift) {
+        for (int row = 0; row < 3; row++) {
+            for (int column = 0; column < 3; column++) {
+                double sum = 0;
+                for (int i = 0; i < 3; i++) {
+                    sum += (double) basis[row * 3 + i] * picture.basis[column * 3 + i];
+                }
+                turn[column * 3 + row] = (float) sum;
+            }
+            double sum = 0;
+            for (int i = 0; i < 3; i++) {
+                sum += (double) basis[row * 3 + i] * ((double) picture.origin[i] - origin[i]);
+            }
+            shift[row] = (float) sum;
+        }
     }
 
     private static double square(float value) {
