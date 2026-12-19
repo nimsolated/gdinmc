@@ -784,14 +784,18 @@ public final class ScreenshotDirector {
         return true;
     }
 
-    /** For a failed rest: the body nearest each of RESTING_BODIES' places in the game in {@code slot}, as game x, height over {@code feet}, game z. */
+    /**
+     * For a failed rest: how far the game in {@code slot} got, and the body nearest each of RESTING_BODIES' places, as game x, height
+     * over {@code feet}, game z.
+     */
     private static String bodiesNear(int slot, double feet) {
         GameBodies bodies = GamePlay.bodies(slot);
         Placement placement = GamePlay.placement(slot);
         if (bodies == null || placement == null) {
             return "none in game " + slot;
         }
-        StringBuilder text = new StringBuilder("[");
+        StringBuilder text = new StringBuilder("%d transform changes and %d pictures shown [".formatted(bodies.transformChanges(),
+                GameViewRenderer.picturesShown(slot)));
         for (double[] resting : RESTING_BODIES) {
             int nearest = -1;
             double nearestDistance = Double.MAX_VALUE;
