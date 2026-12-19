@@ -95,6 +95,11 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
+    /**
+     * How long the run waits for both games' first pictures. With CI's software rendering a game's first picture, which compiles its
+     * shaders, came 18 seconds after its bodies once and took longer than 20 the next time.
+     */
+    private static final int TICKS_FOR_THE_FIRST_PICTURES = 1800;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
     /** How long the run waits for a game after F5 before it presses F5 again. A game connects about 1.5 seconds after F5 on CI. */
@@ -309,8 +314,9 @@ public final class ScreenshotDirector {
                 }
             }
             case WAITING_FOR_THE_PICTURES -> {
-                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.showing(1), "both games' first pictures")) {
-                    LOGGER.info("[screenshots] Both games' pictures arrived");
+                if (waitUntil(GameViewRenderer.showing(0) && GameViewRenderer.showing(1), "both games' first pictures",
+                        TICKS_FOR_THE_FIRST_PICTURES)) {
+                    LOGGER.info("[screenshots] Both games' pictures arrived after {} ticks", ticksInPhase);
                     enter(Phase.CHECKING_THE_SHADER_BOX);
                 }
             }
@@ -758,7 +764,12 @@ public final class ScreenshotDirector {
 
     /** Whether {@code condition} holds yet. Once Godot has had its time, the run takes a picture named after the phase and fails. */
     private static boolean waitUntil(boolean condition, String what) {
-        if (!condition && ticksInPhase > TICKS_TO_WAIT_FOR_GODOT) {
+        return waitUntil(condition, what, TICKS_TO_WAIT_FOR_GODOT);
+    }
+
+    /** {@link #waitUntil(boolean, String)} with its own limit, for what CI's software rendering makes slow. */
+    private static boolean waitUntil(boolean condition, String what, int ticks) {
+        if (!condition && ticksInPhase > ticks) {
             Screen screen = Minecraft.getInstance().screen;
             failure = "Waited in vain for " + what + ", the screen is " + (screen == null ? "none" : screen.getClass().getSimpleName());
             pendingShot = "failed_" + phase.name().toLowerCase(Locale.ROOT) + ".png";
