@@ -4,7 +4,8 @@ extends RefCounted
 ## CollisionObject3D but an Area3D, every root CSGShape3D and every GridMap, one id each. Once per frame, after the
 ## link's poll: the rare messages (bodies and frees) first, then one TRANSFORMS with only the bodies that moved. Starts
 ## after WELCOME. Only nodes in the root's World3D, in whichever viewport: a SubViewport with a world of its own has its
-## own physics space, not the one Minecraft's blocks are in. GDinMC's own nodes are left out.
+## own physics space, not the one Minecraft's blocks are in. A node whose viewport takes or drops one while the game runs
+## is freed or sent then. GDinMC's own nodes are left out.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
 const GameConnection := preload("game_connection.gd")
@@ -22,6 +23,8 @@ var _own: Node
 var _added := PackedInt64Array()
 ## Per body id, the node it is for.
 var _objects := Pool.new()
+## Per node that could be sent, by instance id, its watcher, which tells of its moves and world changes.
+var _watchers: Dictionary[int, ObjectTracker] = {}
 var _moved := PackedByteArray()
 ## The bodies moved since the last TRANSFORMS are its first _moved_count entries. It only grows, with the body count,
 ## so marking a move never allocates.
@@ -56,14 +59,18 @@ func flush() -> void:
 	_gone.clear()
 	for instance_id in _added:
 		var node := instance_from_id(instance_id) as Node3D
-		# A CSG shape inside another collides as part of its root. A node under a SubViewport starts a new transform
-		# chain, so its global transform is the one Godot places it with.
-		# shortcut: a node is checked once, so one whose SubViewport takes or drops a world of its own later keeps its first
-		# answer, upgrade by watching NOTIFICATION_ENTER_WORLD if a game switches a viewport's world while it runs.
-		if node != null and node.is_inside_tree() and node.get_world_3d() == _tree.root.find_world_3d() \
-				and _objects.find(node) < 0 and (node is not CSGShape3D or (node as CSGShape3D).is_root_shape()) \
-				and (_own == null or not _own.is_ancestor_of(node)):
-			_attach_body(node)
+		# A CSG shape inside another collides as part of its root.
+		if node == null or not node.is_inside_tree() or _objects.find(node) >= 0 \
+				or (node is CSGShape3D and not (node as CSGShape3D).is_root_shape()) \
+				or (_own != null and _own.is_ancestor_of(node)):
+			continue
+		# Watched in any world, so a viewport that drops a world of its own later brings it in.
+		var watcher: ObjectTracker = _watchers.get(instance_id)
+		if watcher == null:
+			watcher = _watch(node)
+		# A node under a SubViewport starts a new transform chain, so its global transform is the one Godot places it with.
+		if node.get_world_3d() == _tree.root.find_world_3d():
+			_attach_body(node, watcher)
 	_added.clear()
 	var now := Time.get_ticks_usec()
 	if now >= _next_poll_usec:
@@ -79,11 +86,21 @@ func mark_moved(id: int) -> void:
 		_moved_count += 1
 
 
-## Called while the node leaves the tree, when its transform can no longer be read: its id is free from here, and the
-## next flush sends the FREE before any new body can take it.
+## Called while the node leaves the tree or its world, when its transform can no longer be read: its id is free from
+## here, and the next flush sends the FREE before any new body can take it.
 func mark_gone(id: int) -> void:
 	_objects.remove(id)
 	_gone.push_back(id)
+
+
+## Has the next flush check [param node] again, whose viewport changed its world.
+func check_again(node: Node) -> void:
+	_added.push_back(node.get_instance_id())
+
+
+## Forgets [param node]'s watcher, which leaves the tree with it.
+func unwatch(node: Node) -> void:
+	_watchers.erase(node.get_instance_id())
 
 
 func _on_node_added(node: Node) -> void:
@@ -92,7 +109,7 @@ func _on_node_added(node: Node) -> void:
 
 
 ## Gives [param node] its body id, with its state cleared, and sends its BODY and its first transform.
-func _attach_body(node: Node3D) -> void:
+func _attach_body(node: Node3D, watcher: ObjectTracker) -> void:
 	var id := _objects.add(node)
 	if id == _moved.size():
 		_moved.push_back(0)
@@ -103,16 +120,17 @@ func _attach_body(node: Node3D) -> void:
 	else:
 		_body_keys[id] = PackedByteArray()
 		_body_bytes[id] = PackedByteArray()
-	_watch(node, id)
+	watcher.id = id
 	_poll_body(id, node)
 	mark_moved(id)
 
 
-func _watch(node: Node3D, id: int) -> void:
+func _watch(node: Node3D) -> ObjectTracker:
 	var watcher := ObjectTracker.new()
 	watcher.tracker = self
-	watcher.id = id
 	node.add_child(watcher, false, Node.INTERNAL_MODE_BACK)
+	_watchers[node.get_instance_id()] = watcher
+	return watcher
 
 
 ## Sends the FREE now. Its id must already be out of the pool.

@@ -148,8 +148,9 @@ it get none. Past the limit, Minecraft writes one warning to its log and the oth
 Around each SoftBody3D whose collision mask is not 0, Minecraft sends the blocks within 2 blocks of its points, plus the distance
 the points cover in a quarter of a second, along their path for the rest of the lead as a body's region is. The Bridge checks the points 20 times a second and takes their speed from how far they
 moved since the last check. A soft body asleep on a block wakes when the block changes. In Godot 4.8 a soft body rests on blocks
-only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, a soft body falls through every
-static body in the scene, so it falls through blocks too.
+only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, which the setting's DEFAULT
+picks, a soft body falls through every static body in the scene, so it falls through blocks too. The game then prints one
+warning that names the setting.
 
 Along each RayCast3D and ShapeCast3D that is enabled, collides with bodies and has layer 32 in its collision mask, Minecraft sends
 the blocks within 1 block of the path from the node to its target. For a shape cast, the blocks reach further by the size of its
@@ -187,7 +188,9 @@ going where you would have walked, so you push the RigidBody3D away. When a game
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
 cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, soft bodies,
-disabled shapes, and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
+disabled shapes, bodies whose mask is 0, and bodies in a SubViewport with a World3D of its own, which get no blocks either. A
+SubViewport that takes or drops a world of its own while the game runs takes its bodies out or brings them in. Only you meet the
+game's bodies. Other players and mobs walk through them.
 
 On a dedicated server, standing on a game body looks like flying to the server, and it kicks a player who flies without
 permission. Set `allow-flight=true` in the server's `server.properties`. Singleplayer worlds and worlds open to LAN allow flight

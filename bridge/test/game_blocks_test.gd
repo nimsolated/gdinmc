@@ -340,6 +340,35 @@ func test_a_ray_keeps_its_keys_when_a_body_before_it_goes() -> void:
 	assert_array(_keys(_connection.sent[-1])).is_equal(keys.slice(1))
 
 
+func test_a_body_whose_subviewport_takes_a_world_of_its_own_loses_its_region_until_it_drops_it() -> void:
+	var viewport: SubViewport = auto_free(SubViewport.new())
+	get_tree().root.add_child(viewport)
+	var ball := RigidBody3D.new()
+	ball.add_child(_sphere())
+	ball.position = Vector3(0.5, 0.5, 0.5)
+	ball.freeze = true
+	viewport.add_child(ball)
+	_start()
+	await _polls()
+	var expected := PackedByteArray()
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)), 0)
+	GameProtocol.finish_block_regions(expected, 1)
+	assert_array(_last_regions()).is_equal(expected)
+	viewport.own_world_3d = true
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([]))
+	viewport.own_world_3d = false
+	await _polls()
+	assert_array(_last_regions()).is_equal(expected)
+
+
+func test_soft_bodies_fall_through_blocks_on_every_engine_but_jolt_and_dummy() -> void:
+	assert_bool(GameBlocks.soft_bodies_fall_through("DEFAULT")).is_true()
+	assert_bool(GameBlocks.soft_bodies_fall_through("GodotPhysics3D")).is_true()
+	assert_bool(GameBlocks.soft_bodies_fall_through("Jolt Physics")).is_false()
+	assert_bool(GameBlocks.soft_bodies_fall_through("Dummy")).is_false()
+
+
 func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> void:
 	_start()
 	_blocks.need_path(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5))
