@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 12
+const PROTOCOL_VERSION := 13
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8

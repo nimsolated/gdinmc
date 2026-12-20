@@ -56,9 +56,12 @@ var _compositor := Compositor.new()
 var _game_effects: Array[CompositorEffect] = []
 ## Every WorldEnvironment in the tree, as a set: a camera's Compositor replaces the world's, so the picture camera's takes its effects.
 var _world_environments: Dictionary[WorldEnvironment, bool] = {}
-## On Forward+ and Mobile: the texture the pass writes, on the RenderingDevice and as the RenderingServer's, and its size.
+## On Forward+ and Mobile: the textures the pass writes, the packed bytes and the distances as floats, on the RenderingDevice and as
+## the RenderingServer's, and their size.
 var _depth_texture := RID()
 var _depth_picture := RID()
+var _distance_texture := RID()
+var _distance_picture := RID()
 var _depth_size := Vector2i.ZERO
 ## The picture's Environment when neither the game's camera nor its world has one. Plain Godot lights such a world with the
 ## project's clear colour on Forward+ and Mobile, and with no ambient light on Compatibility. The picture's clear colour is
@@ -280,7 +283,7 @@ func _on_process_frame() -> void:
 	if _depth_effect:
 		_follow_game_effects(game_camera.compositor if game_camera else null, world)
 		_make_depth_texture(size)
-		_depth_effect.aim(_depth_texture, near, far)
+		_depth_effect.aim(_depth_texture, _distance_texture, near, far)
 	else:
 		_depth_material.set_shader_parameter(&"near_plane", near)
 		_depth_material.set_shader_parameter(&"far_plane", far)
@@ -314,24 +317,32 @@ func _make_depth_texture(size: Vector2i) -> void:
 	if size == _depth_size:
 		return
 	_free_depth_texture()
+	var device := RenderingServer.get_rendering_device()
 	var format := RDTextureFormat.new()
 	format.width = size.x
 	format.height = size.y
-	format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 	format.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT \
 			| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
-	_depth_texture = RenderingServer.get_rendering_device().texture_create(format, RDTextureView.new())
+	format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	_depth_texture = device.texture_create(format, RDTextureView.new())
 	_depth_picture = RenderingServer.texture_rd_create(_depth_texture)
+	format.format = RenderingDevice.DATA_FORMAT_R32_SFLOAT
+	_distance_texture = device.texture_create(format, RDTextureView.new())
+	_distance_picture = RenderingServer.texture_rd_create(_distance_texture)
 	_depth_size = size
 
 
 func _free_depth_texture() -> void:
-	if _depth_picture.is_valid():
-		RenderingServer.free_rid(_depth_picture)
-	if _depth_texture.is_valid():
-		RenderingServer.get_rendering_device().free_rid(_depth_texture)
+	for picture: RID in [_depth_picture, _distance_picture]:
+		if picture.is_valid():
+			RenderingServer.free_rid(picture)
+	for texture: RID in [_depth_texture, _distance_texture]:
+		if texture.is_valid():
+			RenderingServer.get_rendering_device().free_rid(texture)
 	_depth_picture = RID()
 	_depth_texture = RID()
+	_distance_picture = RID()
+	_distance_texture = RID()
 	_depth_size = Vector2i.ZERO
 
 
@@ -449,18 +460,18 @@ func _on_frame_post_draw() -> void:
 	var colour_picture := _picture.get_texture().get_rid()
 	if _colour_pass:
 		colour_picture = _colour_pass.run(colour_picture, _picture.size)
-	var depth_picture := _depth_picture if _depth_effect else _depth.get_texture().get_rid()
-	var route := _picture_share.copy(view, colour_picture, depth_picture, _picture.size)
+	# A pool keeps the distances as floats. Only the renderers with the depth pass share, so Compatibility never needs them.
+	var route := _picture_share.copy(view, colour_picture, _distance_picture, _picture.size)
 	if route == PictureShare.Route.SHARED:
 		return
 	# A ViewportTexture's RID is a proxy, which Compatibility reads as empty, so a viewport's picture is read through its texture.
 	var colour := RenderingServer.texture_2d_get(colour_picture) if _colour_pass else _picture.get_texture().get_image()
-	var depth := RenderingServer.texture_2d_get(depth_picture) if _depth_effect else _depth.get_texture().get_image()
+	var depth := RenderingServer.texture_2d_get(_depth_picture) if _depth_effect else _depth.get_texture().get_image()
 	if colour == null or depth == null or colour.get_size() != depth.get_size():
 		return
 	for image: Image in [colour, depth]:
 		if image.get_format() != Image.FORMAT_RGBA8:
 			image.convert(Image.FORMAT_RGBA8)
 	if route == PictureShare.Route.PROOF:
-		_picture_share.prove(colour.get_data(), depth.get_data())
+		_picture_share.prove(colour.get_data(), RenderingServer.texture_2d_get(_distance_picture).get_data())
 	_link.send_all([BridgeProtocol.encode_view_frame_header(view, colour.get_size()), colour.get_data(), depth.get_data()])

@@ -99,8 +99,9 @@ func describe() -> Dictionary:
 	return _library.describe()
 
 
-## Copies the picture of [param view], [param colour] and [param depth] being its viewports' textures, into a free slot when the
-## game shares and it fits, and says where it goes. A PROOF picture goes on the socket too, and its bytes to [method prove].
+## Copies the picture of [param view], [param colour] being its RGBA8 texture and [param depth] its distances as R32F, into a free
+## slot when the game shares and it fits, and says where it goes. A PROOF picture goes on the socket too, and its bytes to
+## [method prove].
 func copy(view: int, colour: RID, depth: RID, size: Vector2i) -> Route:
 	if _state != State.PROVING and _state != State.SHARING or size.x > _pool_size.x or size.y > _pool_size.y:
 		return Route.SOCKET
@@ -118,7 +119,8 @@ func copy(view: int, colour: RID, depth: RID, size: Vector2i) -> Route:
 	return Route.PROOF if _state == State.PROVING else Route.SHARED
 
 
-## Gives the PROOF picture's [param colour] and [param depth] bytes, as the socket sends them.
+## Gives the PROOF picture's [param colour] bytes, as the socket sends them, and its [param depth] floats' bytes, as its slot holds
+## them.
 func prove(colour: PackedByteArray, depth: PackedByteArray) -> void:
 	_unsubmitted.back()[&"digest"] = digest(colour, depth)
 	_state = State.AWAITING_RESULT
@@ -190,7 +192,7 @@ static func reason_not_shared(offer: Dictionary, described: Dictionary) -> Strin
 	return ""
 
 
-## The SHA-256 a pool's first VIEW_SHARED carries: of the picture's colour bytes, then its depth bytes.
+## The SHA-256 a pool's first VIEW_SHARED carries: of the picture's colour bytes, then its depth floats' bytes.
 static func digest(colour: PackedByteArray, depth: PackedByteArray) -> PackedByteArray:
 	var hashing := HashingContext.new()
 	hashing.start(HashingContext.HASH_SHA256)
