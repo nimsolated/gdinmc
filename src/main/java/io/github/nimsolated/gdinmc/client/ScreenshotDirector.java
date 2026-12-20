@@ -60,7 +60,8 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture arrives in Focus at the window's size. Then F5 in the editor starts the game (ADR 0006) in two instances,
+ * editor's picture arrives in Focus at the window's size. It grows the window to 1920x1080, counts the editor's pictures a second
+ * there for 10 seconds and shrinks it back (#115). Then F5 in the editor starts the game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
@@ -68,7 +69,8 @@ import org.slf4j.Logger;
  * a second for 5 seconds, and the sample's HudLabel must show its orange over the screen with the sky round it, though the game
  * sends only the part of its window round its Controls (#161). The run holds every answer to a game's regions back 20 ticks, as a
  * slow Minecraft does, and the sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor, must still come to
- * rest on the floor in both games (#164).
+ * rest on the floor in both games (#164). Set on game 0's HighStep, the Owner sneaks to its edge and must stop there; set there again,
+ * it walks off without sneaking (#101).
  *
  * <p>Then G brings Focus back, which does not pause the games. The run moves the Owner 600 blocks east and waits until game 0's blocks
  * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). Last it waits until the
@@ -133,6 +135,18 @@ public final class ScreenshotDirector {
      * as the bodies start to fall, and the bodies of a game starved that long missed the default 20 seconds.
      */
     private static final int TICKS_TO_WAIT_FOR_THE_BLOCKS = 1200;
+    /** The size of #115's count of the editor's pictures a second. */
+    private static final int SPEED_WIDTH = 1920;
+    private static final int SPEED_HEIGHT = 1080;
+    private static final long NANOS_TO_COUNT_PICTURES = 10_000_000_000L;
+    /** Where the run sets the Owner's feet in game 0, on the sample's HighStep, to sneak to its far edge at z 0. */
+    private static final double[] ON_THE_HIGH_STEP = {6.5, 0.8, 0.5};
+    private static final double HIGH_STEP_TOP = 0.8;
+    private static final double HIGH_STEPS_FAR_FACE = 0;
+    private static final double OWNER_HALF_WIDTH = 0.3;
+    /** The mod places the Owner by its own sums on the game's float transforms, so close, but not to the last bit. */
+    private static final double OWNER_PLACED = 0.01;
+    private static final int TICKS_TO_WAIT_FOR_THE_OWNER = 600;
     /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
     private static final int CHUNKS_AWAY = 600;
     /** How long the server's chunk count must hold still after the trip: its chunks there are made and gone. */
@@ -147,7 +161,9 @@ public final class ScreenshotDirector {
     private static final int[] SKY_AWAY_FROM_THE_HUD = {1200, 60};
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
+        GROWING_THE_WINDOW, COUNTING_THE_PICTURES, SHRINKING_THE_WINDOW, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN,
+        CHECKING_THE_BODIES_REST, GOING_ONTO_THE_HIGH_STEP, SNEAKING_TO_THE_EDGE, GOING_BACK_ONTO_THE_HIGH_STEP, WALKING_OFF_THE_EDGE,
+        LEAVING_THE_CHUNKS,
         COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
         COUNTING_THE_2D, CHECKING_THE_HUD,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
@@ -168,6 +184,11 @@ public final class ScreenshotDirector {
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
     private static int ticksAtRest;
+    private static long picturesAtCountStart;
+    private static long nanosAtCountStart;
+    private static int widthBeforeTheCount;
+    private static int heightBeforeTheCount;
+    private static double lastFeetZ;
     /** Where the Owner stood before the chunk check moved them, and how many of game 0's cells held a block there. */
     private static Vec3 beforeTheTrip;
     private static int cellsBeforeTheTrip;
@@ -176,7 +197,7 @@ public final class ScreenshotDirector {
     private static int lastServerChunks = -1;
     private static int ticksSettled;
     /** At the 2D count's start: the time, the 2D's bytes and the world's pictures so far. */
-    private static long nanosAtCountStart;
+    private static long nanosAt2DCountStart;
     private static long bytesAtCountStart;
     private static long worldPicturesAtCountStart;
     /** The pixels of Minecraft's frame, counted from its top left, to read in the next frame, or null. */
@@ -271,6 +292,35 @@ public final class ScreenshotDirector {
                         && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    widthBeforeTheCount = minecraft.getWindow().getWidth();
+                    heightBeforeTheCount = minecraft.getWindow().getHeight();
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), SPEED_WIDTH, SPEED_HEIGHT);
+                    enter(Phase.GROWING_THE_WINDOW);
+                }
+            }
+            case GROWING_THE_WINDOW -> {
+                // CI's window manager may keep a window on its 1920x1080 screen smaller than that, so any larger size counts.
+                if (waitUntil(minecraft.getWindow().getWidth() > widthBeforeTheCount && fitsTheWindow(minecraft, session.latestFrameSize()),
+                        "the editor's picture in the window grown to %dx%d".formatted(SPEED_WIDTH, SPEED_HEIGHT), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
+                    LOGGER.info("[screenshots] Counting the editor's pictures at {}", session.latestFrameSize());
+                    picturesAtCountStart = session.framesReceived();
+                    nanosAtCountStart = System.nanoTime();
+                    enter(Phase.COUNTING_THE_PICTURES);
+                }
+            }
+            case COUNTING_THE_PICTURES -> {
+                long nanos = System.nanoTime() - nanosAtCountStart;
+                if (nanos >= NANOS_TO_COUNT_PICTURES) {
+                    LOGGER.info("[screenshots] At {} with {} pictures in flight, {} of the editor's pictures a second reached Minecraft",
+                            session.latestFrameSize(), EditorSession.CREDITS_IN_FLIGHT, String.format(Locale.ROOT, "%.1f",
+                                    (session.framesReceived() - picturesAtCountStart) * 1e9 / nanos));
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), widthBeforeTheCount, heightBeforeTheCount);
+                    enter(Phase.SHRINKING_THE_WINDOW);
+                }
+            }
+            case SHRINKING_THE_WINDOW -> {
+                if (waitUntil(minecraft.getWindow().getWidth() == widthBeforeTheCount && fitsTheWindow(minecraft, session.latestFrameSize()),
+                        "the editor's picture at the window's size again", TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     GameBlocks.answersHeldTicks = ANSWERS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     presses = 1;
@@ -307,14 +357,14 @@ public final class ScreenshotDirector {
                         .formatted(GAME_1_EAST))) {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
-                    nanosAtCountStart = System.nanoTime();
+                    nanosAt2DCountStart = System.nanoTime();
                     bytesAtCountStart = GameScreen.bytesShown(0);
                     worldPicturesAtCountStart = GameViewRenderer.picturesShown(0);
                     enter(Phase.COUNTING_THE_2D);
                 }
             }
             case COUNTING_THE_2D -> {
-                long nanos = System.nanoTime() - nanosAtCountStart;
+                long nanos = System.nanoTime() - nanosAt2DCountStart;
                 if (nanos >= NANOS_TO_COUNT_THE_2D) {
                     double seconds = nanos / 1e9;
                     LOGGER.info("[screenshots] Over {} seconds game 0's 2D brought {} bytes a second, and its world {} pictures a second",
@@ -352,6 +402,45 @@ public final class ScreenshotDirector {
                         bodiesNear(1, feet)), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     LOGGER.info("[screenshots] With every answer {} ticks late, both games' FrontBall, Character and DropBall rest on the"
                             + " floor", ANSWERS_HELD_TICKS);
+                    putTheOwnerOnTheHighStep(minecraft);
+                    enter(Phase.GOING_ONTO_THE_HIGH_STEP);
+                }
+            }
+            case GOING_ONTO_THE_HIGH_STEP, GOING_BACK_ONTO_THE_HIGH_STEP -> {
+                double[] feet = ownerFeet(minecraft);
+                if (waitUntil(minecraft.player.onGround() && near(feet, ON_THE_HIGH_STEP), "the Owner to stand on game 0's HighStep,"
+                        + " its feet are at %.3f %.3f %.3f in the game".formatted(feet[0], feet[1], feet[2]), TICKS_TO_WAIT_FOR_THE_OWNER)) {
+                    boolean sneaking = phase == Phase.GOING_ONTO_THE_HIGH_STEP;
+                    KeyMapping.set(minecraft.options.keyShift.getKey(), sneaking);
+                    KeyMapping.set(minecraft.options.keyUp.getKey(), true);
+                    ticksAtRest = 0;
+                    enter(sneaking ? Phase.SNEAKING_TO_THE_EDGE : Phase.WALKING_OFF_THE_EDGE);
+                }
+            }
+            case SNEAKING_TO_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                // At the edge once the feet are past the far face while the Owner's box still overlaps the top.
+                boolean atTheEdge = Math.abs(feet[1] - HIGH_STEP_TOP) < OWNER_PLACED && feet[2] < HIGH_STEPS_FAR_FACE
+                        && feet[2] > HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH;
+                ticksAtRest = atTheEdge && feet[2] == lastFeetZ ? ticksAtRest + 1 : 0;
+                lastFeetZ = feet[2];
+                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "the sneaking Owner to stop on the edge of game 0's HighStep, top 0.8 and far"
+                        + " face at z 0, its feet are at y %.3f, z %.3f in the game".formatted(feet[1], feet[2]), TICKS_TO_WAIT_FOR_THE_OWNER)) {
+                    KeyMapping.set(minecraft.options.keyUp.getKey(), false);
+                    KeyMapping.set(minecraft.options.keyShift.getKey(), false);
+                    LOGGER.info("[screenshots] Sneaking, the Owner stopped on the edge of game 0's HighStep, its feet at z {}",
+                            String.format(Locale.ROOT, "%.3f", feet[2]));
+                    putTheOwnerOnTheHighStep(minecraft);
+                    enter(Phase.GOING_BACK_ONTO_THE_HIGH_STEP);
+                }
+            }
+            case WALKING_OFF_THE_EDGE -> {
+                double[] feet = ownerFeet(minecraft);
+                if (waitUntil(feet[1] < HIGH_STEP_TOP - 1 && feet[2] < HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH, "the Owner to walk off game"
+                        + " 0's HighStep without sneaking, its feet are at y %.3f, z %.3f in the game".formatted(feet[1], feet[2]),
+                        TICKS_TO_WAIT_FOR_THE_OWNER)) {
+                    KeyMapping.set(minecraft.options.keyUp.getKey(), false);
+                    LOGGER.info("[screenshots] Without sneaking, the Owner walked off game 0's HighStep");
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     beforeTheTrip = minecraft.player.position();
@@ -709,6 +798,37 @@ public final class ScreenshotDirector {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
                     "tp @a %d.5 %d %d.5".formatted(spawn.getX(), spawn.getY(), spawn.getZ()));
         });
+    }
+
+    /** The Owner's feet in game 0's space. */
+    private static double[] ownerFeet(Minecraft minecraft) {
+        double[] feet = {minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ()};
+        gameZero().toGame(feet);
+        return feet;
+    }
+
+    private static boolean near(double[] feet, double[] target) {
+        return Math.abs(feet[0] - target[0]) < OWNER_PLACED && Math.abs(feet[1] - target[1]) < OWNER_PLACED
+                && Math.abs(feet[2] - target[2]) < OWNER_PLACED;
+    }
+
+    /** Sets the Owner's feet on game 0's HighStep, facing the game's -z, so walking ahead leaves the step by its far face. */
+    private static void putTheOwnerOnTheHighStep(Minecraft minecraft) {
+        double[] feet = ON_THE_HIGH_STEP.clone();
+        double[] ahead = {0, 0, -1};
+        gameZero().toWorld(feet);
+        gameZero().turnToWorld(ahead);
+        // Minecraft's yaw 0 faces +z and 90 faces -x.
+        double yaw = Math.toDegrees(Math.atan2(-ahead[0], ahead[2]));
+        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp @a %.4f %.4f %.4f %.1f 0", feet[0], feet[1], feet[2], yaw)));
+    }
+
+    private static Placement gameZero() {
+        Placement placement = GamePlay.placement(0);
+        if (placement == null) {
+            throw failed("Game 0 is gone");
+        }
+        return placement;
     }
 
     /** Moves the Owner to {@code to}. The server's commands run at the spawn, so the place is written out, not relative to the Owner. */
