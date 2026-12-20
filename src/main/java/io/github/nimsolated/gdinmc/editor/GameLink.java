@@ -303,6 +303,9 @@ public final class GameLink implements AutoCloseable {
         } catch (IOException e) {
             reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
         }
+        if (started.endReason != null) {
+            reason = started.endReason;
+        }
         // The close also frees a write stuck in the kernel.
         started.close();
         writer.interrupt();
@@ -422,6 +425,11 @@ public final class GameLink implements AutoCloseable {
 
         /** Past this much waiting to go out, {@link #backlogged} tells the senders to hold back. */
         static final long BACKLOG_BYTES = 4 << 20;
+        /** Past this much waiting, the link ends: the senders hold back long before, so the game no longer reads at all. */
+        static final long MAX_QUEUED_BYTES = 64 << 20;
+        /** A buffer past this, once the writer drained it, becomes one of {@link #DRAINED_BYTES}, so a stall's peak does not stay. */
+        static final int SHRINK_ABOVE_BYTES = 1 << 20;
+        static final int DRAINED_BYTES = 1 << 16;
 
         private final SocketChannel channel;
         private final int id;
@@ -432,8 +440,11 @@ public final class GameLink implements AutoCloseable {
         private final Queries queries = new Queries();
         private final ActionQueue actions = new ActionQueue();
         /** What {@link #send} queued since the writer last took it, in order. It and the writer's buffer swap, so neither is made anew. */
-        private ByteBuffer pending = ByteBuffer.allocate(1 << 16);
+        private ByteBuffer pending = ByteBuffer.allocate(DRAINED_BYTES);
+        private ByteBuffer writing = ByteBuffer.allocate(DRAINED_BYTES);
         private final AtomicLong waiting = new AtomicLong();
+        /** Why the mod ended the game itself, which the reader reports in place of the closed channel. */
+        private volatile @Nullable String endReason;
 
         private Game(SocketChannel channel, int id) {
             this.channel = channel;
@@ -484,6 +495,14 @@ public final class GameLink implements AutoCloseable {
             }
             int length = message.remaining();
             synchronized (this) {
+                if (waiting.get() + length > MAX_QUEUED_BYTES) {
+                    if (endReason == null) {
+                        endReason = "The game read nothing while more than %d MiB waited for it".formatted(MAX_QUEUED_BYTES >> 20);
+                        LOGGER.warn("Ending the game: {}", endReason);
+                        close();
+                    }
+                    return;
+                }
                 if (pending.remaining() < length) {
                     pending = ByteBuffer.allocate(Math.max(pending.capacity() * 2, pending.position() + length)).put(pending.flip());
                 }
@@ -498,25 +517,38 @@ public final class GameLink implements AutoCloseable {
             return waiting.get() > BACKLOG_BYTES;
         }
 
+        /** The two buffers' sizes, for the tests. */
+        synchronized long bufferBytes() {
+            return pending.capacity() + writing.capacity();
+        }
+
         /** The writer thread: writes what was queued, in order, until the reader's end interrupts it or closes the channel. */
         private void write() {
-            ByteBuffer writing = ByteBuffer.allocate(0);
             try {
                 while (true) {
+                    ByteBuffer out;
                     synchronized (this) {
                         while (pending.position() == 0) {
                             wait();
                         }
-                        ByteBuffer filled = pending;
+                        out = pending.flip();
                         pending = writing.clear();
-                        writing = filled.flip();
+                        writing = out;
                     }
-                    while (writing.hasRemaining()) {
-                        waiting.addAndGet(-channel.write(writing));
+                    while (out.hasRemaining()) {
+                        waiting.addAndGet(-channel.write(out));
+                    }
+                    if (out.capacity() > SHRINK_ABOVE_BYTES) {
+                        synchronized (this) {
+                            writing = ByteBuffer.allocate(DRAINED_BYTES);
+                        }
                     }
                 }
-            } catch (InterruptedException | IOException e) {
+            } catch (InterruptedException e) {
                 // The game ended, and the reader reports it.
+            } catch (IOException e) {
+                // Most often the reader's close. A write that failed with the channel still open would leave the reader waiting.
+                close();
             }
         }
     }

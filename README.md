@@ -69,6 +69,7 @@ monitor the game hid comes back when the game ends.
 The game pauses while Minecraft is paused. It ends on Godot's Stop (`F8`), when it crashes or quits, when the editor closes, and
 when you leave the world or change dimension. A Play during a game restarts it. While the game is stopped at a breakpoint
 in the editor, Minecraft keeps its frame rate. When the game continues, it gets the blocks and your body as they are then.
+A game that reads nothing while more than 64 MiB wait for it ends, with a warning in Minecraft's log.
 
 The game's scene starts where the Editor Monitor floats when you press Play. Godot's origin is the centre of the panel at rest, at
 your eye height, and the scene turns so that Godot's -Z points from you toward the panel, to the nearest quarter turn. With the
