@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -33,16 +32,10 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
-import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -72,16 +65,11 @@ import org.slf4j.Logger;
  * it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back 25 ticks, as a slow
  * Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
  *
- * <p>Both games then change Minecraft through the server. Each sets midnight and reads it back, and each sets a gold block at the same
- * point of its own space, which lands 16 blocks apart in the world and must show in the client's world. Both move the run's pig beside
- * the Owner, make it glow, name it and set its health to 3, and put 5 golden apples in the Owner's hotbar slot 8 and night vision on
- * them. At noon again the run takes {@code write_block.png}.
- *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
- * check stays until #164's drop check takes it over. The checks of milestones 1 to 6 and of the work merged between them, and the questions to the
- * Bridge's test probe, the pixel reads, the input calls and the picture taking they use, are in the git history of this file and come
- * back when that work changes.
+ * check stays until #164's drop check takes it over. The checks of milestones 1 to 8 and of the work merged between them, and the
+ * questions to the Bridge's test probe, the pixel reads, the input calls and the picture taking they use, are in the git history of
+ * this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -97,11 +85,10 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_SETTLE_IN_THE_WORLD = 60;
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear",
-            // The two layers over the floor around the spawn clear of earlier runs' gold and emerald, and the one pig the games
-            // change, which stays put.
+            // The sample's games change the world in every run, so the run clears what earlier runs left: gold, emerald and pigs
+            // in the two layers over the floor around the spawn, apples, effects and keepInventory.
             "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~1 ~4 minecraft:air",
-            "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air", "gamerule keepInventory false",
-            "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
+            "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air", "gamerule keepInventory false");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     /**
@@ -120,39 +107,8 @@ public final class ScreenshotDirector {
      * The marker is a body with no shape, so the game sends its transform.
      */
     private static final float ORIGIN_SCALE = 0.28f;
-    /** The scale of the sample's WroteTime marker, which rises by 1 once its game set midnight and read it back. */
-    private static final float WROTE_TIME_SCALE = 0.55f;
-    /** The height of the sample's MinecraftProbe, where its markers stand before they rise. */
-    private static final double PROBE_Y = 2;
-    private static final long MIDNIGHT = 18000;
-    private static final long NOON = 6000;
-    /** The scale of the sample's WroteBlock marker, which rises by 1 once its game set its gold block and read it back. */
-    private static final float WROTE_BLOCK_SCALE = 0.56f;
-    /** The scale of the sample's Commanded marker, which rises by 1 once its game's commands ran as they should. */
-    private static final float COMMANDED_SCALE = 0.57f;
-    /**
-     * The scale of the sample's Valued marker, which rises by 1 once its game read the Owner's health, set the field of view and
-     * turned advanced tooltips on, all through object paths.
-     */
-    private static final float VALUED_SCALE = 0.58f;
-    /** The scale of the sample's ServerValue marker, which rises by 1 once its game turned keepInventory on through a server path. */
-    private static final float SERVER_VALUE_SCALE = 0.59f;
-    /** The sample's VALUES_FOV, the field of view both games set. */
-    private static final int VALUES_FOV = 42;
-    /** The field of view the run puts back once the check saw the games' VALUES_FOV: Minecraft's default. */
+    /** The field of view the run starts at: Minecraft's default. */
     private static final int RUN_FOV = 70;
-    /** Where the sample's EMERALD_COMMAND sets its block from the Owner's feet. */
-    private static final BlockPos EMERALD_FROM_OWNER = new BlockPos(-3, 1, -4);
-    /** The sample's GOLD_SPOT: x and z in the game's space of the gold block each game sets, level with the Owner's feet. */
-    private static final double[] GOLD_SPOT = {-3.5, -2.5};
-    /** The pig the setup summons, as the sample's PIG_UUID, and where the sample moves it from the Owner's feet, and its name. */
-    private static final UUID PIG_UUID = new UUID(0x0000000100000002L, 0x0000000300000004L);
-    private static final Vec3 PIG_FROM_OWNER = new Vec3(3, 0, -4);
-    private static final String PIG_NAME = "Named by the game";
-    private static final double PIG_TOLERANCE = 0.05;
-    /** The sample's PIG_HEALTH and APPLES. */
-    private static final float PIG_HEALTH = 3;
-    private static final int APPLES = 5;
     /** How near the panel's centre the game's origin must be. */
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
@@ -166,7 +122,7 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
-        CHECKING_THE_WRITE, SHOOTING_THE_WRITE, FOCUS_TO_STOP,
+        FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -177,7 +133,6 @@ public final class ScreenshotDirector {
     private static int presses;
     private static boolean autoloadSeen;
     private static String pendingShot;
-    private static boolean writeShot;
     /** Why the run fails, kept while it takes the picture of the failure. */
     private static String failure;
     private static CameraType camera = CameraType.FIRST_PERSON;
@@ -202,7 +157,7 @@ public final class ScreenshotDirector {
             options.narrator().set(NarratorStatus.OFF);
             options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.0);
             options.tutorialStep = TutorialSteps.NONE;
-            // A run that failed before it put them back left the games' values in its options file.
+            // The sample's games set these through object paths in every run, and the options file keeps them.
             options.fov().set(RUN_FOV);
             options.advancedItemTooltips = false;
         });
@@ -321,46 +276,9 @@ public final class ScreenshotDirector {
                         bodiesNear(1, feet)))) {
                     LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
                             FIRST_BLOCKS_HELD_TICKS);
-                    enter(Phase.CHECKING_THE_WRITE);
-                }
-            }
-            case CHECKING_THE_WRITE -> {
-                long time = minecraft.level.getDayTime() % 24000;
-                boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
-                        && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft)
-                        && ownerWritten(minecraft) && rose(0, COMMANDED_SCALE) && rose(1, COMMANDED_SCALE) && emeraldSet(minecraft)
-                        && rose(0, VALUED_SCALE) && rose(1, VALUED_SCALE) && valuesSet(minecraft) && rose(0, SERVER_VALUE_SCALE)
-                        && rose(1, SERVER_VALUE_SCALE) && keepsInventory(minecraft);
-                if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
-                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, the Owner %s, Commanded at"
-                        + " %s and %s, the emerald block at %b, Valued at %s and %s, the field of view at %d, advanced tooltips at %b,"
-                        + " ServerValue at %s and %s, and keepInventory at %b")
-                        .formatted(time, height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE),
-                        height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft),
-                        height(0, COMMANDED_SCALE), height(1, COMMANDED_SCALE), emeraldSet(minecraft), height(0, VALUED_SCALE),
-                        height(1, VALUED_SCALE), minecraft.options.fov().get(), minecraft.options.advancedItemTooltips,
-                        height(0, SERVER_VALUE_SCALE), height(1, SERVER_VALUE_SCALE), keepsInventory(minecraft)))) {
-                    LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back,"
-                            + " moved, lit, named and hurt the pig, gave the Owner apples and night vision, ran commands: the time came"
-                            + " back as a result, the emerald block was set, and a bad command failed with text, and through object paths"
-                            + " read the Owner's health, set the field of view and turned advanced tooltips on, and through the"
-                            + " server turned keepInventory on");
-                    runCommands(minecraft, List.of("time set noon", "gamerule keepInventory false"));
-                    minecraft.options.fov().set(RUN_FOV);
-                    minecraft.options.advancedItemTooltips = false;
-                    enter(Phase.SHOOTING_THE_WRITE);
-                }
-            }
-            case SHOOTING_THE_WRITE -> {
-                long time = minecraft.level.getDayTime() % 24000;
-                if (writeShot && pendingShot == null) {
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
-                } else if (!writeShot && waitUntil(time == NOON, "noon for the picture of the writes, with the client's time at %d"
-                        .formatted(time))) {
-                    pendingShot = "write_block.png";
-                    writeShot = true;
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -516,77 +434,6 @@ public final class ScreenshotDirector {
         return games;
     }
 
-    /** Whether the sample's marker with {@code scale} rose in the game in {@code slot}. */
-    private static boolean rose(int slot, float scale) {
-        double[] place = markerPlace(slot, scale);
-        return place != null && place[1] - PROBE_Y > 0.5;
-    }
-
-    /** How high the sample's marker with {@code scale} stands over the probe in the game in {@code slot}, or "none" without it. */
-    private static String height(int slot, float scale) {
-        double[] place = markerPlace(slot, scale);
-        return place == null ? "none" : "%.2f".formatted(place[1] - PROBE_Y);
-    }
-
-    /** Whether the client's world has gold where the game in {@code slot} set it: GOLD_SPOT through its placement, at the Owner's feet. */
-    private static boolean goldAt(Minecraft minecraft, int slot) {
-        double[] spot = {GOLD_SPOT[0], 0, GOLD_SPOT[1]};
-        GamePlay.placement(slot).toWorld(spot);
-        return minecraft.level.getBlockState(BlockPos.containing(spot[0], minecraft.player.getY() + 0.5, spot[2])).is(Blocks.GOLD_BLOCK);
-    }
-
-    /** Whether the integrated server keeps inventories, as the sample's games set through a server path. */
-    private static boolean keepsInventory(Minecraft minecraft) {
-        IntegratedServer server = minecraft.getSingleplayerServer();
-        return server != null && server.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
-    }
-
-    /** Whether the client's options hold what the sample's games set through object paths. */
-    private static boolean valuesSet(Minecraft minecraft) {
-        return minecraft.options.fov().get() == VALUES_FOV && minecraft.options.advancedItemTooltips;
-    }
-
-    /** Whether the client's world has the emerald block the sample's command set from the Owner's feet. */
-    private static boolean emeraldSet(Minecraft minecraft) {
-        return minecraft.level.getBlockState(minecraft.player.blockPosition().offset(EMERALD_FROM_OWNER)).is(Blocks.EMERALD_BLOCK);
-    }
-
-    /** The run's pig in the client's world, or null. */
-    private static Entity runPig(Minecraft minecraft) {
-        for (Entity entity : minecraft.level.entitiesForRendering()) {
-            if (entity.getUUID().equals(PIG_UUID)) {
-                return entity;
-            }
-        }
-        return null;
-    }
-
-    /** Whether the run's pig glows, has the sample's name and stands PIG_FROM_OWNER from the Owner's feet, as the games set it. */
-    private static boolean pigWritten(Minecraft minecraft) {
-        Entity pig = runPig(minecraft);
-        return pig instanceof LivingEntity living && living.isCurrentlyGlowing() && pig.getCustomName() != null
-                && PIG_NAME.equals(pig.getCustomName().getString()) && living.getHealth() == PIG_HEALTH
-                && pig.position().distanceTo(minecraft.player.position().add(PIG_FROM_OWNER)) < PIG_TOLERANCE;
-    }
-
-    /** Whether the Owner holds APPLES golden apples in hotbar slot 8 and has night vision, as the games set them. */
-    private static boolean ownerWritten(Minecraft minecraft) {
-        ItemStack apples = minecraft.player.getInventory().getItem(8);
-        return apples.is(Items.GOLDEN_APPLE) && apples.getCount() == APPLES && minecraft.player.hasEffect(MobEffects.NIGHT_VISION);
-    }
-
-    private static String ownerState(Minecraft minecraft) {
-        return "with %s in slot 8 and night vision %b".formatted(minecraft.player.getInventory().getItem(8),
-                minecraft.player.hasEffect(MobEffects.NIGHT_VISION));
-    }
-
-    private static String pigState(Minecraft minecraft) {
-        Entity pig = runPig(minecraft);
-        return pig == null ? "missing" : "glowing %b, named %s, with %s health, %s from the Owner".formatted(pig.isCurrentlyGlowing(),
-                pig.getCustomName() == null ? "nothing" : "\"" + pig.getCustomName().getString() + "\"",
-                pig instanceof LivingEntity living ? living.getHealth() : "no", pig.position().subtract(minecraft.player.position()));
-    }
-
     /** Where the marker with {@code scale} stands in the game in {@code slot}, or null without it. */
     private static double[] markerPlace(int slot, float scale) {
         GameBodies bodies = GamePlay.bodies(slot);
@@ -713,16 +560,6 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
-        // The world keeps the last run's pig, and kill would leave it dying for 20 ticks with the UUID the summon needs.
-        IntegratedServer host = minecraft.getSingleplayerServer();
-        if (host != null) {
-            host.execute(() -> {
-                Entity lastPig = host.overworld().getEntity(PIG_UUID);
-                if (lastPig != null) {
-                    lastPig.discard();
-                }
-            });
-        }
         runCommands(minecraft, SETUP_COMMANDS);
         // A run that failed after moving the Owner saved them there, so every run puts them back at the world's spawn.
         IntegratedServer server = minecraft.getSingleplayerServer();

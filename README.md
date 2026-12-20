@@ -587,24 +587,12 @@ it still shows its loading dialog, so every 100 ticks the run presses `F5` again
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays until #164's drop check takes it over. The sample sets
-midnight through the server as it starts in the test world, so the client's time must read 18000 and the sample's `WroteTime`
-marker must rise in both games once each reads midnight back. Each game also sets a gold block at the same point of its own space,
-level with the player's feet, so the two land 16 blocks apart, and its `WroteBlock` marker rises once it reads the block back. Both
-games move the run's pig 3 blocks east and 4 north of the player, make it glow, name it and set its health to 3, put 5 golden
-apples in the player's hotbar slot 8 and give the player night vision, and the client must see all of it. Each game then runs
-three commands as the player: `time query daytime` must give the result 18000, a `setblock` sets an emerald block on top of
-game 0's gold block, and a command Minecraft cannot parse must fail with text. The sample's `Commanded` marker rises in each
-game once all three did, and the client must see the emerald block. Through paths, each game then reads the player's health, sets
-the field of view to 42 with `minecraft.options.fov().set(42)` and reads it back, and turns advanced tooltips on with
-`set_value`. The sample's `Valued` marker rises in each game once all of it held, and the client's options must hold both values.
-Each game then turns the server's keepInventory on through a server path and reads it back, its `ServerValue` marker rises, and
-the integrated server must keep inventories. The run puts the field of view, the tooltips and keepInventory back, sets noon again
-and takes `write_block.png`. Then `G` brings Focus back, and `F8`
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays until #164's drop check takes it over.
+Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 6 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8 and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
@@ -625,7 +613,12 @@ server's values and saved data, and the games' objects falling where the client 
 pictures in the world, with a ShaderMaterial's green, the light on a face no light reaches, and the game's depth against a block and
 a pig; a held picture moved to a new camera within 2 pixels; a tone heard louder on the right, then on the left; the pictures a
 second and their delay; from 48 blocks back no picture asked for while looking away and less than a quarter of the screen while
-facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back.
+Milestone 7's: the games' pictures shared on the GPU and read back right, pools of each window size after two resizes, drawing on
+with one game's process killed, no shared GL object after Stop, and sharing again at the next Play. Milestone 8's: the games'
+changes through the server, which were midnight, a gold block each, the pig moved, lit, named and hurt, and apples and night vision
+for the player; three commands' result, emerald block and failure text; the player's health, the field of view and advanced
+tooltips through paths on the client; and keepInventory through a path on the server. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
