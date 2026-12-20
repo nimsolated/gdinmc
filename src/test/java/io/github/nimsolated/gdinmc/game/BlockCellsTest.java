@@ -211,7 +211,7 @@ class BlockCellsTest {
         regions(0, 0, 0, 4, 4, 4);
         set(1, 1, 1, STONE);
         cells.scan(world);
-        // A chunk load brings blocks with no block change.
+        // A block that came with no block change of its own.
         world.put(2, 2, 2, STONE);
         cells.markAllDirty();
         world.reads = 0;
@@ -262,6 +262,58 @@ class BlockCellsTest {
         cells.markAllDirty();
         cells.scan(world);
         assertArrayEquals(new int[] {0, 0, 0, NO_BLOCK, 0, 1, 0, NO_BLOCK}, changes());
+    }
+
+    @Test
+    void aChunkFarFromEveryRegionReadsNothing() throws ProtocolException {
+        world.fill = STONE;
+        regions(0, 0, 0, 4, 4, 4);
+        cells.scan(world);
+        world.reads = 0;
+        cells.markChunkDirty(10, -3);
+        cells.scan(world);
+        assertEquals(0, world.reads);
+        assertArrayEquals(new int[0], changes());
+    }
+
+    @Test
+    void aChunkThatTouchesARegionReadsOnlyItsColumns() throws ProtocolException {
+        // The region crosses from chunk 0 into chunk 1 at x 16.
+        regions(14, 0, 0, 18, 2, 1);
+        cells.scan(world);
+        world.put(15, 0, 0, STONE);
+        world.put(16, 0, 0, STONE);
+        world.reads = 0;
+        cells.markChunkDirty(1, 0);
+        cells.scan(world);
+        assertEquals(4, world.reads, "x 16 and 17, 2 high");
+        assertArrayEquals(new int[] {16, 0, 0, 0}, changes());
+    }
+
+    @Test
+    void anUnloadedChunkReportsItsCellsGone() throws ProtocolException {
+        world.fill = STONE;
+        regions(-2, 0, 0, 2, 1, 1);
+        cells.scan(world);
+        world.unloaded.add(List.of(-2, 0));
+        world.unloaded.add(List.of(-1, 0));
+        cells.markChunkDirty(-1, 0);
+        cells.scan(world);
+        assertArrayEquals(new int[] {-2, 0, 0, NO_BLOCK, -1, 0, 0, NO_BLOCK}, changes());
+        assertEquals(2, cells.size());
+    }
+
+    @Test
+    void moreChunksThanAScanReadsOneByOneReadEverything() throws ProtocolException {
+        world.fill = STONE;
+        regions(0, 0, 0, 4, 4, 4);
+        cells.scan(world);
+        world.reads = 0;
+        for (int i = 0; i <= BlockCells.MAX_DIRTY_CHUNKS; i++) {
+            cells.markChunkDirty(100 + i, 0);
+        }
+        cells.scan(world);
+        assertEquals(64, world.reads);
     }
 
     @Test
