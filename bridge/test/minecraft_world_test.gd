@@ -175,6 +175,50 @@ func test_a_command_s_result_ends_its_await_with_a_dictionary_and_a_refusal_with
 	assert_object(ran[2]).is_null()
 
 
+func test_a_path_s_value_ends_its_await_and_a_set_sends_its_value_as_json() -> void:
+	var values: Array = []
+	var hidden: Array = []
+	var failures: Array = []
+	Minecraft.write_failed.connect(func(reason: StringName, detail: String) -> void: failures.append([reason, detail]))
+	var ask := func() -> void: values.append(await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "player.getHealth()"))
+	var hide_gui := func() -> void:
+		hidden.append(await Minecraft.set_value(Minecraft.ValueSide.CLIENT, "minecraft.options.hideGui", true))
+	ask.call()
+	ask.call()
+	hide_gui.call()
+	_world.step()
+	var read_health := [GameProtocol.ActionOp.PATH_GET, GameProtocol.path_action(0, "player.getHealth()")]
+	assert_array(_sent_actions()).is_equal([read_health, read_health,
+			[GameProtocol.ActionOp.PATH_SET, GameProtocol.path_action(0, "minecraft.options.hideGui = true")]])
+	_feed_result("path_value_result", 0)
+	_feed_result("action_result_invalid", 1)
+	_feed_result("action_result_ok", 2)
+	assert_array(values).is_equal([[20.0, true, null], null])
+	assert_array(hidden).is_equal([true])
+	assert_array(failures).is_equal([[&"invalid", "bad"]])
+	ask.call()
+	_connection.connection_lost.emit()
+	assert_array(values).has_size(3)
+	assert_object(values[2]).is_null()
+
+
+func test_a_set_value_of_another_type_gives_false_and_sends_nothing() -> void:
+	assert_bool(await Minecraft.set_value(Minecraft.ValueSide.CLIENT, "player.position", Vector3.ONE)).is_false()
+	_world.step()
+	assert_array(_connection.sent).is_empty()
+
+
+func test_can_use_values_follows_world_s_flag_on_the_client_only() -> void:
+	var world := GameProtocol.decode(_examples["world"])
+	world[&"flags"] = GameProtocol.WorldFlag.WRITES
+	_world.take(world)
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.CLIENT)).is_false()
+	world[&"flags"] = GameProtocol.WorldFlag.CLIENT_PATHS
+	_world.take(world)
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.CLIENT)).is_true()
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.SERVER)).is_false()
+
+
 func test_can_run_commands_follows_world_s_flag() -> void:
 	var world := GameProtocol.decode(_examples["world"])
 	world[&"flags"] = GameProtocol.WorldFlag.WRITES

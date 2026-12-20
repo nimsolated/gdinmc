@@ -23,6 +23,10 @@ public final class WriteRules {
     public static final int TICKS_PER_COMMAND = 2;
     /** [P] A player's games may run this many commands at once. */
     public static final int COMMAND_BURST = 20;
+    /** [P] A player's games may run one object path a tick, 20 a second, past a burst. */
+    public static final int TICKS_PER_PATH = 1;
+    /** [P] A player's games may run this many object paths at once. */
+    public static final int PATH_BURST = 40;
     /** The permission level of the host's commands, an owner's: their game writes everything in their own world. */
     public static final int HOST_COMMAND_LEVEL = 4;
 
@@ -44,13 +48,26 @@ public final class WriteRules {
     }
 
     /** The server's write settings, read once per payload or tick. */
-    public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers, int commandPermissionLevel) {
+    public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers, int commandPermissionLevel,
+            PathRules.Mode clientPaths) {
     }
 
     /** WORLD's write flags for a player of permission level {@code level}, the host when {@code host}. */
     public static int flags(Settings settings, int level, boolean host) {
         return (mayWrite(settings, level, host) ? GameMessages.WORLD_WRITES : 0)
-                | (mayRunCommands(settings, level, host) ? GameMessages.WORLD_COMMANDS : 0);
+                | (mayRunCommands(settings, level, host) ? GameMessages.WORLD_COMMANDS : 0)
+                | clientPathFlags(settings.clientPaths(), host);
+    }
+
+    /**
+     * WORLD's flags for paths on the player's own client: what the settings say, and everything for the host, whose client is the
+     * server's own process. Not under {@code gameWrites}, which is about the server's world.
+     */
+    private static int clientPathFlags(PathRules.Mode mode, boolean host) {
+        if (host || mode == PathRules.Mode.READ_WRITE) {
+            return GameMessages.WORLD_CLIENT_PATHS | GameMessages.WORLD_CLIENT_PATH_WRITES;
+        }
+        return mode == PathRules.Mode.READ ? GameMessages.WORLD_CLIENT_PATHS : 0;
     }
 
     /** The permission level a command of {@code player}'s game runs at: their own, or the host's {@link #HOST_COMMAND_LEVEL}. */

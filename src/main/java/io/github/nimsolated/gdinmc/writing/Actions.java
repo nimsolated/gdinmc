@@ -80,6 +80,13 @@ public final class Actions {
      * of 1 when it succeeded and an i32 of its result, then its output.
      */
     public static final int COMMAND = 40;
+    /**
+     * An object path's value (see {@link ObjectPaths}): a u8 of {@link #CLIENT_SIDE} or {@link #SERVER_SIDE}, then the path. Its ok
+     * result's detail is the value's {@code ValueTree}.
+     */
+    public static final int PATH_GET = 50;
+    /** A field set through an object path: a u8 of the side, then the path, {@code =} and the value. */
+    public static final int PATH_SET = 51;
 
     // [P] The result codes.
     public static final int OK = 0;
@@ -99,6 +106,10 @@ public final class Actions {
     public static final int NO_SERVER = 7;
     /** The server did not answer in time. */
     public static final int TIMEOUT = 8;
+
+    // [P] The path ops' sides.
+    public static final int CLIENT_SIDE = 0;
+    public static final int SERVER_SIDE = 1;
 
     // SET_WEATHER's kinds, as the weather command names them.
     public static final int CLEAR = 0;
@@ -215,6 +226,7 @@ public final class Actions {
             case FOOD, XP -> bytes == Integer.BYTES + 1 + Float.BYTES;
             case ITEM -> textAfter(bytes, 2 * Integer.BYTES);
             case COMMAND -> textAfter(bytes, 0);
+            case PATH_GET, PATH_SET -> textAfter(bytes, 1);
             default -> false;
         };
     }

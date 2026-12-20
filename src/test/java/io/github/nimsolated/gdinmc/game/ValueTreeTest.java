@@ -2,6 +2,8 @@ package io.github.nimsolated.gdinmc.game;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.reading.ReadRules;
@@ -16,9 +18,15 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
-/** Saved data's NBT walked into the game's value tree: a pig's arrives, and NBT too deep, too big as a tree or broken does not. */
+/**
+ * Saved data's NBT walked into the game's value tree: a pig's arrives, and NBT too deep, too big as a tree or broken does not. An object
+ * path's value arrives as its own tree, and one too deep or too big does not.
+ */
 class ValueTreeTest {
 
     /** A saved-data ANSWER without its tree: the length, the type, the request, the kind and the found byte. */
@@ -134,6 +142,74 @@ class ValueTreeTest {
     }
 
     /** NBT of a compound that holds {@code count} bytes in a byte array. */
+    @Test
+    void aPathsValueArrivesAsItsTreeWithTheTextOfOnlyTheClassesItMayShow() {
+        UUID id = new UUID(1, 2);
+        Map<Object, Object> value = new LinkedHashMap<>();
+        value.put("none", null);
+        value.put("on", true);
+        value.put("byte", (byte) 3);
+        value.put("long", 5L);
+        value.put("float", 1.5f);
+        value.put("text", "hi");
+        value.put("enum", TimeUnit.SECONDS);
+        value.put(TimeUnit.DAYS, id);
+        value.put(7, Optional.of(2));
+        value.put("empty", Optional.empty());
+        value.put("ints", new int[] {1, 2});
+        value.put("longs", new long[] {3});
+        value.put("list", List.of(1, "a"));
+        value.put("array", new String[] {"x"});
+        value.put("shown", new Shown());
+        value.put(new Hidden(), new Hidden());
+        ByteBuffer tree = ValueTree.appendObject(ByteBuffer.allocate(4), value, type -> type == Shown.class, ValueTree.MAX_BYTES);
+        assertNotNull(tree);
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("none", null);
+        expected.put("on", true);
+        expected.put("byte", 3L);
+        expected.put("long", 5L);
+        expected.put("float", 1.5);
+        expected.put("text", "hi");
+        expected.put("enum", "SECONDS");
+        expected.put("DAYS", id.toString());
+        expected.put("7", 2L);
+        expected.put("empty", null);
+        expected.put("longs", List.of(3L));
+        expected.put("list", List.of(1L, "a"));
+        expected.put("array", List.of("x"));
+        expected.put("shown", Map.of("class", Shown.class.getName(), "text", "shown"));
+        expected.put(Hidden.class.getName(), Map.of("class", Hidden.class.getName(), "text", ""));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> actual = (Map<String, Object>) read(tree.flip());
+        assertArrayEquals(new int[] {1, 2}, (int[]) actual.remove("ints"));
+        assertEquals(expected, actual);
+    }
+
+    @Test
+    void aPathsValueTooDeepOrPastItsBytesIsNoTree() {
+        List<Object> loop = new ArrayList<>();
+        loop.add(loop);
+        assertNull(ValueTree.appendObject(ByteBuffer.allocate(4), loop, type -> true, ValueTree.MAX_BYTES));
+        String text = "x".repeat(100);
+        assertNull(ValueTree.appendObject(ByteBuffer.allocate(4), text, type -> true, 102));
+        assertNotNull(ValueTree.appendObject(ByteBuffer.allocate(4), text, type -> true, 103));
+    }
+
+    private static final class Shown {
+        @Override
+        public String toString() {
+            return "shown";
+        }
+    }
+
+    private static final class Hidden {
+        @Override
+        public String toString() {
+            return "a secret";
+        }
+    }
+
     private static byte[] byteArray(int count) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream nbt = new DataOutputStream(bytes);
@@ -213,6 +289,17 @@ class ValueTreeTest {
                 }
                 return ints;
             }
+            case ValueTree.LONGS: {
+                List<Long> longs = new ArrayList<>();
+                for (int i = tree.getInt(); i > 0; i--) {
+                    longs.add(tree.getLong());
+                }
+                return longs;
+            }
+            case ValueTree.NULL:
+                return null;
+            case ValueTree.BOOL:
+                return tree.get() == 1;
             default:
                 throw new AssertionError("tag " + tag);
         }

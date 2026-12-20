@@ -299,6 +299,27 @@ func test_a_command_and_its_result_match_the_examples() -> void:
 	assert_object(GameProtocol.command_result(PackedByteArray([1, 0, 0, 0]))).is_null()
 
 
+func test_path_actions_and_a_path_s_value_match_the_examples() -> void:
+	var actions := GameProtocol.begin_actions()
+	GameProtocol.put_action(actions, 1, GameProtocol.ActionOp.PATH_GET, GameProtocol.path_action(0, "player.getHealth()"))
+	GameProtocol.put_action(actions, 2, GameProtocol.ActionOp.PATH_SET,
+			GameProtocol.path_action(0, "minecraft.options.hideGui = true"))
+	assert_array(GameProtocol.end_actions(actions, 2)).is_equal(_examples["path_actions"])
+	var result := GameProtocol.decode(_examples["path_value_result"])
+	assert_array(GameProtocol.path_value(result[&"details"][0])).is_equal([20.0, true, null])
+
+
+func test_a_path_s_value_may_be_null_or_a_bool_and_a_broken_tree_gives_null() -> void:
+	assert_bool(GameProtocol.path_value(PackedByteArray([GameProtocol.ValueTag.BOOL, 1]))).is_true()
+	assert_object(GameProtocol.path_value(PackedByteArray([GameProtocol.ValueTag.NULL]))).is_null()
+	# A dictionary of one null, whose key "a" comes before it.
+	var one_null := PackedByteArray([GameProtocol.ValueTag.DICTIONARY, 1, 0, 0, 0, 1, 0, 97, GameProtocol.ValueTag.NULL])
+	assert_dict(GameProtocol.path_value(one_null)).is_equal({"a": null})
+	assert_object(GameProtocol.path_value(PackedByteArray([GameProtocol.ValueTag.BOOL]))).is_null()
+	assert_object(GameProtocol.path_value(PackedByteArray([GameProtocol.ValueTag.NULL, 0]))).is_null()
+	assert_object(GameProtocol.path_value(one_null.slice(0, 8))).is_null()
+
+
 func test_action_results_whose_detail_runs_past_the_message_or_with_bytes_after_it_are_refused() -> void:
 	var longer := _examples["action_result_invalid"].duplicate()
 	longer.encode_u32(GameProtocol.HEADER_BYTES + 7, 4)

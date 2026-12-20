@@ -45,7 +45,8 @@ public final class ClientConfig {
                 .define("sharePictures", true);
         // [P]
         GAME_WRITES = builder.comment("Whether your games may change Minecraft: the time, the weather and more, where the server lets "
-                + "them. Off, nothing a game asks for changes anything.")
+                + "them, and use any value of your own client. Off, nothing a game asks for changes anything, and games read only what "
+                + "GDinMC sends them.")
                 .define("allowGameWrites", true);
         SPEC = builder.build();
     }

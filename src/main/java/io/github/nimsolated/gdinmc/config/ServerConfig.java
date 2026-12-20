@@ -2,6 +2,7 @@ package io.github.nimsolated.gdinmc.config;
 
 import io.github.nimsolated.gdinmc.watch.PictureSize;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
+import io.github.nimsolated.gdinmc.writing.PathRules;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -23,6 +24,7 @@ public final class ServerConfig {
     public static final ModConfigSpec.IntValue WRITE_PERMISSION_LEVEL;
     public static final ModConfigSpec.BooleanValue WRITE_OTHER_PLAYERS;
     public static final ModConfigSpec.IntValue COMMAND_PERMISSION_LEVEL;
+    public static final ModConfigSpec.EnumValue<PathRules.Mode> CLIENT_PATHS;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -67,6 +69,11 @@ public final class ServerConfig {
                         "then runs at the player's own level, never more. The host of a singleplayer or LAN world needs none, and their",
                         "game's commands run at level 4.")
                 .defineInRange("commandPermissionLevel", 2, 0, 4);
+        // [P] Both names.
+        CLIENT_PATHS = builder.comment("What a player's game may do with any value on the player's own client: NONE, READ to read",
+                        "values, or READ_WRITE to change them too, such as the camera, which can be a cheat. The host of a singleplayer",
+                        "or LAN world may always change them.")
+                .defineEnum("clientPaths", PathRules.Mode.READ);
         SPEC = builder.build();
     }
 

@@ -58,12 +58,21 @@ public final class ServerWrites {
     private ServerWrites() {
     }
 
-    /** WORLD's write flags for the Owner's games now: none while the client config or the server says no. */
+    /**
+     * WORLD's write flags for the Owner's games now: none while the client config says no, and the server's, or only client path
+     * reads on a server without GDinMC.
+     */
     static int flags() {
-        return ClientConfig.GAME_WRITES.get() && serverHasGDinMC() ? serverFlags : 0;
+        if (!ClientConfig.GAME_WRITES.get()) {
+            return 0;
+        }
+        return serverHasGDinMC() ? serverFlags : GameMessages.WORLD_CLIENT_PATHS;
     }
 
-    /** Each client tick, for each running game: takes its actions, answers the refused ones and adds the rest to the body. */
+    /**
+     * Each client tick, for each running game: takes its actions, runs its paths on the client, answers the refused ones and adds the
+     * rest to the body.
+     */
     static void collect(GameLink.Game game) {
         ByteBuffer actions = game.actions().take();
         if (!actions.hasRemaining()) {
@@ -73,6 +82,14 @@ public final class ServerWrites {
         answers.clear();
         for (int at = actions.position(); at < actions.limit(); at = Actions.next(actions, at)) {
             int request = Actions.request(actions, at);
+            int op = Actions.op(actions, at);
+            int payload = Actions.payloadBytes(actions, at);
+            if (refusal != Actions.OFF && (op == Actions.PATH_GET || op == Actions.PATH_SET) && Actions.fits(op, payload)
+                    && actions.get(at + Actions.ACTION_HEADER_BYTES) == Actions.CLIENT_SIDE) {
+                ByteBuffer path = actions.slice(at + Actions.ACTION_HEADER_BYTES + 1, payload - 1);
+                answers = ClientPaths.run(answers, request, op, path, flags(), ticks);
+                continue;
+            }
             if (refusal != Actions.OK) {
                 answers = GameMessages.appendActionResult(answers, request, refusal, NO_DETAIL, 0);
                 continue;
@@ -154,6 +171,7 @@ public final class ServerWrites {
     /** At the end of a Play: its games end with it, and their waits with them. The next Play's subscribe brings the flags anew. */
     static void clear() {
         ASKED.clear();
+        ClientPaths.clear();
         serverFlags = 0;
         OUTGOING.clear().putShort((short) 0);
     }
