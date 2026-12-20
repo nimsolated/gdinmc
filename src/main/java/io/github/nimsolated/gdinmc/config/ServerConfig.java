@@ -1,6 +1,5 @@
 package io.github.nimsolated.gdinmc.config;
 
-import io.github.nimsolated.gdinmc.watch.PictureSize;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.github.nimsolated.gdinmc.writing.PathRules;
 import java.util.List;
@@ -92,11 +91,5 @@ public final class ServerConfig {
     }
 
     private ServerConfig() {
-    }
-
-    /** Only while a server runs: NeoForge loads the server config as the server starts. */
-    public static WatchLimits limits() {
-        return new WatchLimits(WATCH_RANGE.get(), new PictureSize(MAX_PICTURE_WIDTH.get(), MAX_PICTURE_HEIGHT.get()),
-                MAX_PICTURE_KILOBYTES.get() * 1024, TICKS_BETWEEN_PICTURES.get());
     }
 }

@@ -133,7 +133,9 @@ func _write() -> void:
 
 
 ## Hands the socket what it takes of [param bytes] now, and returns how much that was, or -1 once the link is lost.
-## put_partial_data is the one write that never waits, and it makes a 2-entry Array per call.
+## put_partial_data is the one write that never waits. It makes a 2-entry Array per call, which GDScript frees at once by its
+## reference count, with no collector pause. Gathering a frame's sends into one write would reallocate a buffer every frame and
+## hold each message until the frame ends, so the Array stays.
 func _put(bytes: PackedByteArray) -> int:
 	var result := _peer.put_partial_data(bytes)
 	if result[0] != OK:
