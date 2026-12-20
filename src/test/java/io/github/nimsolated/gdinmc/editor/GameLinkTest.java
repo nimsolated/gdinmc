@@ -134,6 +134,41 @@ class GameLinkTest {
     }
 
     @Test
+    void aGameThatReadsNothingEndsOnceTooMuchWaits() throws Exception {
+        Events events = new Events();
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, WELCOME_BYTES);
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
+            ByteBuffer message = ByteBuffer.allocate(1 << 20);
+            for (long sent = 0; sent <= GameLink.Game.MAX_QUEUED_BYTES + message.capacity(); sent += message.capacity()) {
+                events.game.send(message.clear());
+            }
+            waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game read nothing while more than 64 MiB waited for it")));
+            assertGone(game);
+        }
+    }
+
+    @Test
+    void theBuffersShrinkOnceAStallDrains() throws Exception {
+        Events events = new Events();
+        // Linux can grow loopback's buffers to 4 MiB, so the stall is well past that.
+        int stall = 16 << 20;
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, WELCOME_BYTES);
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
+            ByteBuffer message = ByteBuffer.allocate(1 << 20);
+            for (int sent = 0; sent < stall; sent += message.capacity()) {
+                events.game.send(message.clear());
+            }
+            assertTrue(events.game.bufferBytes() > 8 << 20);
+            readBytes(game, stall);
+            waitFor(() -> events.game.bufferBytes() <= GameLink.Game.SHRINK_ABOVE_BYTES + GameLink.Game.DRAINED_BYTES);
+        }
+    }
+
+    @Test
     void closingTheLinkEndsAWriterThatWaitsOnAGameThatReadsNothing() throws Exception {
         Events events = new Events();
         GameLink link = listening();
