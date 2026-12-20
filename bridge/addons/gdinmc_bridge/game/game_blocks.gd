@@ -51,13 +51,20 @@ var _owner_size := Vector3.ZERO
 var _owner_from := Vector3.ZERO
 var _owner_to := Vector3.ZERO
 var _owner_seconds := TICK_SECONDS
-## Every node the mask rule applies to, by instance id.
+## Every node the mask rule could apply to, by instance id, in any World3D: a SubViewport can take or drop a world of
+## its own at any time, so each poll checks that the node is in the root's.
 var _masked := PackedInt64Array()
+## Whether a soft body in the root's world was seen, which warns once on an engine it falls through blocks on.
+var _saw_a_soft_body := false
 ## Each soft body's centre at the last poll, by instance id, for its speed, which the physics server does not give.
 var _soft_centres: Dictionary[int, Vector3] = {}
-## The paths scripts asked for, from and to of each, and when each ends in Time.get_ticks_usec().
+## The paths scripts asked for: from and to of each, its radius, the number its keys come from, and when it ends in
+## Time.get_ticks_usec().
 var _paths := PackedVector3Array()
+var _path_radii := PackedFloat32Array()
+var _path_numbers := PackedInt64Array()
 var _path_ends := PackedInt64Array()
+var _next_path_number := 0
 ## The BLOCK_REGIONS being written and the one last sent, with the node each region is for. They swap when they differ.
 var _regions := PackedByteArray()
 var _region_bodies := PackedInt64Array()
@@ -157,20 +164,24 @@ func wake_round(box: AABB) -> void:
 			_wake_up(sleeper)
 
 
-## Keeps the blocks along the path from [param from] to [param to] for PATH_KEPT_USEC from now. A path within PATH_MARGIN
-## of an earlier one at both ends takes its place, so a caller that moves keeps one path, not one per call; the earlier
-## path's cells stay inside the new one's regions.
-func need_path(from: Vector3, to: Vector3) -> void:
+## Keeps the blocks within [param radius] of the path from [param from] to [param to] for PATH_KEPT_USEC from now. A
+## path within PATH_MARGIN of an earlier one at both ends takes its place and radius, so a caller that moves keeps one
+## path, not one per call, and Minecraft reads only what its boxes add.
+func need_path(from: Vector3, to: Vector3, radius: float = 0.0) -> void:
 	var end := Time.get_ticks_usec() + PATH_KEPT_USEC
 	for p in _path_ends.size():
 		if _paths[p * 2].distance_to(from) <= BlockRegions.PATH_MARGIN \
 				and _paths[p * 2 + 1].distance_to(to) <= BlockRegions.PATH_MARGIN:
 			_paths[p * 2] = from
 			_paths[p * 2 + 1] = to
+			_path_radii[p] = radius
 			_path_ends[p] = end
 			return
 	_paths.push_back(from)
 	_paths.push_back(to)
+	_path_radii.push_back(radius)
+	_path_numbers.push_back(_next_path_number)
+	_next_path_number += 1
 	_path_ends.push_back(end)
 
 
@@ -226,10 +237,10 @@ func _physics_process(delta: float) -> void:
 func _on_node_added(node: Node) -> void:
 	# A SoftBody3D is no PhysicsBody3D, and a SpringArm3D casts like a RayCast3D.
 	if (node is PhysicsBody3D or node is SoftBody3D or node is CSGShape3D or node is GridMap or node is RayCast3D \
-			or node is ShapeCast3D or node is SpringArm3D) \
-			and (node as Node3D).get_world_3d() == get_world_3d() and not _masked.has(node.get_instance_id()):
+			or node is ShapeCast3D or node is SpringArm3D) and not _masked.has(node.get_instance_id()):
 		_masked.push_back(node.get_instance_id())
-		_apply_mask(node as Node3D)
+		if (node as Node3D).get_world_3d() == get_world_3d():
+			_apply_mask(node as Node3D)
 
 
 ## The mask rule: blocks are solid to whatever collides with anything. Masks of 0 and Area3D are left alone.
@@ -244,6 +255,7 @@ func _apply_mask(node: Node3D) -> void:
 ## The mask rule again, for masks set after a node came, and the regions of the bodies and soft bodies that blocks move,
 ## then along the rays, shape casts, spring arms and paths that blocks stop.
 func _poll() -> void:
+	var world := get_world_3d()
 	var count := 0
 	var i := 0
 	while i < _masked.size():
@@ -253,6 +265,8 @@ func _poll() -> void:
 			_masked.remove_at(i)
 			continue
 		i += 1
+		if node.get_world_3d() != world:
+			continue
 		_apply_mask(node)
 		if (node is RigidBody3D or node is CharacterBody3D) and (node as CollisionObject3D).collision_mask != 0:
 			# A character's real velocity: stuck in blocks, one whose script adds gravity every frame gains velocity without
@@ -264,9 +278,15 @@ func _poll() -> void:
 			if node is RigidBody3D:
 				fall = Vector3.ZERO if (node as RigidBody3D).freeze else _gravity * (node as RigidBody3D).gravity_scale
 			var region := BlockRegions.region(_in_cells(_bounds(node as CollisionObject3D)), velocity, _lead_seconds, fall)
-			_write_region(count, region, node.get_instance_id())
+			_write_region(count, region, node.get_instance_id(), _region_key(node.get_instance_id(), 0))
 			count += 1
 		elif node is SoftBody3D and (node as SoftBody3D).collision_mask != 0 and _simulates(node as SoftBody3D):
+			if not _saw_a_soft_body:
+				_saw_a_soft_body = true
+				if soft_bodies_fall_through(ProjectSettings.get_setting(&"physics/3d/physics_engine")):
+					push_warning(("GDinMC: %s, a SoftBody3D, falls through Minecraft's blocks on GodotPhysics3D, the 3D physics "
+							+ "engine of this project (godotengine/godot#112027). Set physics/3d/physics_engine to Jolt Physics "
+							+ "for soft bodies to rest on blocks.") % node.name)
 			# The points' bounds: a simulating soft body's node stays at the origin and its mesh at rest.
 			var bounds := PhysicsServer3D.soft_body_get_bounds((node as SoftBody3D).get_physics_rid())
 			var id := node.get_instance_id()
@@ -274,20 +294,23 @@ func _poll() -> void:
 			var last: Vector3 = _soft_centres.get(id, centre)
 			_soft_centres[id] = centre
 			var velocity := (centre - last) * SceneTracker.STATE_POLLS_PER_SECOND
-			_write_region(count, BlockRegions.region(_in_cells(bounds), velocity, _lead_seconds, _gravity), id)
+			_write_region(count, BlockRegions.region(_in_cells(bounds), velocity, _lead_seconds, _gravity), id,
+					_region_key(id, 0))
 			count += 1
 	# After every body's, so past the cell cap a ray loses its blocks before a body does.
 	for id in _masked:
-		var node := instance_from_id(id)
+		var node := instance_from_id(id) as Node3D
+		if node.get_world_3d() != world:
+			continue
 		if node is RayCast3D:
 			var ray := node as RayCast3D
 			if ray.enabled and ray.collide_with_bodies and (ray.collision_mask & BLOCK_LAYER) != 0:
-				count = _write_path(count, ray.global_position, ray.to_global(ray.target_position), 0.0, id)
+				count = _write_path(count, ray.global_position, ray.to_global(ray.target_position), 0.0, id, id)
 		elif node is ShapeCast3D:
 			var cast := node as ShapeCast3D
 			if cast.enabled and cast.collide_with_bodies and (cast.collision_mask & BLOCK_LAYER) != 0 and cast.shape != null:
 				count = _write_path(count, cast.global_position, cast.to_global(cast.target_position),
-						_reach(cast, cast.shape), id)
+						_reach(cast, cast.shape), id, id)
 		elif node is SpringArm3D:
 			var arm := node as SpringArm3D
 			if (arm.collision_mask & BLOCK_LAYER) != 0:
@@ -295,16 +318,18 @@ func _poll() -> void:
 				# shortcut: that pyramid counts as a ray, which PATH_MARGIN covers for a near plane under about half a block; reach
 				# its corners if a game needs a camera with a larger near.
 				count = _write_path(count, arm.global_position, arm.to_global(Vector3(0, 0, arm.spring_length)),
-						_reach(arm, arm.shape) if arm.shape != null else 0.0, id)
+						_reach(arm, arm.shape) if arm.shape != null else 0.0, id, id)
 	var now := Time.get_ticks_usec()
 	# Backwards, so a path that ended is removed without skipping the next.
 	for p in range(_path_ends.size() - 1, -1, -1):
 		if _path_ends[p] <= now:
 			_path_ends.remove_at(p)
+			_path_numbers.remove_at(p)
+			_path_radii.remove_at(p)
 			_paths.remove_at(p * 2 + 1)
 			_paths.remove_at(p * 2)
 		else:
-			count = _write_path(count, _paths[p * 2], _paths[p * 2 + 1], 0.0, 0)
+			count = _write_path(count, _paths[p * 2], _paths[p * 2 + 1], _path_radii[p], 0, _path_numbers[p])
 	GameProtocol.finish_block_regions(_regions, count)
 	# While Minecraft reads too slowly, the next poll compares with what was last sent and sends the newest regions.
 	if _regions == _sent_regions or _connection.backlogged():
@@ -321,22 +346,36 @@ func _poll() -> void:
 	_connection.send(_sent_regions)
 
 
-## Region [param index] of the BLOCK_REGIONS being written, and the node it is for.
-func _write_region(index: int, region: AABB, node_id: int) -> void:
-	GameProtocol.write_block_region(_regions, index, region)
+## Whether a SoftBody3D falls through static bodies, blocks among them, on the 3D physics engine [param engine_setting]
+## names, as physics/3d/physics_engine does. In Godot 4.8 it does on GodotPhysics3D, which DEFAULT is, and rests on Jolt
+## Physics. Dummy moves nothing.
+static func soft_bodies_fall_through(engine_setting: String) -> bool:
+	return engine_setting != "Jolt Physics" and engine_setting != "Dummy"
+
+
+## Region [param index] of the BLOCK_REGIONS being written, its key, and the node it is for.
+func _write_region(index: int, region: AABB, node_id: int, key: int) -> void:
+	GameProtocol.write_block_region(_regions, index, region, key)
 	if index == _region_bodies.size():
 		_region_bodies.push_back(0)
 	_region_bodies[index] = node_id
 
 
-## Writes the regions along a path from region [param count] on, and returns the count after them.
-func _write_path(count: int, from: Vector3, to: Vector3, radius: float, node_id: int) -> int:
+## Writes the regions along a path from region [param count] on, keyed by [param source] and the piece, and returns the
+## count after them.
+func _write_path(count: int, from: Vector3, to: Vector3, radius: float, node_id: int, source: int) -> int:
 	from -= _cell_origin
 	to -= _cell_origin
-	for piece in BlockRegions.pieces(from, to):
-		_write_region(count, BlockRegions.along(from, to, radius, piece), node_id)
+	for piece in BlockRegions.pieces(from, to, radius):
+		_write_region(count, BlockRegions.along(from, to, radius, piece), node_id, _region_key(source, piece))
 		count += 1
 	return count
+
+
+## A region's u32 key, for piece [param piece] of what [param source] names: a node's instance id, or a script path's
+## number. Two that meet cost Minecraft extra reads and never wrong blocks.
+static func _region_key(source: int, piece: int) -> int:
+	return ((source ^ (source >> 32)) + piece * 0x9E3779B1) & 0xFFFFFFFF
 
 
 ## How far [param shape] cast from [param node] reaches from the path: the farthest corner of the shape's box from the

@@ -148,25 +148,29 @@ it get none. Past the limit, Minecraft writes one warning to its log and the oth
 Around each SoftBody3D whose collision mask is not 0, Minecraft sends the blocks within 2 blocks of its points, plus the distance
 the points cover in a quarter of a second, along their path for the rest of the lead as a body's region is. The Bridge checks the points 20 times a second and takes their speed from how far they
 moved since the last check. A soft body asleep on a block wakes when the block changes. In Godot 4.8 a soft body rests on blocks
-only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, a soft body falls through every
-static body in the scene, so it falls through blocks too.
+only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, which the setting's DEFAULT
+picks, a soft body falls through every static body in the scene, so it falls through blocks too. The game then prints one
+warning that names the setting.
 
 Along each RayCast3D and ShapeCast3D that is enabled, collides with bodies and has layer 32 in its collision mask, Minecraft sends
 the blocks within 1 block of the path from the node to its target. For a shape cast, the blocks reach further by the size of its
 shape. A SpringArm3D with layer 32 in its mask gets the same blocks along its path, from the node along its own +Z axis for its
 Spring Length. With a shape, its blocks reach further by the size of the shape. With no shape, it casts a ray, or its Camera3D
-child's near plane, and the blocks within 1 block cover that plane while the camera's Near is under half a block. The path is cut
-into pieces of at most 8 blocks, each with its own box, so a long diagonal path does not ask for one box around all of it. A ray
-40 blocks straight down asks for 450 blocks. A ray 200 blocks long, diagonal on all three axes, asks for about 11000. These blocks
-count toward the 32768 after the bodies' blocks, so past the limit a ray loses its blocks before a body does.
+child's near plane, and the blocks within 1 block cover that plane while the camera's Near is under half a block. A path along
+one axis gets one box. A diagonal path is cut into pieces, each with its own box, so it does not ask for one box around all of
+it: the further the path strays from its longest axis, the more pieces. A ray 40 blocks straight down asks for 378 blocks. A ray
+200 blocks long, diagonal on all three axes, asks for about 7200 in 77 pieces. These blocks count toward the 32768 after the
+bodies' blocks, so past the limit a ray loses its blocks before a body does. When a body comes or goes, Minecraft still knows
+each ray's boxes from before, so it reads only the blocks a box adds.
 
 A script's own ray query, such as `intersect_ray`, meets only the blocks that a body, a soft body, a RayCast3D, a ShapeCast3D or a
 SpringArm3D asked for. To make the blocks solid along a ray of your own, call `Minecraft.need_blocks_along(from, to)` with the
 ray's start and end in the game's world. Minecraft then sends the blocks within 1 block of that path until 1 second after the last
-call. The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125 milliseconds, 4 to 8 physics
+call. For a shape query, such as `cast_motion` or `intersect_shape`, pass the shape's reach from its centre as a third argument,
+`radius`, and the blocks reach that much further. The blocks arrive about 0.1 seconds after the first call. In a test run they took 55 to 125 milliseconds, 4 to 8 physics
 frames at 60 a second. Call it at least 8 physics frames before the query, and again on every frame that runs the query. A call
-whose two ends are each within 1 block of an earlier call's ends moves that path and does not add a second one, so a moving body's
-ground check keeps one path. Outside Minecraft the call does nothing, so the same script runs in plain Godot:
+whose two ends are each within 1 block of an earlier call's ends moves that path and takes its radius, and does not add a second
+one, so a moving body's ground check keeps one path. Outside Minecraft the call does nothing, so the same script runs in plain Godot:
 
 ```gdscript
 Minecraft.need_blocks_along(from, to)
@@ -184,7 +188,9 @@ going where you would have walked, so you push the RigidBody3D away. When a game
 
 What is solid to you: every physics body whose collision mask is not 0, the root of a CSG tree with Use Collision on, and the
 cells of a GridMap. Every shape type counts except SeparationRayShape3D. What is not solid to you: Area3D nodes, soft bodies,
-disabled shapes, and bodies whose mask is 0. Only you meet the game's bodies. Other players and mobs walk through them.
+disabled shapes, bodies whose mask is 0, and bodies in a SubViewport with a World3D of its own, which get no blocks either. A
+SubViewport that takes or drops a world of its own while the game runs takes its bodies out or brings them in. Only you meet the
+game's bodies. Other players and mobs walk through them.
 
 On a dedicated server, standing on a game body looks like flying to the server, and it kicks a player who flies without
 permission. Set `allow-flight=true` in the server's `server.properties`. Singleplayer worlds and worlds open to LAN allow flight

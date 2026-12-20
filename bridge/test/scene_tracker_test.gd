@@ -3,6 +3,7 @@ extends GdUnitTestSuite
 
 const GameProtocol := preload("res://addons/gdinmc_bridge/game/game_protocol.gd")
 const SceneTracker := preload("res://addons/gdinmc_bridge/game/scene_tracker.gd")
+const ObjectTracker := preload("res://addons/gdinmc_bridge/game/object_tracker.gd")
 const TRANSFORMS := GameProtocol.MessageType.TRANSFORMS
 const BODY := GameProtocol.MessageType.BODY
 ## A BODY's flags byte, after the header, its id and its mask.
@@ -198,6 +199,30 @@ func test_a_subviewport_with_a_world_of_its_own_is_left_out() -> void:
 	get_tree().root.add_child(viewport)
 	await _frames(2)
 	assert_array(_connection.sent).is_empty()
+	# Dropping its world brings the body into the root's.
+	viewport.own_world_3d = false
+	await _frames(1)
+	assert_array(_types()).is_equal([BODY, TRANSFORMS])
+
+
+func test_a_subviewport_that_takes_a_world_of_its_own_frees_its_body_until_it_drops_it() -> void:
+	var viewport: SubViewport = auto_free(SubViewport.new())
+	var body := StaticBody3D.new()
+	body.add_child(_box_shape())
+	viewport.add_child(body)
+	get_tree().root.add_child(viewport)
+	_start()
+	await _frames(1)
+	assert_array(_types()).is_equal([BODY, TRANSFORMS])
+	_connection.sent.clear()
+	viewport.own_world_3d = true
+	await _frames(1)
+	assert_array(_connection.sent).is_equal([GameProtocol.encode_free(GameProtocol.FreeKind.OBJECT, 0)])
+	_connection.sent.clear()
+	viewport.own_world_3d = false
+	await _frames(1)
+	assert_array(_types()).is_equal([BODY, TRANSFORMS])
+	assert_int(body.get_children(true).filter(func(child: Node) -> bool: return child is ObjectTracker).size()).is_equal(1)
 
 
 ## Frames are driven by hand for 150 ms, so the 20-a-second state poll runs at least twice inside the measured block. The

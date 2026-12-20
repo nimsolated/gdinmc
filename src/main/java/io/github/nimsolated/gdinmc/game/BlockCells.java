@@ -12,7 +12,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The world's blocks as the running game knows them (ADR 0006): the cells inside the regions the game asks for, each with the
  * collision shape it was last sent. {@link #scan} reads only what can have changed since the last scan: the cells marked dirty by
- * block changes, the cells a region newly covers, and the few whose block changes shape by itself, and keeps what changed for the
+ * block changes, the cells a region newly covers past its old box of the same key, and the few whose block changes shape by itself, and
+ * keeps what changed for the
  * caller to send. A chunk load or unload reads the regions' cells in that chunk's columns again. A cell whose shape is the same object as
  * last time is unchanged and costs nothing. Shapes go to the game once each, interned by their box list. Main thread only, but for {@link Regions}.
  */
@@ -69,6 +70,11 @@ public final class BlockCells {
     private int boxCount;
     private int[] oldBoxes = new int[0];
     private int oldBoxCount;
+    /** Each box's key, then the old boxes' keys; per box the old box of its key or -1, and per old box the box of its key or -1. */
+    private int[] keys = new int[0];
+    private int[] oldKeys = new int[0];
+    private int[] oldOf = new int[0];
+    private int[] newOf = new int[0];
     private boolean cut;
     /** The world's blocks changed since the last scan, x, y, z each; past {@link #MAX_BLOCK_CELLS} of them, every cell is. */
     private int[] dirty = new int[3 * 64];
@@ -182,7 +188,8 @@ public final class BlockCells {
         if (moved) {
             for (int i = keptList.size() - 1; i >= 0; i--) {
                 Cell cell = keptList.get(i);
-                cell.region = regionOf(cell.x, cell.y, cell.z, cell.region);
+                // The cell's old box, moved to its new index, holds it unless that box moved away from it.
+                cell.region = regionOf(cell.x, cell.y, cell.z, cell.region < oldBoxCount ? newOf[cell.region] : -1);
                 if (cell.region < 0) {
                     remove(cell);
                 }
@@ -252,13 +259,18 @@ public final class BlockCells {
 
     /**
      * Turns the taken regions into the world's boxes between {@code minY} and {@code maxY}, keeping those of the last scan to tell which
-     * cells are new.
+     * cells are new, and matches each box to the old box of its key.
      */
     private void cutRegions(int minY, int maxY) {
         int[] spare = oldBoxes;
         oldBoxes = boxes;
         oldBoxCount = boxCount;
-        boxes = spare.length < regionCount * 6 ? new int[regions.length] : spare;
+        // Sized as the regions are, which only grow, so a count that rises by one does not allocate each time.
+        int capacity = regions.length / GameMessages.REGION_INTS;
+        boxes = spare.length < regionCount * 6 ? new int[capacity * 6] : spare;
+        int[] spareKeys = oldKeys;
+        oldKeys = keys;
+        keys = spareKeys.length < regionCount ? new int[capacity] : spareKeys;
         boxCount = regionCount;
         cut = false;
         long room = MAX_BLOCK_CELLS;
@@ -285,6 +297,40 @@ public final class BlockCells {
             } else {
                 room -= slice * width;
             }
+            keys[r] = regions[at + 6];
+        }
+        matchOldBoxes();
+    }
+
+    /**
+     * Fills {@link #oldOf} and {@link #newOf}. A body that comes or goes shifts every box after it by one, so each box first tries the old
+     * box its last match's shift points at, and only then looks through them all. Two boxes of one key match the first unmatched.
+     */
+    private void matchOldBoxes() {
+        if (oldOf.length < boxCount) {
+            oldOf = new int[keys.length];
+        }
+        if (newOf.length < oldBoxCount) {
+            newOf = new int[oldKeys.length];
+        }
+        Arrays.fill(newOf, 0, oldBoxCount, -1);
+        int shift = 0;
+        for (int r = 0; r < boxCount; r++) {
+            int old = r + shift;
+            if (old >= oldBoxCount || oldKeys[old] != keys[r] || newOf[old] >= 0) {
+                old = -1;
+                for (int j = 0; j < oldBoxCount; j++) {
+                    if (oldKeys[j] == keys[r] && newOf[j] < 0) {
+                        old = j;
+                        break;
+                    }
+                }
+            }
+            oldOf[r] = old;
+            if (old >= 0) {
+                newOf[old] = r;
+                shift = old - r;
+            }
         }
     }
 
@@ -293,26 +339,27 @@ public final class BlockCells {
         return Math.min(Math.max(0L, (long) high - low), MAX_BLOCK_CELLS + 1L);
     }
 
-    /** Reads the cells of region {@code r} that its box before did not cover: up to six slabs, or the whole box when it is new. */
+    /** Reads the cells of region {@code r} that its old box did not cover: up to six slabs, or the whole box when it is new. */
     private void readNewCells(int r, Reader reader) {
         int at = r * 6;
+        int old = oldOf[r] * 6;
         int x0 = boxes[at];
         int y0 = boxes[at + 1];
         int z0 = boxes[at + 2];
         int x1 = boxes[at + 3];
         int y1 = boxes[at + 4];
         int z1 = boxes[at + 5];
-        if (r >= oldBoxCount) {
+        if (old < 0) {
             readBox(x0, y0, z0, x1, y1, z1, r, true, reader);
             return;
         }
         // The part the old box shares with the new one; the slabs around it are new.
-        int ix0 = Math.max(x0, oldBoxes[at]);
-        int iy0 = Math.max(y0, oldBoxes[at + 1]);
-        int iz0 = Math.max(z0, oldBoxes[at + 2]);
-        int ix1 = Math.min(x1, oldBoxes[at + 3]);
-        int iy1 = Math.min(y1, oldBoxes[at + 4]);
-        int iz1 = Math.min(z1, oldBoxes[at + 5]);
+        int ix0 = Math.max(x0, oldBoxes[old]);
+        int iy0 = Math.max(y0, oldBoxes[old + 1]);
+        int iz0 = Math.max(z0, oldBoxes[old + 2]);
+        int ix1 = Math.min(x1, oldBoxes[old + 3]);
+        int iy1 = Math.min(y1, oldBoxes[old + 4]);
+        int iz1 = Math.min(z1, oldBoxes[old + 5]);
         if (ix0 >= ix1 || iy0 >= iy1 || iz0 >= iz1) {
             readBox(x0, y0, z0, x1, y1, z1, r, true, reader);
             return;

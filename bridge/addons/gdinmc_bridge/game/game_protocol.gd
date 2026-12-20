@@ -4,12 +4,12 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 8
+const GAME_PROTOCOL_VERSION := 9
 const HEADER_BYTES := 5
 
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
 ## A region is min x, y, z then max x, y, z in whole cells, as i32.
-const REGION_BYTES := 6 * 4
+const REGION_BYTES := 7 * 4
 ## A box of a block shape is min x, y, z then max x, y, z, as f32.
 const BOX_BYTES := 6 * 4
 ## A cell is x, y, z then its shape id, as i32.
@@ -393,7 +393,8 @@ static func write_transform(bytes: PackedByteArray, index: int, id: int, transfo
 
 
 ## Region [param index] of a BLOCK_REGIONS message in [param bytes], which grows to hold it. [param region] holds whole cells.
-static func write_block_region(bytes: PackedByteArray, index: int, region: AABB) -> void:
+## [param key], a u32, is the same for the same body or piece of a path each time, so Minecraft reads only what its box adds.
+static func write_block_region(bytes: PackedByteArray, index: int, region: AABB, key: int) -> void:
 	var at := HEADER_BYTES + 4 + index * REGION_BYTES
 	if bytes.size() < at + REGION_BYTES:
 		bytes.resize(at + REGION_BYTES)
@@ -403,6 +404,7 @@ static func write_block_region(bytes: PackedByteArray, index: int, region: AABB)
 	bytes.encode_s32(at + 12, int(region.end.x))
 	bytes.encode_s32(at + 16, int(region.end.y))
 	bytes.encode_s32(at + 20, int(region.end.z))
+	bytes.encode_u32(at + 24, key)
 
 
 ## Makes [param bytes] a whole BLOCK_REGIONS message of its first [param count] regions.
