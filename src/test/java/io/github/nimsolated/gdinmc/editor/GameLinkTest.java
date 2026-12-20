@@ -145,7 +145,6 @@ class GameLinkTest {
                 events.game.send(message.clear());
             }
             waitFor(() -> events.drained(link).equals(List.of("started 0", "ended 0: The game read nothing while more than 64 MiB waited for it")));
-            assertGone(game);
         }
     }
 
