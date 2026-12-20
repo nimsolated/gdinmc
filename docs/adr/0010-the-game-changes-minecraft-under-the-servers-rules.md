@@ -8,7 +8,7 @@ The game changes Minecraft three ways.
 - Commands, run on the server as the player. A command reaches everything a datapack reaches, mods' commands included, and the server checks it against the player's own permission level, never a higher one. Only a singleplayer world's or a LAN host's own game runs its commands at level 4, since it may do everything. The game gets the command's success, its result and its text.
 - Object paths: a field or method chain by its Mojang name, read or written on the client or on the server. Only paths reach the client's own values, such as its options and its camera, and server values that no command exposes.
 
-The server owner's config decides who may do what. On a dedicated server, by default, operators of level 2, the level `/time`, `/tp` and `/setblock` need, may make typed writes and run commands, and nobody's game writes another player. Server paths are closed until the owner lists the members they may reach, and the list starts empty. Client paths only read. A singleplayer world and a LAN host's own game may do everything, with cheats on or off, and LAN guests follow the world's config as a dedicated server's players do.
+The server owner's config decides who may do what. On a dedicated server, by default, operators of level 2, the level `/time`, `/tp` and `/setblock` need, may make typed writes and run commands, and nobody's game writes another player. Server paths are closed until the owner lists the members they may reach, the list starts empty, and only operators of level 4 may use them. Client paths only read. A singleplayer world and a LAN host's own game may do everything, with cheats on or off, and LAN guests follow the world's config as a dedicated server's players do.
 
 ## Considered options
 

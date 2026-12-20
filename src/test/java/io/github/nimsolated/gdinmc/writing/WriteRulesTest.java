@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 /** Who may write and run commands by setting, level and host, the limits, and when a subscriber hears their flags. */
 class WriteRulesTest {
 
-    private static final WriteRules.Settings ON = new WriteRules.Settings(true, 2, false, 2, PathRules.Mode.NONE);
-    private static final WriteRules.Settings OFF = new WriteRules.Settings(false, 2, false, 2, PathRules.Mode.NONE);
+    private static final WriteRules.Settings ON = new WriteRules.Settings(true, 2, false, 2, PathRules.Mode.NONE, 4);
+    private static final WriteRules.Settings OFF = new WriteRules.Settings(false, 2, false, 2, PathRules.Mode.NONE, 4);
     private static final int BOTH = GameMessages.WORLD_WRITES | GameMessages.WORLD_COMMANDS;
     private static final int CLIENT_PATHS = GameMessages.WORLD_CLIENT_PATHS | GameMessages.WORLD_CLIENT_PATH_WRITES;
     private static final UUID PLAYER = new UUID(0, 1);
@@ -20,7 +20,7 @@ class WriteRulesTest {
     @Test
     void theHostMayWriteAtAnyLevelAndOthersFromTheSettingsLevelUnlessWritesAreOff() {
         WriteRules rules = new WriteRules();
-        assertEquals(BOTH | CLIENT_PATHS, WriteRules.flags(ON, 0, true));
+        assertEquals(BOTH | GameMessages.WORLD_SERVER_PATHS | CLIENT_PATHS, WriteRules.flags(ON, 0, true));
         assertEquals(0, WriteRules.flags(ON, 1, false));
         assertEquals(BOTH, WriteRules.flags(ON, 2, false));
         assertEquals(CLIENT_PATHS, WriteRules.flags(OFF, 4, true));
@@ -34,7 +34,25 @@ class WriteRulesTest {
     void onlyTheHostOrASettingLetsAWriteChangeAnotherPlayer() {
         assertEquals(true, WriteRules.mayChangeOtherPlayers(ON, true));
         assertEquals(false, WriteRules.mayChangeOtherPlayers(ON, false));
-        assertEquals(true, WriteRules.mayChangeOtherPlayers(new WriteRules.Settings(true, 2, true, 2, PathRules.Mode.NONE), false));
+        assertEquals(true, WriteRules.mayChangeOtherPlayers(new WriteRules.Settings(true, 2, true, 2, PathRules.Mode.NONE, 4), false));
+    }
+
+    @Test
+    void serverPathsNeedTheirLevelOrTheHostAndGameWritesAndHaveTheirOwnLimit() {
+        WriteRules rules = new WriteRules();
+        assertEquals(GameMessages.WORLD_SERVER_PATHS, WriteRules.flags(ON, 4, false) & GameMessages.WORLD_SERVER_PATHS);
+        assertEquals(0, WriteRules.flags(ON, 3, false) & GameMessages.WORLD_SERVER_PATHS);
+        assertEquals(0, WriteRules.flags(OFF, 4, true) & GameMessages.WORLD_SERVER_PATHS);
+        assertEquals(Actions.OK, rules.serverPath(PLAYER, 0, true, 0, ON));
+        assertEquals(Actions.PERMISSION, rules.serverPath(PLAYER, 3, false, 0, ON));
+        assertEquals(Actions.OFF, rules.serverPath(PLAYER, 4, true, 0, OFF));
+        for (int i = 3; i < WriteRules.PATH_BURST; i++) {
+            assertEquals(Actions.OK, rules.serverPath(PLAYER, 4, false, 0, ON));
+        }
+        assertEquals(Actions.RATE, rules.serverPath(PLAYER, 4, false, 0, ON));
+        // Commands keep their own limit, and a tick later one more path may run.
+        assertEquals(Actions.OK, rules.command(PLAYER, 4, false, 0, ON));
+        assertEquals(Actions.OK, rules.serverPath(PLAYER, 4, false, WriteRules.TICKS_PER_PATH, ON));
     }
 
     @Test
@@ -49,15 +67,15 @@ class WriteRulesTest {
 
     private static WriteRules.Settings withClientPaths(WriteRules.Settings settings, PathRules.Mode mode) {
         return new WriteRules.Settings(settings.gameWrites(), settings.writePermissionLevel(), settings.writeOtherPlayers(),
-                settings.commandPermissionLevel(), mode);
+                settings.commandPermissionLevel(), mode, settings.serverPathLevel());
     }
 
     @Test
     void commandsTakeTheirOwnLevelAndRunAtThePlayersOwnOrTheHostsFour() {
-        WriteRules.Settings commandsAtThree = new WriteRules.Settings(true, 2, false, 3, PathRules.Mode.NONE);
+        WriteRules.Settings commandsAtThree = new WriteRules.Settings(true, 2, false, 3, PathRules.Mode.NONE, 4);
         assertEquals(GameMessages.WORLD_WRITES, WriteRules.flags(commandsAtThree, 2, false));
         assertEquals(BOTH, WriteRules.flags(commandsAtThree, 3, false));
-        assertEquals(BOTH | CLIENT_PATHS, WriteRules.flags(commandsAtThree, 0, true));
+        assertEquals(BOTH | GameMessages.WORLD_SERVER_PATHS | CLIENT_PATHS, WriteRules.flags(commandsAtThree, 0, true));
         WriteRules rules = new WriteRules();
         assertEquals(Actions.PERMISSION, rules.command(PLAYER, 2, false, 0, commandsAtThree));
         assertEquals(Actions.OK, rules.command(PLAYER, 3, false, 0, commandsAtThree));

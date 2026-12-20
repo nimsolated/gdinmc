@@ -39,6 +39,8 @@ const APPLES := 5
 const EMERALD_COMMAND := "setblock ~-3 ~1 ~-4 minecraft:emerald_block"
 ## The field of view the game sets through a path. The run checks it and puts the run's own back.
 const VALUES_FOV := 42
+## The server's keepInventory game rule as a path, which the game turns on through the server and reads back.
+const KEEP_INVENTORY := "level.getGameRules().getRule(static(\"net.minecraft.world.level.GameRules\").RULE_KEEPINVENTORY)"
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -110,6 +112,8 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 ## Rises by 1 once the game read the Owner's health through a path, set the client's field of view to VALUES_FOV through
 ## a method and read it back, and turned the client's advanced tooltips on through a field.
 @onready var _valued: Node3D = $Valued
+## Rises by 1 once the game turned the server's keepInventory on through a path and read it back.
+@onready var _server_valued: Node3D = $ServerValue
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -327,6 +331,11 @@ func _use_values() -> void:
 	var owner := Minecraft.get_owner()
 	if health is float and owner != null and is_equal_approx(health, owner.health) and fov == VALUES_FOV and tooltips:
 		_rise(_valued, 1.0)
+	var server := Minecraft.ValueSide.SERVER
+	# A method that gives nothing gives null, so the rule is read back.
+	await Minecraft.get_value(server, KEEP_INVENTORY + ".set(true, server)")
+	if await Minecraft.get_value(server, KEEP_INVENTORY + ".get()") == true:
+		_rise(_server_valued, 1.0)
 
 
 ## Sets a gold block at GOLD_SPOT, level with the Owner's feet at [param feet], and reads it until it shows.

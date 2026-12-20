@@ -68,6 +68,8 @@ public final class ObjectPaths {
 
     private final PathRules rules;
     private final Map<String, Node> parsed = new HashMap<>();
+    /** While a path runs: the only members its steps may use, each as {@code class#member}, or null for any. */
+    private @Nullable Set<String> listed;
 
     public ObjectPaths(PathRules rules) {
         this.rules = rules;
@@ -75,20 +77,37 @@ public final class ObjectPaths {
 
     /** The value at {@code path}. {@code writes} lets it call methods with arguments and those that give nothing. */
     public @Nullable Object get(String path, Roots roots, boolean writes) throws Refused {
+        return get(path, roots, writes, null);
+    }
+
+    /**
+     * {@link #get(String, Roots, boolean)}, where each step's member must be on {@code listed} as {@code class#member}, by the binary
+     * name of the class that declares it, unless {@code listed} is null. Every overload of a listed method name passes.
+     */
+    public @Nullable Object get(String path, Roots roots, boolean writes, @Nullable Set<String> listed) throws Refused {
+        this.listed = listed;
         try {
             PathNode node = (PathNode) parse(path, false);
             Object value = walk(node, node.steps().length, roots, writes);
             return value instanceof Statics statics ? statics.type().getName() : value;
         } catch (RuntimeException | LinkageError e) {
             throw new Refused(Actions.INVALID, e.toString());
+        } finally {
+            this.listed = null;
         }
     }
 
     /** Sets the field at the end of {@code assignment}, a path, {@code =} and its new value. Only with {@code writes}. */
     public void set(String assignment, Roots roots, boolean writes) throws Refused {
+        set(assignment, roots, writes, null);
+    }
+
+    /** {@link #set(String, Roots, boolean)} with {@link #get(String, Roots, boolean, Set)}'s {@code listed}. */
+    public void set(String assignment, Roots roots, boolean writes, @Nullable Set<String> listed) throws Refused {
         if (!writes) {
             throw new Refused(Actions.PERMISSION, READ_ONLY);
         }
+        this.listed = listed;
         try {
             Assign assign = (Assign) parse(assignment, true);
             PathNode target = assign.target();
@@ -105,6 +124,8 @@ public final class ObjectPaths {
             field.set(owner instanceof Statics ? null : owner, value);
         } catch (IllegalAccessException | RuntimeException | LinkageError e) {
             throw new Refused(Actions.INVALID, e.toString());
+        } finally {
+            this.listed = null;
         }
     }
 
@@ -286,6 +307,9 @@ public final class ObjectPaths {
     private void reach(Class<?> declaring, String name) throws Refused {
         if (!rules.reaches(declaring)) {
             throw new Refused(Actions.PERMISSION, "%s#%s is out of reach".formatted(declaring.getName(), name));
+        }
+        if (listed != null && !listed.contains(declaring.getName() + "#" + name)) {
+            throw new Refused(Actions.PERMISSION, "%s#%s is not on this server's serverPaths list".formatted(declaring.getName(), name));
         }
     }
 

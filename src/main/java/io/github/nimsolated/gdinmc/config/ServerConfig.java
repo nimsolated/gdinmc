@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.config;
 import io.github.nimsolated.gdinmc.watch.PictureSize;
 import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import io.github.nimsolated.gdinmc.writing.PathRules;
+import java.util.List;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -25,6 +26,8 @@ public final class ServerConfig {
     public static final ModConfigSpec.BooleanValue WRITE_OTHER_PLAYERS;
     public static final ModConfigSpec.IntValue COMMAND_PERMISSION_LEVEL;
     public static final ModConfigSpec.EnumValue<PathRules.Mode> CLIENT_PATHS;
+    public static final ModConfigSpec.IntValue SERVER_PATH_LEVEL;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SERVER_PATHS;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -74,6 +77,17 @@ public final class ServerConfig {
                         "values, or READ_WRITE to change them too, such as the camera, which can be a cheat. The host of a singleplayer",
                         "or LAN world may always change them.")
                 .defineEnum("clientPaths", PathRules.Mode.READ);
+        // [P] Both names.
+        SERVER_PATH_LEVEL = builder.comment("The permission level a player needs before their game may use values on the server",
+                        "through paths, and then only the members on serverPaths. The host of a singleplayer or LAN world needs none and",
+                        "no list.")
+                .defineInRange("serverPathLevel", 4, 0, 4);
+        SERVER_PATHS = builder.comment("The only fields and methods a player's game may use in a path on the server, each as the",
+                        "binary name of the class that declares it, '#' and its name, such as",
+                        "\"net.minecraft.world.level.Level#getGameRules\". A method runs on the server thread with the server's rights,",
+                        "so list only what you trust any game of such a player to call.")
+                .defineListAllowEmpty("serverPaths", List.of(), () -> "net.minecraft.world.level.Level#getGameRules",
+                        entry -> entry instanceof String text && text.indexOf('#') > 0);
         SPEC = builder.build();
     }
 

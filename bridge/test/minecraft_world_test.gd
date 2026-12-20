@@ -208,15 +208,20 @@ func test_a_set_value_of_another_type_gives_false_and_sends_nothing() -> void:
 	assert_array(_connection.sent).is_empty()
 
 
-func test_can_use_values_follows_world_s_flag_on_the_client_only() -> void:
+func test_can_use_values_follows_each_side_s_flag() -> void:
 	var world := GameProtocol.decode(_examples["world"])
 	world[&"flags"] = GameProtocol.WorldFlag.WRITES
 	_world.take(world)
 	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.CLIENT)).is_false()
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.SERVER)).is_false()
 	world[&"flags"] = GameProtocol.WorldFlag.CLIENT_PATHS
 	_world.take(world)
 	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.CLIENT)).is_true()
 	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.SERVER)).is_false()
+	world[&"flags"] = GameProtocol.WorldFlag.SERVER_PATHS
+	_world.take(world)
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.CLIENT)).is_false()
+	assert_bool(Minecraft.can_use_values(Minecraft.ValueSide.SERVER)).is_true()
 
 
 func test_can_run_commands_follows_world_s_flag() -> void:

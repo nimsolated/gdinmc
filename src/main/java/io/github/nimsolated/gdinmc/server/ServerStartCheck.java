@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.server;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.game.ValueTree;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.EntityValuesPayload;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.SavedDataPayload;
 import io.github.nimsolated.gdinmc.network.WritePayloads.GameActionResultsPayload;
@@ -44,6 +45,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -68,6 +70,7 @@ public final class ServerStartCheck {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final boolean ENABLED = Boolean.getBoolean("gdinmc.serverCheck");
+    private static final byte[] TRUE_TREE = {ValueTree.BOOL, 1};
 
     private ServerStartCheck() {
     }
@@ -208,7 +211,36 @@ public final class ServerStartCheck {
             return "time set 1000 gave %s with the day time at %d".formatted(time, server.overworld().getDayTime());
         }
         WriteRelay.Ran bad = WriteRelay.runCommand(player, WriteRules.HOST_COMMAND_LEVEL, "setblock nowhere");
-        return bad.success() || bad.output().isEmpty() ? "a command Minecraft cannot parse gave " + bad : null;
+        return bad.success() || bad.output().isEmpty() ? "a command Minecraft cannot parse gave " + bad : serverPaths(server);
+    }
+
+    /**
+     * Runs the docs' server path for a fake player, who is not the host: with the config's empty list it is refused and keepInventory
+     * stays off, and with its four members listed it turns keepInventory on and reads it back. Gives what went wrong, or null, and
+     * leaves keepInventory off.
+     */
+    private static String serverPaths(MinecraftServer server) {
+        ServerPlayer player = FakePlayerFactory.getMinecraft(server.overworld());
+        String rule = "level.getGameRules().getRule(static(\"net.minecraft.world.level.GameRules\").RULE_KEEPINVENTORY)";
+        ServerPaths.Answer unlisted = ServerPaths.run(player, false, Actions.PATH_GET, rule + ".set(true, server)", List.of(),
+                Actions.MAX_DETAIL_BYTES);
+        if (unlisted.code() != Actions.PERMISSION || server.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)) {
+            return "an unlisted server path gave code %d".formatted(unlisted.code());
+        }
+        List<String> listed = List.of("net.minecraft.world.level.Level#getGameRules", "net.minecraft.world.level.GameRules#getRule",
+                "net.minecraft.world.level.GameRules#RULE_KEEPINVENTORY", "net.minecraft.world.level.GameRules$BooleanValue#set",
+                "net.minecraft.world.level.GameRules$BooleanValue#get");
+        ServerPaths.Answer set = ServerPaths.run(player, false, Actions.PATH_GET, rule + ".set(true, server)", listed,
+                Actions.MAX_DETAIL_BYTES);
+        boolean on = server.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
+        ServerPaths.Answer read = ServerPaths.run(player, false, Actions.PATH_GET, rule + ".get()", listed, Actions.MAX_DETAIL_BYTES);
+        byte[] value = new byte[read.detail().remaining()];
+        read.detail().get(value);
+        server.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false, server);
+        // A void method's value is null, and true reads back as its value tree: BOOL, then 1.
+        return set.code() == Actions.OK && on && read.code() == Actions.OK && Arrays.equals(value, TRUE_TREE) ? null
+                : "a listed server path gave codes %d and %d, keepInventory %b and %s".formatted(set.code(), read.code(), on,
+                        Arrays.toString(value));
     }
 
     /**

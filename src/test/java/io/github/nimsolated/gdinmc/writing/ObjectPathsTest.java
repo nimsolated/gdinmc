@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +65,20 @@ class ObjectPathsTest {
         // A parameter of any object, as a generic option's set takes, gets an int for a whole number.
         write("farm.store(42)");
         assertInstanceOf(Integer.class, farm.stored);
+    }
+
+    @Test
+    void aListLetsOnlyItsMembersRunByTheClassThatDeclaresThem() throws ObjectPaths.Refused {
+        String pig = Pig.class.getName() + "#";
+        Set<String> listed = Set.of(Farm.class.getName() + "#pigs", pig + "name", pig + "getHealth", pig + "health");
+        assertEquals("Hamlet", paths.get("farm.pigs[1].name", roots, true, listed));
+        assertRefused(Actions.PERMISSION, () -> paths.get("farm.first().getHealth()", roots, true, listed));
+        assertRefused(Actions.PERMISSION, () -> paths.get("farm.pigs[0].id", roots, true, listed));
+        paths.set("farm.pigs[0].health = 2", roots, true, listed);
+        assertEquals(2f, farm.pigs.get(0).getHealth());
+        assertRefused(Actions.PERMISSION, () -> paths.set("farm.rings = 5", roots, true, listed));
+        // The list holds only while its path runs.
+        assertEquals(2f, read("farm.first().getHealth()"));
     }
 
     @Test
