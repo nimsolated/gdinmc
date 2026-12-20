@@ -19,6 +19,7 @@ import org.lwjgl.opengl.EXTMemoryObjectFD;
 import org.lwjgl.opengl.EXTMemoryObjectWin32;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
@@ -319,7 +320,9 @@ final class SharedPictures {
                 textures[image] = GlStateManager._genTexture();
                 count(1);
                 GlStateManager._bindTexture(textures[image]);
-                EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, pool.width(), pool.height(), memoryObjects[image], 0);
+                // A slot's depth keeps each pixel's distance as a float.
+                int format = image % 2 == 0 ? GL11.GL_RGBA8 : GL30.GL_R32F;
+                EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, format, pool.width(), pool.height(), memoryObjects[image], 0);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             }
@@ -360,7 +363,9 @@ final class SharedPictures {
             GlStateManager._pixelStore(GL11.GL_PACK_SKIP_PIXELS, 0);
             for (int texture : new int[] {colourTexture(shared.slot()), depthTexture(shared.slot())}) {
                 GlStateManager._bindTexture(texture);
-                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+                boolean depth = texture == depthTexture(shared.slot());
+                // Both are 4 bytes a pixel: the colour's RGBA8 and the depth's one float.
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, depth ? GL11.GL_RED : GL11.GL_RGBA, depth ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixels);
                 // The picture fills the slot's top left, and GL's first row is the slot's top, as Godot's is.
                 for (int row = 0; row < shared.height(); row++) {
                     sha.update(pixels.slice(row * rowBytes, shared.width() * 4));

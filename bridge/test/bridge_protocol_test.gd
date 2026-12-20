@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(12)
+	assert_int(hello[&"version"]).is_equal(13)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 

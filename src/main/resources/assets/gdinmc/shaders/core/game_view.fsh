@@ -3,7 +3,8 @@
 #moj_import <fog.glsl>
 
 // The game's newest picture over Minecraft's frame. The colour is premultiplied on a clear background; the depth holds each pixel's
-// distance along the picture's view, packed into 24 bits between GameNearFar on a log scale, white where the game drew nothing solid.
+// distance along the picture's view. A shared picture's depth keeps it as a float, the far plane where the game drew nothing solid.
+// The view link's packs it into 24 bits between GameNearFar on a log scale, white where the game drew nothing solid.
 // The camera has moved since the game drew the picture, so each pixel looks for the picture's pixel that now lands on it.
 uniform sampler2D ColourSampler;
 uniform sampler2D DepthSampler;
@@ -25,6 +26,8 @@ uniform mat3 ViewToWorld;
 uniform int Pass;
 // The picture's size in pixels. A shared picture fills only the top left of its slot's images.
 uniform ivec2 PictureSize;
+// 1 when the depth holds floats.
+uniform int DepthIsFloat;
 uniform float FogStart;
 uniform float FogEnd;
 uniform vec4 FogColor;
@@ -41,13 +44,18 @@ ivec2 texelAt(vec2 place) {
     return clamp(ivec2(vec2(place.x, 1.0 - place.y) * vec2(PictureSize)), ivec2(0), PictureSize - 1);
 }
 
-float depthBitsAt(ivec2 texel) {
-    vec3 bytes = floor(texelFetch(DepthSampler, texel, 0).rgb * 255.0 + 0.5);
-    return bytes.r * 65536.0 + bytes.g * 256.0 + bytes.b;
-}
+// Where the game drew nothing solid, the surface lies at infinity.
+const float NOTHING = 1e30;
 
-float distanceOf(float depthBits) {
-    return GameNearFar.x * exp(depthBits / EMPTY * log(GameNearFar.y / GameNearFar.x));
+// The distance along the picture's view of what the picture shows at a texel, or NOTHING.
+float surfaceAt(ivec2 texel) {
+    if (DepthIsFloat != 0) {
+        float distanceAlongView = texelFetch(DepthSampler, texel, 0).r;
+        return distanceAlongView >= GameNearFar.y ? NOTHING : distanceAlongView;
+    }
+    vec3 bytes = floor(texelFetch(DepthSampler, texel, 0).rgb * 255.0 + 0.5);
+    float depthBits = bytes.r * 65536.0 + bytes.g * 256.0 + bytes.b;
+    return depthBits >= EMPTY ? NOTHING : GameNearFar.x * exp(depthBits / EMPTY * log(GameNearFar.y / GameNearFar.x));
 }
 
 vec3 inView(vec2 place, float distanceAlongView) {
@@ -75,20 +83,17 @@ vec2 placeAt(float s) {
 }
 
 // Where the ray's point at 1 / s lies against what the picture shows there: in front of it, meeting it (at or a little behind it),
-// or behind it, with the distance along the picture's view of what it shows there. An empty pixel lies at infinity.
+// or behind it, with the distance along the picture's view of what it shows there.
 const int IN_FRONT = 0;
 const int MEETING = 1;
 const int BEHIND = 2;
-const float NOTHING = 1e30;
 
 int sideAt(float s, out float surface) {
     vec3 scaled = rayInPicture + cameraInPicture * s;
-    float depthBits = depthBitsAt(texelAt((scaled.xy / -scaled.z - PictureTanMin) / (PictureTanMax - PictureTanMin)));
-    if (depthBits >= EMPTY) {
-        surface = NOTHING;
+    surface = surfaceAt(texelAt((scaled.xy / -scaled.z - PictureTanMin) / (PictureTanMax - PictureTanMin)));
+    if (surface >= NOTHING) {
         return s <= 0.0 ? MEETING : IN_FRONT;
     }
-    surface = distanceOf(depthBits);
     float scaledSurface = surface * s;
     if (-scaled.z < scaledSurface) {
         return IN_FRONT;
@@ -186,14 +191,14 @@ void main() {
     vec2 place = placeAt(met);
     ivec2 texel = texelAt(place);
     vec4 colour = texelFetch(ColourSampler, texel, 0);
-    float depthBits = depthBitsAt(texel);
-    bool solid = depthBits < EMPTY;
+    float surface = surfaceAt(texel);
+    bool solid = surface < NOTHING;
     bool drawnFirst = solid && colour.a >= 0.999;
     if (Pass == 0 ? !drawnFirst : drawnFirst || colour.a <= 0.001) {
         discard;
     }
     if (solid) {
-        vec3 point = inView(place, distanceOf(depthBits));
+        vec3 point = inView(place, surface);
         if (point.z >= 0.0) {
             discard;
         }

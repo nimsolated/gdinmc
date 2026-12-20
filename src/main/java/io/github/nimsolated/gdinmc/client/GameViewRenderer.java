@@ -79,6 +79,7 @@ public final class GameViewRenderer {
     private static @Nullable Uniform viewToWorld;
     private static @Nullable Uniform pass;
     private static @Nullable Uniform pictureSize;
+    private static @Nullable Uniform depthIsFloat;
 
     /** Reused every frame. */
     private static final float[] PROJECTION = new float[16];
@@ -118,6 +119,7 @@ public final class GameViewRenderer {
         viewToWorld = uniform(loaded, "ViewToWorld");
         pass = uniform(loaded, "Pass");
         pictureSize = uniform(loaded, "PictureSize");
+        depthIsFloat = uniform(loaded, "DepthIsFloat");
         shader = loaded;
     }
 
@@ -274,6 +276,7 @@ public final class GameViewRenderer {
             pictureToView.set(PICTURE_TO_VIEW);
             pictureToViewShift.set(PICTURE_TO_VIEW_SHIFT[0], PICTURE_TO_VIEW_SHIFT[1], PICTURE_TO_VIEW_SHIFT[2]);
             pictureSize.set(game.shownWidth, game.shownHeight);
+            depthIsFloat.set(game.shownDepthIsFloat ? 1 : 0);
             shader.setSampler("ColourSampler", game.shownColour);
             shader.setSampler("DepthSampler", game.shownDepth);
             shader.apply();
@@ -330,10 +333,14 @@ public final class GameViewRenderer {
         private final SharedPictures share;
         private @Nullable EditorTexture colour;
         private @Nullable EditorTexture depth;
-        /** The VIEW the shown picture answers, or -1 before the first, its textures and its size, which may fill only part of them. */
+        /**
+         * The VIEW the shown picture answers, or -1 before the first, its textures, whether its depth holds floats, as a shared one
+         * does, or the view link's packed bytes, and its size, which may fill only part of them.
+         */
         private int shownView = -1;
         private int shownColour;
         private int shownDepth;
+        private boolean shownDepthIsFloat;
         private int shownWidth;
         private int shownHeight;
         private long picturesShown;
@@ -473,7 +480,7 @@ public final class GameViewRenderer {
                 colour.upload(picture, head.width(), head.height());
                 depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
                 share.show(view, null);
-                show(head.view(), colour.getId(), depth.getId(), head.width(), head.height());
+                show(head.view(), colour.getId(), depth.getId(), false, head.width(), head.height());
             });
             ViewShared shared = share.take(view);
             if (share.takeShownFreed()) {
@@ -489,15 +496,16 @@ public final class GameViewRenderer {
                 return;
             }
             share.show(view, shared);
-            show(shared.view(), share.colourTexture(shared.slot()), share.depthTexture(shared.slot()), shared.width(), shared.height());
+            show(shared.view(), share.colourTexture(shared.slot()), share.depthTexture(shared.slot()), true, shared.width(), shared.height());
         }
 
-        private void show(int view, int colourTexture, int depthTexture, int width, int height) {
+        private void show(int view, int colourTexture, int depthTexture, boolean depthIsFloat, int width, int height) {
             shownPose.copy(sent[Math.floorMod(view, SENT_POSES)]);
             delayNanos += System.nanoTime() - sentNanos[Math.floorMod(view, SENT_POSES)];
             shownView = view;
             shownColour = colourTexture;
             shownDepth = depthTexture;
+            shownDepthIsFloat = depthIsFloat;
             shownWidth = width;
             shownHeight = height;
             picturesShown++;

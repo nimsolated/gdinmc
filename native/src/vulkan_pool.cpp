@@ -125,7 +125,6 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.pNext = &external;
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R8G8B8A8_UNORM;
     info.extent = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
     info.mipLevels = 1;
     info.arrayLayers = 1;
@@ -135,9 +134,15 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
+    // A slot's colour, then its depth, which keeps each pixel's distance as a float.
+    constexpr VkFormat FORMATS[] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_SFLOAT};
+    constexpr RenderingDevice::DataFormat DATA_FORMATS[] = {RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice::DATA_FORMAT_R32_SFLOAT};
+
     pool->m_images.resize(static_cast<std::size_t>(2 * slots));
     const Functions &vk = pool->m_vk;
-    for (Image &image : pool->m_images) {
+    for (std::size_t index = 0; index < pool->m_images.size(); ++index) {
+        Image &image = pool->m_images[index];
+        info.format = FORMATS[index % 2];
         VkResult result = vk.m_createImage(pool->m_vk_device, &info, nullptr, &image.m_image);
         if (result != VK_SUCCESS) {
             failure = vkFailure("vkCreateImage", result);
@@ -177,6 +182,11 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
             failure = vkFailure("vkBindImageMemory", result);
             return nullptr;
         }
+        // SHARE_POOL carries one size for every image.
+        if (pool->m_memory_bytes != 0 && pool->m_memory_bytes != static_cast<std::int64_t>(requirements.size)) {
+            failure = "The game's GPU sizes a depth image unlike a colour image";
+            return nullptr;
+        }
         pool->m_memory_bytes = static_cast<std::int64_t>(requirements.size);
         VkMemoryGetFdInfoKHR exporting{};
         exporting.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
@@ -189,7 +199,7 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
             return nullptr;
         }
         image.m_fd = UniqueFd(fd);
-        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM,
+        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, DATA_FORMATS[index % 2],
                 RenderingDevice::TEXTURE_SAMPLES_1, RenderingDevice::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT,
                 std::bit_cast<std::uint64_t>(image.m_image), static_cast<std::uint64_t>(width), static_cast<std::uint64_t>(height), 1, 1, 1);
         if (!image.m_texture.is_valid()) {
