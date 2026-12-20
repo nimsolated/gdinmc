@@ -318,6 +318,21 @@ static func get_thunder() -> float:
 	return _world.thunder if _world != null else 0.0
 
 
+## [P] Minecraft's light where its camera is, from 0 for none to 1 for full light: the brighter of the block light and the
+## sky light there, the sky light dimmed by night and weather, on the curve Minecraft lights blocks with. 1 outside Minecraft.
+static func get_brightness() -> float:
+	return _world.brightness if _world != null else 1.0
+
+
+## [P] Lights [param environment] with Minecraft's light: its ambient light energy becomes the energy it has now times
+## [method get_brightness], and follows it, until this is called with [param on] false or the game leaves Minecraft, which
+## gives the energy back. The light is Minecraft's at its camera, not at each object. GDinMC's own Environment, which lights a
+## world that has none, follows by itself. Does nothing outside Minecraft.
+static func light_environment(environment: Environment, on: bool = true) -> void:
+	if _world != null and environment != null:
+		_world.light_environment(environment, on)
+
+
 ## The Owner's dimension, such as [code]&"minecraft:overworld"[/code], [code]&"minecraft:the_nether"[/code] or
 ## [code]&"minecraft:the_end"[/code].
 static func get_dimension() -> StringName:

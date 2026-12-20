@@ -71,7 +71,8 @@ import org.slf4j.Logger;
  * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). Last it waits until the
  * server's chunk count holds still, since a chunk the server still makes at the stop keeps it from saving. With every other sound
  * source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both games, then back to 0, where
- * it must rise (#157). F8 in Focus stops both
+ * it must rise (#157). At noon the sample's Dimmed marker must be down in both games, as their lit Environment has its whole
+ * energy, and at midnight it must rise, as Minecraft's light at the camera falls under half (#156). F8 in Focus stops both
  * games and leaves no body or picture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
  * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
  * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
@@ -141,11 +142,18 @@ public final class ScreenshotDirector {
     /** The sample's Quiet marker, which rises by 1 from QUIET_REST_Y while the game plays at -60 dB or lower. */
     private static final float QUIET_SCALE = 0.63f;
     private static final double QUIET_REST_Y = -20;
+    /** The sample's Dimmed marker, which rises by 1 from the probe's height while Minecraft's light at the camera is under half. */
+    private static final float DIMMED_SCALE = 0.64f;
+    /** The height of the sample's MinecraftProbe, where its markers stand before they rise. */
+    private static final double PROBE_Y = 2;
+    private static final long NOON = 6000;
+    /** The sample's probe sets midnight at the start of the run. */
+    private static final long MIDNIGHT = 18000;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
         COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
-        TURNING_THE_VOLUME_UP, TURNING_THE_VOLUME_DOWN,
+        TURNING_THE_VOLUME_UP, TURNING_THE_VOLUME_DOWN, TURNING_TO_NOON, TURNING_TO_MIDNIGHT,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -362,6 +370,22 @@ public final class ScreenshotDirector {
                 if (waitUntil(quiet(0) == Boolean.TRUE && quiet(1) == Boolean.TRUE, "both games to fall quiet at Minecraft's master volume 0, their Quiet markers"
                         + " at %s and %s".formatted(quietHeight(0), quietHeight(1)))) {
                     LOGGER.info("[screenshots] At Minecraft's master volume 0 both games fall quiet");
+                    setDayTime(minecraft, NOON);
+                    enter(Phase.TURNING_TO_NOON);
+                }
+            }
+            case TURNING_TO_NOON -> {
+                if (waitUntil(dimmed(0) == Boolean.FALSE && dimmed(1) == Boolean.FALSE, "both games' lit Environment at full"
+                        + " light at noon, their Dimmed markers at %s and %s".formatted(dimmedHeight(0), dimmedHeight(1)))) {
+                    LOGGER.info("[screenshots] At noon both games light their Environment fully");
+                    setDayTime(minecraft, MIDNIGHT);
+                    enter(Phase.TURNING_TO_MIDNIGHT);
+                }
+            }
+            case TURNING_TO_MIDNIGHT -> {
+                if (waitUntil(dimmed(0) == Boolean.TRUE && dimmed(1) == Boolean.TRUE, "both games' lit Environment dimmed at"
+                        + " midnight, their Dimmed markers at %s and %s".formatted(dimmedHeight(0), dimmedHeight(1)))) {
+                    LOGGER.info("[screenshots] At midnight both games dim their Environment");
                     enter(Phase.FOCUS_TO_STOP);
                 }
             }
@@ -450,6 +474,23 @@ public final class ScreenshotDirector {
     private static String quietHeight(int slot) {
         double[] place = markerPlace(slot, QUIET_SCALE);
         return place == null ? "none" : String.format(Locale.ROOT, "%.2f", place[1] - QUIET_REST_Y);
+    }
+
+    /** Whether the sample's Dimmed marker in the game in {@code slot} has risen, as Minecraft's light is under half, or null without it. */
+    private static Boolean dimmed(int slot) {
+        double[] place = markerPlace(slot, DIMMED_SCALE);
+        return place == null ? null : place[1] - PROBE_Y > 0.5;
+    }
+
+    private static String dimmedHeight(int slot) {
+        double[] place = markerPlace(slot, DIMMED_SCALE);
+        return place == null ? "none" : String.format(Locale.ROOT, "%.2f", place[1] - PROBE_Y);
+    }
+
+    /** Sets the time of day on the integrated server, which tells the client within a second. */
+    private static void setDayTime(Minecraft minecraft, long time) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        server.execute(() -> server.overworld().setDayTime(time));
     }
 
     /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */

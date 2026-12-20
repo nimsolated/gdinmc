@@ -114,6 +114,9 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 @onready var _valued: Node3D = $Valued
 ## Rises by 1 once the game turned the server's keepInventory on through a path and read it back.
 @onready var _server_valued: Node3D = $ServerValue
+## Rises by 1 while the Environment the probe lights with Minecraft's light has under half its energy, as at night in the open.
+@onready var _dimmed: Node3D = $Dimmed
+var _lit_environment := Environment.new()
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -144,12 +147,14 @@ func _ready() -> void:
 	_read_points()
 	_in_the_run = Minecraft.get_day() == 0 and Minecraft.get_time_of_day() in [RUN_NOON, MIDNIGHT]
 	_set_midnight()
+	Minecraft.light_environment(_lit_environment)
 
 
 func _process(_delta: float) -> void:
 	_rise(_in_minecraft, 1.0 if Minecraft.is_in_minecraft() else 0.0)
 	_rise(_time, Minecraft.get_time_of_day() / 6000.0)
 	_rise(_rain, Minecraft.get_rain())
+	_rise(_dimmed, 1.0 if _lit_environment.ambient_light_energy < 0.5 else 0.0)
 	var owner := Minecraft.get_owner()
 	if owner != null:
 		_place(_owner, owner.position + ABOVE)

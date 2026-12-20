@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 10;
+    public static final int GAME_PROTOCOL_VERSION = 11;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -137,7 +137,7 @@ public final class GameMessages {
     private static final int QUERY_BYTES = 4 + 1 + 3 * Float.BYTES;
     private static final int SAVED_DATA_QUERY_BYTES = 4 + 1 + 4;
     private static final int[] NO_VALUES = {};
-    private static final int WORLD_BYTES = 4 + 1 + 4 + 4 + 4 + 4 + 4 + 4;
+    private static final int WORLD_BYTES = 4 + 1 + 4 + 4 + 4 + 4 + 4 + 4 + 4;
     private static final int PLACEMENT_BYTES = 3 * 4 + 3 * Float.BYTES + 1;
 
     /**
@@ -433,13 +433,13 @@ public final class GameMessages {
     }
 
     /**
-     * A WORLD message, written into {@code reuse} when it is big enough. The dimension is a string index, and the volume is
-     * Minecraft's master volume, from 0 to 1.
+     * A WORLD message, written into {@code reuse} when it is big enough. The dimension is a string index, the volume is
+     * Minecraft's master volume and the brightness its light at the camera, both from 0 to 1.
      */
     public static ByteBuffer encodeWorld(ByteBuffer reuse, int tick, int flags, int timeOfDay, int day, float rain, float thunder,
-            int dimension, float volume) {
+            int dimension, float volume, float brightness) {
         return message(reuse, WORLD, WORLD_BYTES).putInt(tick).put((byte) flags).putInt(timeOfDay).putInt(day).putFloat(rain)
-                .putFloat(thunder).putInt(dimension).putFloat(volume).flip();
+                .putFloat(thunder).putInt(dimension).putFloat(volume).putFloat(brightness).flip();
     }
 
     /**

@@ -23,6 +23,8 @@ var day := 0
 var rain := 0.0
 var thunder := 0.0
 var dimension := &""
+## Minecraft's light at its camera, from 0 to 1. Full light until the first WORLD, as outside Minecraft.
+var brightness := 1.0
 ## The last WORLD's tick, Minecraft's game time.
 var tick := 0
 ## The last WORLD's flags, none yet.
@@ -61,6 +63,8 @@ var _action_count := 0
 var _entities: Array[MinecraftEntity] = []
 var _players: Array[MinecraftPlayer] = []
 var _lists_stale := true
+## The Environments that follow the brightness, each with the ambient light energy it had before.
+var _lit_environments: Dictionary[Environment, float] = {}
 ## The signals of the messages that came since the last process frame, each a Signal and its argument, if any. They
 ## are emitted on the frame, so the first tick's reach the scene's scripts once each _ready has connected them, and a
 ## handler meets every entity of its tick.
@@ -105,6 +109,7 @@ func take(message: Dictionary) -> void:
 			rain = message[&"rain"]
 			thunder = message[&"thunder"]
 			dimension = _text(message[&"dimension"])
+			_set_brightness(message[&"brightness"])
 		GameProtocol.MessageType.ENTITIES:
 			_take_entities(message[&"bytes"])
 		GameProtocol.MessageType.ANSWER:
@@ -232,9 +237,23 @@ func _send_actions() -> void:
 	_action_count = 0
 
 
+## Makes [param environment]'s ambient light follow [member brightness] while [param on]: its ambient light energy becomes the
+## energy it has now times the brightness. With [param on] false, or at [method end], it gets that energy back.
+func light_environment(environment: Environment, on: bool) -> void:
+	if on and not _lit_environments.has(environment):
+		_lit_environments[environment] = environment.ambient_light_energy
+		environment.ambient_light_energy *= brightness
+	elif not on and _lit_environments.has(environment):
+		environment.ambient_light_energy = _lit_environments[environment]
+		_lit_environments.erase(environment)
+
+
 ## Ends every query and command still waiting with null and every change with false, as when the link ends or the game
-## stops, and drops the signals not yet emitted and the changes not yet sent.
+## stops, and drops the signals not yet emitted and the changes not yet sent. The lit Environments get their energy back.
 func end() -> void:
+	for environment: Environment in _lit_environments:
+		environment.ambient_light_energy = _lit_environments[environment]
+	_lit_environments.clear()
 	_events.clear()
 	_actions = null
 	_action_count = 0
@@ -247,6 +266,14 @@ func end() -> void:
 		waiter.answered.emit(null)
 	for waiter: _Waiter in acting:
 		waiter.answered.emit(false if waiter.kind == _Waiter.Kind.CHANGE else null)
+
+
+func _set_brightness(value: float) -> void:
+	if value == brightness:
+		return
+	brightness = value
+	for environment: Environment in _lit_environments:
+		environment.ambient_light_energy = _lit_environments[environment] * brightness
 
 
 ## Reads an ENTITIES message in place. The game's decoder checked its lengths.

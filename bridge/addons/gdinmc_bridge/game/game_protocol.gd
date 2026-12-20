@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 10
+const GAME_PROTOCOL_VERSION := 11
 const HEADER_BYTES := 5
 
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
@@ -25,7 +25,7 @@ const SAVED_DATA_QUERY_MESSAGE_BYTES := HEADER_BYTES + 4 + 1 + 4
 ## The deepest value tree, counting the root and every array and dictionary in it as a level, as the mod's ValueTree.
 const MAX_TREE_DEPTH := 64
 ## Every WORLD has this size.
-const WORLD_MESSAGE_BYTES := HEADER_BYTES + 29
+const WORLD_MESSAGE_BYTES := HEADER_BYTES + 33
 ## Every PLACEMENT has this size: the block corner the cells count from as i32, that corner in the game's space as
 ## f32, and the quarter turns.
 const PLACEMENT_MESSAGE_BYTES := HEADER_BYTES + 3 * 4 + 3 * 4 + 1
@@ -619,8 +619,9 @@ static func _entity_payload(id: int, after: int) -> PackedByteArray:
 ## link gives. BLOCK_SHAPES has [code]&"shapes"[/code], its box
 ## lists by shape id; BLOCK_CELLS has [code]&"cells"[/code], 4 ints per cell; OWNER has [code]&"present"[/code],
 ## [code]&"box"[/code] and [code]&"lead"[/code], where its body goes. STRINGS has [code]&"first"[/code], the index of
-## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index, and
-## [code]&"volume"[/code], Minecraft's master volume from 0 to 1. PLACEMENT has
+## the first of its [code]&"texts"[/code]. WORLD has the world's values, the dimension as a string index,
+## [code]&"volume"[/code], Minecraft's master volume, and [code]&"brightness"[/code], its light at the camera, both from 0
+## to 1. PLACEMENT has
 ## [code]&"corner"[/code], the block corner the cells count from in Minecraft's coordinates, [code]&"cell_origin"[/code],
 ## where that corner sits in the game's space, and [code]&"turns"[/code], the Owner's facing. ENTITIES has
 ## [code]&"bytes"[/code], the whole message, checked here and read in place by the Minecraft world. ANSWER has
@@ -666,6 +667,7 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				&"thunder": message.decode_float(22),
 				&"dimension": message.decode_u32(26),
 				&"volume": message.decode_float(30),
+				&"brightness": message.decode_float(34),
 			}
 		MessageType.PLACEMENT:
 			if message.size() != PLACEMENT_MESSAGE_BYTES:

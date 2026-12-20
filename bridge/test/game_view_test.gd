@@ -83,7 +83,7 @@ func test_a_world_with_no_environment_gets_plain_godot_s_light() -> void:
 			&"transform": Transform3D.IDENTITY, &"window": Rect2(-0.5, -0.5, 1, 1), &"near": 0.05, &"far": 256.0}
 	view._on_message(message)
 	view._on_process_frame()
-	assert_object(view._picture_camera.environment).is_same(view._plain_environment)
+	assert_object(view._picture_camera.environment).is_same(view.plain_environment)
 
 	world.environment = Environment.new()
 	view._on_message(message)

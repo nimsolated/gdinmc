@@ -234,6 +234,34 @@ func test_can_run_commands_follows_world_s_flag() -> void:
 	assert_bool(Minecraft.can_run_commands()).is_true()
 
 
+func test_a_lit_environment_follows_minecraft_s_light_and_gets_its_energy_back() -> void:
+	assert_float(Minecraft.get_brightness()).is_equal(1.0)
+	var environment := Environment.new()
+	environment.ambient_light_energy = 2.0
+	Minecraft.light_environment(environment)
+	assert_float(environment.ambient_light_energy).is_equal(2.0)
+	var world := GameProtocol.decode(_examples["world"])
+	_world.take(world)
+	assert_float(Minecraft.get_brightness()).is_equal(0.5)
+	assert_float(environment.ambient_light_energy).is_equal(1.0)
+	# Lit twice, it still has the energy it had before the first.
+	Minecraft.light_environment(environment)
+	world[&"brightness"] = 0.25
+	_world.take(world)
+	assert_float(environment.ambient_light_energy).is_equal(0.5)
+	Minecraft.light_environment(environment, false)
+	assert_float(environment.ambient_light_energy).is_equal(2.0)
+	world[&"brightness"] = 1.0
+	_world.take(world)
+	assert_float(environment.ambient_light_energy).is_equal(2.0)
+
+	Minecraft.light_environment(environment)
+	world[&"brightness"] = 0.1
+	_world.take(world)
+	_world.end()
+	assert_float(environment.ambient_light_energy).is_equal(2.0)
+
+
 func test_can_write_follows_world_s_flag() -> void:
 	var world := GameProtocol.decode(_examples["world"])
 	world[&"flags"] = GameProtocol.WorldFlag.SERVER_VALUES

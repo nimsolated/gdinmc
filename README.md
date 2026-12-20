@@ -236,6 +236,13 @@ In Minecraft, the world's values come every tick: `get_time_of_day()` in ticks f
 starts for the first of them, so every `_ready` in your scene reads Minecraft's values. The game starts about a tenth of a second
 later for it.
 
+`get_brightness()` is Minecraft's light where its camera is, from 0 to 1: the brighter of the block light and the sky light there,
+the sky light dimmed by night and weather, on the curve Minecraft lights blocks with. `light_environment(environment)` makes an
+Environment's ambient light follow it: the energy the Environment has then, times `get_brightness()`, until
+`light_environment(environment, false)` or the end of the game gives the energy back. GDinMC's own Environment, which lights a
+world that has none of its own, follows by itself on Forward+ and Mobile. On Compatibility it has no ambient light to dim. The
+light is Minecraft's at the camera, so every object takes the light of the camera's block, even one in a dark corner away from it.
+
 `get_block(point)`, `get_biome(point)` and `get_light(point)` ask Minecraft about a point in the game's space, and the answer
 comes a tick later, so call them with `await`:
 
@@ -484,7 +491,8 @@ handles' properties, the keys that `get_block` and `get_light` give, the limits 
 `set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `run_command`, `can_run_commands`, `get_value`,
 `set_value`, `can_use_values`, `ValueSide`, `write_failed` and its reasons, the limits of changes, commands and paths, the server
 configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`,
-`serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, and the client config `allowGameWrites`.
+`serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, the client config `allowGameWrites`,
+`get_brightness` and `light_environment`.
 
 ## Watching
 
@@ -605,7 +613,8 @@ come to rest on the floor in both games. `DropBall` starts 5 blocks over the flo
 Then `G` brings Focus back, which does not pause the games. The run moves you 600 blocks east and waits until game 0 holds no
 block, as its chunks unload, then moves you back and waits until its blocks come again with the chunks. With every other
 sound source at 0, so nothing is heard, Minecraft's master volume goes to 1, where the sample's `Quiet` marker must stay down in
-both games, then back to 0, where it must rise. `F8`
+both games, then back to 0, where it must rise. At noon the sample's `Dimmed` marker must be down in both games, as the
+Environment the probe lit has its whole energy, and at midnight, as the sample's probe set it at the start, the marker must rise. `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

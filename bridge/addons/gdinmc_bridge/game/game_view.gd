@@ -44,7 +44,8 @@ var _depth_material := ShaderMaterial.new()
 ## The picture's Environment when neither the game's camera nor its world has one. Plain Godot lights such a world with the
 ## project's clear colour on Forward+ and Mobile, and with no ambient light on Compatibility. The picture's clear colour is
 ## see-through, and Compatibility would light it as the depth viewport drew last, so the picture asks for the plain light.
-var _plain_environment := Environment.new()
+## Its ambient light follows Minecraft's, where it has some.
+var plain_environment := Environment.new()
 ## The newest VIEW not drawn yet, or empty. An older one waiting is dropped, as Minecraft only needs the newest.
 var _next_view: Dictionary = {}
 ## The VIEW drawn in this frame, read once the frame is drawn, or -1.
@@ -103,11 +104,11 @@ func _ready() -> void:
 	_picture.use_hdr_2d = RenderingServer.get_current_rendering_method() == "mobile"
 	_picture.audio_listener_enable_3d = true
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		_plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
-		_plain_environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+		plain_environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	else:
-		_plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		_plain_environment.ambient_light_color = ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color")
+		plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		plain_environment.ambient_light_color = ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color")
 	_picture_camera.cull_mask &= ~DEPTH_LAYER
 	_depth.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
 	_depth.positional_shadow_atlas_size = 0
@@ -234,7 +235,7 @@ func _on_process_frame() -> void:
 		_picture_camera.compositor = game_camera.compositor
 	var world := _picture.find_world_3d()
 	_picture_camera.environment = environment if environment or world.environment or world.fallback_environment \
-			else _plain_environment
+			else plain_environment
 	_depth_material.set_shader_parameter(&"near_plane", near)
 	_depth_material.set_shader_parameter(&"far_plane", far)
 	_picture.render_target_update_mode = SubViewport.UPDATE_ONCE
