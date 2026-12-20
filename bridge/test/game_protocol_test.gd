@@ -137,6 +137,7 @@ func test_world_matches_the_example() -> void:
 		&"thunder": 0.25,
 		&"dimension": 4,
 		&"volume": 0.75,
+		&"brightness": 0.5,
 	})
 
 

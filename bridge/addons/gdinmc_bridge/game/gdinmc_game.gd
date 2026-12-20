@@ -81,6 +81,7 @@ func _on_message(message: Dictionary) -> void:
 				get_tree().physics_frame.connect(world.step_physics)
 				var view := GameView.new()
 				add_child(view)
+				world.light_environment(view.plain_environment, true)
 				var error := view.start(OS.get_environment("GDINMC_GAME_PORT").to_int(), OS.get_environment("GDINMC_TOKEN"),
 						message[&"game"])
 				if error != OK:

@@ -10,6 +10,7 @@ import io.github.nimsolated.gdinmc.game.StringTable;
 import java.nio.ByteBuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.dimension.DimensionType;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -80,10 +82,12 @@ final class GameWorld implements Queries.Reader {
             game.send(answers.flip());
         }
         long dayTime = level.getDayTime();
+        Minecraft minecraft = Minecraft.getInstance();
         int flags = (ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0) | ServerWrites.flags();
         worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, (int) Math.floorMod(dayTime, TICKS_PER_DAY),
                 (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1), level.getThunderLevel(1), dimension,
-                Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER));
+                minecraft.options.getSoundSourceVolume(SoundSource.MASTER),
+                brightness(level, minecraft.gameRenderer.getMainCamera().getBlockPosition()));
         game.send(worldMessage);
     }
 
@@ -124,6 +128,17 @@ final class GameWorld implements Queries.Reader {
     @Override
     public boolean savedData(int request, int entity) {
         return ServerValues.askSavedData(game, request, entity);
+    }
+
+    /**
+     * Minecraft's light in the block {@code at}, from 0 to 1: the brighter of its block light and its sky light, which night and
+     * weather dim, each on the curve Minecraft's lightmap gives a light level.
+     */
+    private static float brightness(ClientLevel level, BlockPos at) {
+        DimensionType type = level.dimensionType();
+        float block = LightTexture.getBrightness(type, level.getBrightness(LightLayer.BLOCK, at));
+        float sky = LightTexture.getBrightness(type, level.getBrightness(LightLayer.SKY, at)) * level.getSkyDarken(1);
+        return Math.max(block, sky);
     }
 
     private static String keyText(ResourceKey<?> key) {

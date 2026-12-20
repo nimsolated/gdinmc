@@ -80,6 +80,10 @@ func _read_everything() -> void:
 	assert_float(Minecraft.get_rain()).is_zero()
 	assert_float(Minecraft.get_thunder()).is_zero()
 	assert_str(Minecraft.get_dimension()).is_empty()
+	assert_float(Minecraft.get_brightness()).is_equal(1.0)
+	var environment := Environment.new()
+	Minecraft.light_environment(environment)
+	assert_float(environment.ambient_light_energy).is_equal(1.0)
 	Minecraft.need_blocks_along(Vector3.ZERO, Vector3.ONE)
 
 
