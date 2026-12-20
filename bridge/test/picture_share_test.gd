@@ -11,24 +11,23 @@ var _d3d12 := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"a
 
 
 func test_a_game_on_minecraft_s_gpu_with_a_kind_minecraft_imports_can_share() -> void:
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, _d3d12, "forward_plus")).is_empty()
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, _d3d12)).is_empty()
 
 
 func test_another_gpu_another_kind_or_the_library_s_own_reason_stops_the_share() -> void:
 	var other_gpu := {&"backend": "D3D12", &"kind": BridgeProtocol.ShareKind.D3D12, &"adapter": PackedByteArray([1, 0, 0, 0, 0, 0, 0, 0])}
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, other_gpu, "forward_plus")).is_equal(
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, other_gpu)).is_equal(
 			"Minecraft and the game draw on different GPUs")
 	var vulkan := {&"backend": "Vulkan", &"kind": BridgeProtocol.ShareKind.OPAQUE_FD, &"adapter": _d3d12_offer[&"adapter"]}
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, vulkan, "forward_plus")).is_equal("Minecraft's GL cannot import Vulkan images")
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, {&"reason": "no RenderingDevice"}, "forward_plus")).is_equal(
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, vulkan)).is_equal("Minecraft's GL cannot import Vulkan images")
+	assert_str(PictureShare.reason_not_shared(_d3d12_offer, {&"reason": "no RenderingDevice"})).is_equal(
 			"no RenderingDevice")
 
 
-func test_mobile_s_half_floats_and_a_window_with_no_size_stop_the_share() -> void:
-	assert_str(PictureShare.reason_not_shared(_d3d12_offer, _d3d12, "mobile")).contains("half floats")
+func test_a_window_with_no_size_stops_the_share() -> void:
 	var minimized := _d3d12_offer.duplicate()
 	minimized[&"size"] = Vector2i.ZERO
-	assert_str(PictureShare.reason_not_shared(minimized, _d3d12, "forward_plus")).is_equal("Minecraft's window has no size")
+	assert_str(PictureShare.reason_not_shared(minimized, _d3d12)).is_equal("Minecraft's window has no size")
 
 
 func test_a_result_or_a_slot_of_a_pool_a_newer_offer_replaced_changes_nothing() -> void:

@@ -1,7 +1,7 @@
 extends CompositorEffect
 
 ## [P] Packs each pixel's distance along the view, as world_depth.gdshader does, from the depth the picture was drawn with, so on
-## Forward+ no second camera draws the scene again for it. It runs after the transparent surfaces, and the picture camera's
+## Forward+ and Mobile no second camera draws the scene again for it. It runs after the transparent surfaces, and the picture camera's
 ## Compositor lists it after the game's own effects, so an effect that changes the depth is in it. It writes into the texture
 ## [method aim] gives, which the game's view makes at the picture's size.
 
@@ -29,7 +29,7 @@ void main() {
 	}
 	// The depth is drawn smaller than the picture when the project scales its 3D.
 	float raw = textureLod(scene_depth, (vec2(pixel) + 0.5) / params.picture_size, 0.0).r;
-	// Forward+ keeps the depth reversed: 1 at the near plane and 0 at the far one.
+	// Godot keeps the depth reversed: 1 at the near plane and 0 at the far one.
 	float distance_along_view = params.near_plane * params.far_plane
 			/ (params.near_plane + raw * (params.far_plane - params.near_plane));
 	float t = clamp(log(max(distance_along_view, params.near_plane) / params.near_plane)
@@ -60,7 +60,7 @@ var _push_constant := PackedByteArray()
 
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
-	# With MSAA, Forward+ resolves the depth the pass reads only when an effect asks.
+	# With MSAA, the renderer resolves the depth the pass reads only when an effect asks.
 	access_resolved_depth = true
 	_depth_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 	_depth_uniform.binding = 0
