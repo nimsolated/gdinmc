@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.watch.PictureTiles.Tile;
@@ -427,6 +428,24 @@ class WatchRulesTest {
         players.put(VIEWER, new Spot("overworld", 8, 64, 0, true, "Viewer", null));
         tick();
         assertEquals(List.of("show viewer owner 30.0"), panels());
+    }
+
+    @Test
+    void theSameLimitsStayWhileTheConfigsNumbersRepeat() {
+        rules.limits(16.0, 320, 180, 16 * 1024, 1);
+        rules.state(OWNER, STATE);
+        tick();
+        WatchLimits first = creditLimits;
+        assertEquals(new WatchLimits(16.0, new PictureSize(320, 180), 16 * 1024, 1), first);
+        assertTrue(rules.tiles(OWNER, new PictureSize(320, 180), all(1)));
+        creditLimits = null;
+        rules.limits(16.0, 320, 180, 16 * 1024, 1);
+        tick();
+        assertSame(first, creditLimits);
+        assertTrue(rules.tiles(OWNER, new PictureSize(320, 180), all(1)));
+        rules.limits(16.0, 160, 90, 16 * 1024, 1);
+        tick();
+        assertEquals(new PictureSize(160, 90), creditLimits.maxSize());
     }
 
     @Test

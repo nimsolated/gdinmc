@@ -114,10 +114,34 @@ public final class WatchRules {
     private final Map<UUID, Integer> viewersSent = new HashMap<>();
     private long tick;
     private WatchLimits limits = WatchLimits.DEFAULT;
+    /** The numbers the last limits were built from, NaN when they came whole. */
+    private double limitsRange = Double.NaN;
+    private int limitsWidth;
+    private int limitsHeight;
+    private int limitsMaxBytes;
+    private int limitsTicks;
 
     /** The server's limits, which may change between ticks when the server's config is reloaded. */
     public void limits(WatchLimits limits) {
         this.limits = limits.clamped();
+        limitsRange = Double.NaN;
+    }
+
+    /**
+     * {@link #limits(WatchLimits)} from the config's numbers, which the relay reads every tick: the limits are built again only when one
+     * of them changed, so a tick with the same numbers allocates nothing.
+     */
+    public void limits(double range, int width, int height, int maxBytes, int ticksBetweenPictures) {
+        if (range == limitsRange && width == limitsWidth && height == limitsHeight && maxBytes == limitsMaxBytes
+                && ticksBetweenPictures == limitsTicks) {
+            return;
+        }
+        limits(new WatchLimits(range, new PictureSize(width, height), maxBytes, ticksBetweenPictures));
+        limitsRange = range;
+        limitsWidth = width;
+        limitsHeight = height;
+        limitsMaxBytes = maxBytes;
+        limitsTicks = ticksBetweenPictures;
     }
 
     /** An Owner's monitor state, or null when it is not watched: Watching is off, or the monitor is hidden. */

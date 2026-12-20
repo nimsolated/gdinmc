@@ -3,12 +3,17 @@ extends RefCounted
 ## Sends the editor's picture only when the mod has asked for one with a credit, so
 ## the editor does no extra work while the Editor Monitor is out of view. An idle editor
 ## draws nothing new, so it sends nothing either. The mod may ask for half-size
-## pictures, which the GPU shrinks before they are read.
+## pictures, which the GPU shrinks before they are read. A game's 2D sends only the rect
+## that [member region] gives, and says so when it did not change.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
 ## A read that never came back must not keep an idle editor drawing.
 const MAX_FLUSHES := 8
+
+## For a game's 2D: gives the rect of the viewport that may hold some, and makes each picture a CANVAS_FRAME of only that rect.
+## Empty for the editor, which sends its whole picture as a FRAME.
+var region := Callable()
 
 var _viewport: Viewport
 var _connection: BridgeConnection
@@ -38,6 +43,16 @@ var _behind := false
 var _catching_up := false
 ## The editor drew a frame since the last flush_reads().
 var _drew := false
+## The window size, rect and pixels of the last CANVAS_FRAME that had some, to tell an unchanged 2D. The mod keeps that
+## frame's window size for an unchanged one, so a resize sends the pixels again.
+var _last_window_size := Vector2i.ZERO
+var _last_rect := Rect2i()
+var _last_pixels := PackedByteArray()
+var _device_texture_format := 0
+## RenderingDevice only: the texture the GPU copies the region into, as a read takes only a whole texture.
+var _region_texture := RID()
+var _region_texture_size := Vector2i.ZERO
+var _region_texture_format := 0
 
 
 func _init(viewport: Viewport, connection: BridgeConnection) -> void:
@@ -56,6 +71,9 @@ func stop() -> void:
 	if is_instance_valid(_small_picture):
 		_small_picture.queue_free()
 	_small_picture = null
+	if _region_texture.is_valid():
+		_device.free_rid(_region_texture)
+	_region_texture = RID()
 
 
 ## 2 for half-size pictures, anything else for full size.
@@ -134,11 +152,13 @@ func _capture() -> void:
 		# The blocking read waits for the GPU to finish, about 39 ms at 1080p on Forward+. This one
 		# arrives a few frames later and costs the editor's frame nothing.
 		var size := _device_texture_size
+		var rect := _rect_in(size)
+		var texture := _device_texture if rect.size == size else _copy_region(rect)
 		_pending_reads += 1
-		_device.texture_get_data_async(_device_texture, 0, func(pixels: PackedByteArray) -> void:
+		_device.texture_get_data_async(texture, 0, func(pixels: PackedByteArray) -> void:
 			_pending_reads -= 1
 			_flushes = 0
-			_send(size, pixels))
+			_send(size, rect, pixels))
 		return
 	var image := source.get_texture().get_image()
 	if image == null:
@@ -146,9 +166,42 @@ func _capture() -> void:
 	if not _logged_format:
 		_logged_format = true
 		print_verbose("GDinMC Bridge: the viewport's picture is %s in format %d" % [image.get_size(), image.get_format()])
+	var window_size := image.get_size()
+	var rect := _rect_in(window_size)
+	if rect.size != window_size:
+		image = image.get_region(rect)
 	if image.get_format() != Image.FORMAT_RGBA8:
 		image.convert(Image.FORMAT_RGBA8)
-	_send(image.get_size(), image.get_data())
+	_send(window_size, rect, image.get_data())
+
+
+## The rect to send of a picture of [param size]: [member region]'s, inside the picture and one pixel at least, or all of it.
+func _rect_in(size: Vector2i) -> Rect2i:
+	var whole := Rect2i(Vector2i.ZERO, size)
+	if not region.is_valid():
+		return whole
+	var rect := (region.call() as Rect2i).intersection(whole)
+	return rect if rect.has_area() else Rect2i(0, 0, 1, 1)
+
+
+## Copies [param rect] of the viewport's texture into the region texture, made again when the rect's size changes.
+func _copy_region(rect: Rect2i) -> RID:
+	if rect.size != _region_texture_size or _device_texture_format != _region_texture_format or not _region_texture.is_valid():
+		if _region_texture.is_valid():
+			# The device frees it once the frames that use it are done, reads included.
+			_device.free_rid(_region_texture)
+		var format := RDTextureFormat.new()
+		format.format = _device_texture_format
+		format.width = rect.size.x
+		format.height = rect.size.y
+		format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT \
+				| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+		_region_texture = _device.texture_create(format, RDTextureView.new())
+		_region_texture_size = rect.size
+		_region_texture_format = _device_texture_format
+	_device.texture_copy(_device_texture, _region_texture, Vector3(rect.position.x, rect.position.y, 0), Vector3.ZERO,
+			Vector3(rect.size.x, rect.size.y, 1), 0, 0, 0, 0)
+	return _region_texture
 
 
 ## Whether the viewport's texture can be read as it is: 8-bit RGBA, as the mod expects.
@@ -158,6 +211,7 @@ func _device_texture_ready(source: Viewport) -> bool:
 		_device_texture = texture
 		var format := _device.texture_get_format(texture)
 		_device_texture_size = Vector2i(format.width, format.height)
+		_device_texture_format = format.format
 		_device_texture_is_rgba8 = format.format in [
 			RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB]
 		print_verbose("GDinMC Bridge: the viewport's texture is %s in format %d" % [_device_texture_size, format.format])
@@ -168,8 +222,16 @@ func _half_size() -> Vector2i:
 	return Vector2i(_viewport.get_texture().get_size()) / 2
 
 
-func _send(size: Vector2i, pixels: PackedByteArray) -> void:
+func _send(window_size: Vector2i, rect: Rect2i, pixels: PackedByteArray) -> void:
 	# A read that comes back after the connection ended has nowhere to go.
-	if _stopped or pixels.size() != size.x * size.y * 4:
+	if _stopped or pixels.size() != rect.size.x * rect.size.y * 4:
 		return
-	_connection.send_all([BridgeProtocol.encode_frame_header(size), pixels])
+	if not region.is_valid():
+		_connection.send_all([BridgeProtocol.encode_frame_header(window_size), pixels])
+	elif window_size == _last_window_size and rect == _last_rect and pixels == _last_pixels:
+		_connection.send(BridgeProtocol.encode_canvas_frame_header(Rect2i(), window_size))
+	else:
+		_last_window_size = window_size
+		_last_rect = rect
+		_last_pixels = pixels
+		_connection.send_all([BridgeProtocol.encode_canvas_frame_header(rect, window_size), pixels])

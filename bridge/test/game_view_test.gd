@@ -3,6 +3,7 @@ extends GdUnitTestSuite
 ## The VIEW_BOUNDS hold what the picture would draw. The window's 2D goes to Minecraft while some of it is visible. The player's
 ## keys reach the game, and the mod hears of a change of the mouse's capture once.
 
+const BridgeConnection := preload("res://addons/gdinmc_bridge/bridge_connection.gd")
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
 const FrameCapture := preload("res://addons/gdinmc_bridge/frame_capture.gd")
 const GameView := preload("res://addons/gdinmc_bridge/game/game_view.gd")
@@ -12,6 +13,7 @@ var _root_disables_3d: bool
 var _root_hears_3d: bool
 var _root_transparent: bool
 var _current_scene: Node
+var _root_size: Vector2i
 
 
 func before_test() -> void:
@@ -19,6 +21,7 @@ func before_test() -> void:
 	_root_hears_3d = get_tree().root.audio_listener_enable_3d
 	_root_transparent = get_tree().root.transparent_bg
 	_current_scene = get_tree().current_scene
+	_root_size = get_tree().root.size
 
 
 func after_test() -> void:
@@ -26,6 +29,7 @@ func after_test() -> void:
 	get_tree().root.audio_listener_enable_3d = _root_hears_3d
 	get_tree().root.transparent_bg = _root_transparent
 	get_tree().current_scene = _current_scene
+	get_tree().root.size = _root_size
 	# A failed key test must not leave R held for the suites after it.
 	if Input.is_physical_key_pressed(KEY_R):
 		Input.parse_input_event(InputInjector.key_event(_key(KEY_R, false)))
@@ -201,6 +205,84 @@ func test_a_credit_held_while_no_2d_is_visible_goes_to_the_capture_a_frame_after
 	assert_int(view._canvas_capture._credits).is_equal(1)
 	view._on_message({&"type": BridgeProtocol.MessageType.FRAME_CREDIT})
 	assert_int(view._canvas_capture._credits).is_equal(2)
+
+
+func test_the_2d_is_read_only_round_the_visible_controls() -> void:
+	# A headless root is 64x64, which would cut the rects.
+	get_tree().root.size = Vector2i(1280, 720)
+	_set_current_scene(Node3D.new())
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	assert_bool(view._canvas_rect().has_area()).is_false()
+
+	var layer: CanvasLayer = auto_free(CanvasLayer.new())
+	add_child(layer)
+	var label := Label.new()
+	label.position = Vector2(24, 24)
+	label.size = Vector2(96, 32)
+	layer.add_child(label)
+	var button := Button.new()
+	button.position = Vector2(24, 72)
+	button.size = Vector2(96, 32)
+	layer.add_child(button)
+	var margin := GameView.CANVAS_MARGIN
+	assert_that(view._canvas_rect()).is_equal(Rect2i(24 - margin, 24 - margin, 96 + 2 * margin, 80 + 2 * margin))
+	layer.offset = Vector2(100, 0)
+	assert_that(view._canvas_rect().position.x).is_equal(124 - margin)
+	button.visible = false
+	assert_that(view._canvas_rect().size.y).is_equal(32 + 2 * margin)
+
+
+func test_the_2d_is_read_whole_where_something_may_draw_anywhere() -> void:
+	get_tree().root.size = Vector2i(1280, 720)
+	_set_current_scene(Node3D.new())
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	var window := Rect2i(Vector2i.ZERO, get_tree().root.size)
+	var layer: CanvasLayer = auto_free(CanvasLayer.new())
+	add_child(layer)
+	var label := Label.new()
+	label.size = Vector2(10, 10)
+	layer.add_child(label)
+	assert_that(view._canvas_rect()).is_not_equal(window)
+
+	var sprite := Sprite2D.new()
+	layer.add_child(sprite)
+	assert_that(view._canvas_rect()).is_equal(window)
+	sprite.visible = false
+	label.material = CanvasItemMaterial.new()
+	assert_that(view._canvas_rect()).is_equal(window)
+	label.material = null
+	label.draw.connect(func() -> void: pass)
+	assert_that(view._canvas_rect()).is_equal(window)
+
+
+func test_a_2d_on_the_panel_is_read_whole() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._canvas_place = BridgeProtocol.CanvasPlace.PANEL
+	assert_that(view._canvas_rect()).is_equal(Rect2i(Vector2i.ZERO, get_tree().root.size))
+
+
+func test_the_2d_s_rect_goes_out_and_an_unchanged_one_goes_out_as_such() -> void:
+	var link := BridgeConnection.new()
+	var capture := FrameCapture.new(get_tree().root, link)
+	capture.region = func() -> Rect2i: return Rect2i(3, 4, 2, 1)
+	var pixels := "ff00008000ff00ff".hex_decode()
+	var window := Vector2i(1280, 720)
+	capture._send(window, Rect2i(3, 4, 2, 1), pixels)
+	assert_array(link._outgoing).is_equal([BridgeProtocol.encode_canvas_frame_header(Rect2i(3, 4, 2, 1), window), pixels])
+	capture._send(window, Rect2i(3, 4, 2, 1), pixels.duplicate())
+	assert_array(link._outgoing.back()).is_equal(BridgeProtocol.encode_canvas_frame_header(Rect2i(), window))
+	var other := "0000000000ff00ff".hex_decode()
+	capture._send(window, Rect2i(3, 4, 2, 1), other)
+	assert_array(link._outgoing.back()).is_equal(other)
+	capture._send(window, Rect2i(5, 4, 2, 1), other)
+	assert_array(link._outgoing.back()).is_equal(other)
+	capture._send(Vector2i(1920, 1080), Rect2i(5, 4, 2, 1), other)
+	assert_array(link._outgoing.back()).is_equal(other)
+	capture.stop()
+	link.close()
 
 
 func test_a_key_from_the_mod_reaches_the_game_s_input() -> void:

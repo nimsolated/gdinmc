@@ -9,7 +9,7 @@ import io.github.nimsolated.gdinmc.game.PictureSlots;
 import io.github.nimsolated.gdinmc.game.ActionQueue;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
-import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import io.github.nimsolated.gdinmc.protocol.Messages.SharePool;
 import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
@@ -345,19 +345,23 @@ public final class GameLink implements AutoCloseable {
         ByteBuffer headBytes = ByteBuffer.allocate(Messages.VIEW_FRAME_HEAD_BYTES);
         ByteBuffer boundsBytes = ByteBuffer.allocate(Messages.VIEW_BOUNDS_HEAD_BYTES + Messages.MAX_VIEW_BOUNDS_BOXES
                 * Messages.VIEW_BOUNDS_BOX_BYTES);
-        ByteBuffer frameSizeBytes = ByteBuffer.allocate(Messages.FRAME_SIZE_BYTES);
+        ByteBuffer canvasHeadBytes = ByteBuffer.allocate(Messages.CANVAS_FRAME_HEAD_BYTES);
         ByteBuffer oneByte = ByteBuffer.allocate(1);
         String reason;
         try {
             while (true) {
                 EditorSession.readFully(view.channel, header.clear());
                 int payloadLength = header.getInt(0) - 1;
-                if (header.get(Messages.LENGTH_BYTES) == Messages.FRAME && payloadLength >= Messages.FRAME_SIZE_BYTES) {
-                    EditorSession.readFully(view.channel, frameSizeBytes.clear());
-                    FrameSize size = Messages.decodeFrameSize(frameSizeBytes.flip(), payloadLength);
-                    ByteBuffer pixels = view.canvas.next(size.pixelBytes());
+                if (header.get(Messages.LENGTH_BYTES) == Messages.CANVAS_FRAME && payloadLength >= Messages.CANVAS_FRAME_HEAD_BYTES) {
+                    EditorSession.readFully(view.channel, canvasHeadBytes.clear());
+                    CanvasFrameHead head = Messages.decodeCanvasFrameHead(canvasHeadBytes.flip(), payloadLength);
+                    if (head.unchanged()) {
+                        view.canvas.countRepeat();
+                        continue;
+                    }
+                    ByteBuffer pixels = view.canvas.next(head.pixelBytes());
                     EditorSession.readFully(view.channel, pixels);
-                    view.canvas.publish(pixels.flip(), size);
+                    view.canvas.publish(pixels.flip(), head);
                     continue;
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.MOUSE_MODE && payloadLength == 1) {
@@ -564,8 +568,8 @@ public final class GameLink implements AutoCloseable {
         private final long process;
         private final FrameBuffers<ViewFrameHead> pictures = new FrameBuffers<>();
         private volatile @Nullable ViewBounds bounds;
-        /** The game's 2D, which it sends as FRAMEs on credit. */
-        private final FrameBuffers<FrameSize> canvas = new FrameBuffers<>();
+        /** The game's 2D, which it sends as CANVAS_FRAMEs on credit. */
+        private final FrameBuffers<CanvasFrameHead> canvas = new FrameBuffers<>();
         private volatile CanvasPlace canvasPlace = new CanvasPlace(Messages.CANVAS_NONE, 0);
         /** Whether the game captures the mouse, and its pointer's shape, as it last said; it says nothing until either changes. */
         private volatile boolean mouseCaptured;
@@ -595,7 +599,8 @@ public final class GameLink implements AutoCloseable {
             return pictures;
         }
 
-        public FrameBuffers<FrameSize> canvas() {
+        /** The game's 2D: each picture is the part of the game's window that its head names. */
+        public FrameBuffers<CanvasFrameHead> canvas() {
             return canvas;
         }
 

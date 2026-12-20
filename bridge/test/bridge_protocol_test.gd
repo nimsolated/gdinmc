@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(11)
+	assert_int(hello[&"version"]).is_equal(12)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -50,6 +50,15 @@ func test_view_bounds_match_the_example() -> void:
 	# Any kind but boxes sends none.
 	var everywhere := "04000000070200 00".replace(" ", "").hex_decode()
 	assert_array(BridgeProtocol.encode_view_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, boxes)).is_equal(everywhere)
+
+
+func test_canvas_frame_header_then_pixels_match_the_example() -> void:
+	var message := BridgeProtocol.encode_canvas_frame_header(Rect2i(3, 4, 2, 1), Vector2i(1280, 720))
+	assert_int(message.size()).is_equal(BridgeProtocol.CANVAS_FRAME_HEADER_BYTES)
+	message.append_array("ff00008000ff00ff".hex_decode())
+	assert_array(message).is_equal(_examples["canvas_frame"])
+	assert_array(BridgeProtocol.encode_canvas_frame_header(Rect2i(), Vector2i(1280, 720))).is_equal(
+			_examples["canvas_frame_unchanged"])
 
 
 func test_canvas_place_matches_the_example() -> void:

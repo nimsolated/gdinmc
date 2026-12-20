@@ -2,6 +2,7 @@ package io.github.nimsolated.gdinmc.editor;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -13,6 +14,7 @@ import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.writing.Actions;
 import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -65,6 +67,18 @@ class GameLinkTest {
                 picture.get(received);
             }));
             assertArrayEquals(colourThenDepth, received);
+
+            // The 2D's rect at (3, 4) of 2x1 in a 1280x720 window, then an answer that says it did not change.
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("210000000c0300000004000000020000000100000000050000d0020000ff00008000ff00ff")));
+            byte[] canvas = new byte[8];
+            waitFor(() -> events.game.view().canvas().takeNew((picture, head) -> {
+                assertEquals(new CanvasFrameHead(3, 4, 2, 1, 1280, 720), head);
+                picture.get(canvas);
+            }));
+            assertArrayEquals(HexFormat.of().parseHex("ff00008000ff00ff"), canvas);
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("190000000c0000000000000000000000000000000000050000d0020000")));
+            waitFor(() -> events.game.view().canvas().received() == 2);
+            assertFalse(events.game.view().canvas().takeNew((picture, head) -> fail("an unchanged 2D brings no picture")));
 
             view.write(ByteBuffer.wrap(HexFormat.of().parseHex("16000000090012006e6f2052656e646572696e67446576696365")));
             waitFor(() -> events.game.view().shareState() != null);

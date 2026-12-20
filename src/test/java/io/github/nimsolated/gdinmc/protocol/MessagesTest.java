@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
@@ -205,6 +206,24 @@ class MessagesTest {
         assertEquals(1, Messages.decodeCursorShape(payload("cursor_shape")));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.allocate(2)));
         assertThrows(ProtocolException.class, () -> Messages.decodeCursorShape(ByteBuffer.wrap(new byte[] {17})));
+    }
+
+    @Test
+    void canvasFramesMatchTheExamples() throws ProtocolException {
+        ByteBuffer payload = payload("canvas_frame");
+        assertEquals(new CanvasFrameHead(3, 4, 2, 1, 1280, 720), Messages.decodeCanvasFrameHead(payload.slice(0, 24), payload.remaining()));
+        ByteBuffer unchanged = payload("canvas_frame_unchanged");
+        assertTrue(Messages.decodeCanvasFrameHead(unchanged.slice(0, 24), unchanged.remaining()).unchanged());
+    }
+
+    @Test
+    void aCanvasFrameOutsideItsWindowOrOfTheWrongLengthIsRefused() {
+        ByteBuffer payload = payload("canvas_frame");
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasFrameHead(payload.slice(0, 24), payload.remaining() - 1));
+        ByteBuffer pastTheEdge = copyOf(payload("canvas_frame")).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1279);
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasFrameHead(pastTheEdge.slice(0, 24), payload.remaining()));
+        ByteBuffer flat = copyOf(payload("canvas_frame")).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 0);
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasFrameHead(flat.slice(0, 24), 24));
     }
 
     @Test

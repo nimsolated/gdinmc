@@ -6,12 +6,14 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 11
+const PROTOCOL_VERSION := 12
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
 ## A VIEW_FRAME's header: its view id, width and height.
 const VIEW_FRAME_HEADER_BYTES := HEADER_BYTES + 12
+## A CANVAS_FRAME's header: the rect's x, y, width and height, then the window's width and height.
+const CANVAS_FRAME_HEADER_BYTES := HEADER_BYTES + 24
 const VIEW_BYTES := HEADER_BYTES + 84
 
 enum MessageType {
@@ -38,6 +40,9 @@ enum MessageType {
 	## until it returns the slot. A pool's first carries the SHA-256 of its colour and depth rows, which Minecraft checks against
 	## what its GL reads.
 	VIEW_SHARED = 11,
+	## [P] On a view link: the game's 2D for a FRAME_CREDIT, only the rect of its window that may hold some. A zero size says the
+	## 2D is as in the last one.
+	CANVAS_FRAME = 12,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -119,6 +124,17 @@ static func encode_frame_header(size: Vector2i) -> PackedByteArray:
 	header.put_u8(MessageType.FRAME)
 	header.put_u32(size.x)
 	header.put_u32(size.y)
+	return header.data_array
+
+
+## Only the header: the rect's pixels follow it on the wire. A [param rect] of zero size says the 2D did not change, and no pixels
+## follow.
+static func encode_canvas_frame_header(rect: Rect2i, window_size: Vector2i) -> PackedByteArray:
+	var header := StreamPeerBuffer.new()
+	header.put_u32(1 + 24 + rect.size.x * rect.size.y * 4)
+	header.put_u8(MessageType.CANVAS_FRAME)
+	for value in [rect.position.x, rect.position.y, rect.size.x, rect.size.y, window_size.x, window_size.y]:
+		header.put_u32(value)
 	return header.data_array
 
 
