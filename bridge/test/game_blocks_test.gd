@@ -59,11 +59,11 @@ func test_regions_and_paths_count_from_the_cell_origin() -> void:
 	_placement(cell_origin)
 	await _polls()
 	var expected := PackedByteArray()
-	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)), 0)
 	var count := 1
-	for piece in BlockRegions.pieces(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5)):
+	for piece in BlockRegions.pieces(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0):
 		GameProtocol.write_block_region(expected, count,
-				BlockRegions.along(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0, piece))
+				BlockRegions.along(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5), 0.0, piece), 0)
 		count += 1
 	GameProtocol.finish_block_regions(expected, count)
 	assert_array(_last_regions()).is_equal(expected)
@@ -160,9 +160,9 @@ func test_moving_bodies_with_a_mask_send_their_regions() -> void:
 	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
 	assert_int(regions.size()).is_greater(0)
 	var expected := PackedByteArray()
-	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(-2, -2, -2), Vector3(5, 5, 5)), 0)
 	GameProtocol.finish_block_regions(expected, 1)
-	assert_array(regions[-1]).is_equal(expected)
+	assert_array(_without_keys(regions[-1])).is_equal(expected)
 
 
 func test_a_character_s_region_reaches_ahead_by_how_far_it_moves_not_by_its_velocity() -> void:
@@ -249,7 +249,7 @@ func test_a_soft_body_sends_the_region_round_its_points() -> void:
 	await _polls()
 	var expected := PackedByteArray()
 	GameProtocol.write_block_region(expected, 0, BlockRegions.region(AABB(Vector3(20, 5, 0), Vector3(1, 0, 1)), Vector3.ZERO,
-			BlockRegions.BLOCK_LOOKAHEAD_SECONDS, Vector3.ZERO))
+			BlockRegions.BLOCK_LOOKAHEAD_SECONDS, Vector3.ZERO), 0)
 	GameProtocol.finish_block_regions(expected, 1)
 	assert_array(_last_regions()).is_equal(expected)
 
@@ -300,6 +300,46 @@ func test_a_path_a_script_asks_for_lasts_a_second_and_each_call_renews_it() -> v
 	assert_array(_last_regions()).is_equal(_path_regions([]))
 
 
+func test_a_path_s_radius_holds_the_blocks_that_far_off_its_line() -> void:
+	_start()
+	var from := Vector3(20.5, 10, 0.5)
+	var to := Vector3(20.5, -2, 0.5)
+	_blocks.need_path(from, to, 2.0)
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 2.0]]))
+	# The cell 2 blocks east of the line's middle.
+	var off_the_line := AABB(Vector3(22, 4, 0), Vector3.ONE)
+	var regions := _last_regions()
+	var held := false
+	for r in regions.decode_u32(GameProtocol.HEADER_BYTES):
+		held = held or _region(regions, r).encloses(off_the_line)
+	assert_bool(held).is_true()
+	# A call near it takes its place and radius.
+	_blocks.need_path(from, to)
+	await _polls()
+	assert_array(_last_regions()).is_equal(_path_regions([[from, to, 0.0]]))
+
+
+func test_a_ray_keeps_its_keys_when_a_body_before_it_goes() -> void:
+	var ball := _ball(Vector3(0.5, 0.5, 0.5))
+	ball.freeze = true
+	var ray: RayCast3D = _add(RayCast3D.new())
+	# Diagonal, so the ray is cut into several pieces.
+	ray.position = Vector3(20.5, 30, 0.5)
+	ray.target_position = Vector3(24, -24, 24)
+	_start()
+	await _polls()
+	var keys := _keys(_connection.sent[-1])
+	assert_int(keys.size()).is_greater(2)
+	var distinct: Dictionary[int, bool] = {}
+	for key in keys:
+		distinct[key] = true
+	assert_int(distinct.size()).is_equal(keys.size())
+	get_tree().root.remove_child(ball)
+	await _polls()
+	assert_array(_keys(_connection.sent[-1])).is_equal(keys.slice(1))
+
+
 func test_a_call_near_a_path_moves_it_and_a_call_far_from_it_adds_another() -> void:
 	_start()
 	_blocks.need_path(Vector3(20.5, 10, 0.5), Vector3(20.5, -2, 0.5))
@@ -322,9 +362,9 @@ func test_a_backlog_holds_regions_back_and_the_next_poll_sends_the_newest() -> v
 	_connection.stuck = false
 	await _polls()
 	var expected := PackedByteArray()
-	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)))
+	GameProtocol.write_block_region(expected, 0, AABB(Vector3(8, -2, -2), Vector3(5, 5, 5)), 0)
 	GameProtocol.finish_block_regions(expected, 1)
-	assert_array(_connection.sent).is_equal([expected])
+	assert_array(_connection.sent.map(_without_keys)).is_equal([expected])
 
 
 ## Freed RIDs answer GodotPhysics3D's queries with its error values, so each one the test reached through a ray is checked.
@@ -413,10 +453,30 @@ func _hit(from: Vector3, direction: Vector3) -> RID:
 	return _blocks.get_world_3d().direct_space_state.intersect_ray(query).get(&"rid", RID())
 
 
-## The last BLOCK_REGIONS sent.
+## The last BLOCK_REGIONS sent, with its keys 0 as the expected regions write them.
 func _last_regions() -> PackedByteArray:
 	var regions := _connection.sent.filter(func(m: PackedByteArray) -> bool: return m[4] == GameProtocol.MessageType.BLOCK_REGIONS)
-	return regions[-1] if not regions.is_empty() else PackedByteArray()
+	return _without_keys(regions[-1]) if not regions.is_empty() else PackedByteArray()
+
+
+func _without_keys(regions: PackedByteArray) -> PackedByteArray:
+	var copy := regions.duplicate()
+	for r in copy.decode_u32(GameProtocol.HEADER_BYTES):
+		copy.encode_u32(GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES + 24, 0)
+	return copy
+
+
+func _keys(regions: PackedByteArray) -> PackedInt64Array:
+	var keys := PackedInt64Array()
+	for r in regions.decode_u32(GameProtocol.HEADER_BYTES):
+		keys.push_back(regions.decode_u32(GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES + 24))
+	return keys
+
+
+func _region(regions: PackedByteArray, r: int) -> AABB:
+	var at := GameProtocol.HEADER_BYTES + 4 + r * GameProtocol.REGION_BYTES
+	var low := Vector3(regions.decode_s32(at), regions.decode_s32(at + 4), regions.decode_s32(at + 8))
+	return AABB(low, Vector3(regions.decode_s32(at + 12), regions.decode_s32(at + 16), regions.decode_s32(at + 20)) - low)
 
 
 ## The BLOCK_REGIONS of [param paths], each a from, a to and a radius.
@@ -424,8 +484,8 @@ func _path_regions(paths: Array) -> PackedByteArray:
 	var bytes := PackedByteArray()
 	var count := 0
 	for path: Array in paths:
-		for piece in BlockRegions.pieces(path[0], path[1]):
-			GameProtocol.write_block_region(bytes, count, BlockRegions.along(path[0], path[1], path[2], piece))
+		for piece in BlockRegions.pieces(path[0], path[1], path[2]):
+			GameProtocol.write_block_region(bytes, count, BlockRegions.along(path[0], path[1], path[2], piece), 0)
 			count += 1
 	GameProtocol.finish_block_regions(bytes, count)
 	return bytes

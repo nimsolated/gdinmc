@@ -55,9 +55,9 @@ func test_block_regions_match_the_example() -> void:
 	var bytes := PackedByteArray()
 	# A longer message first, so the example is written into an array that shrank.
 	for i in 3:
-		GameProtocol.write_block_region(bytes, i, AABB(Vector3(9, 9, 9), Vector3.ONE))
-	GameProtocol.write_block_region(bytes, 0, AABB(Vector3(-1, -3, -5), Vector3(4, 5, 5)))
-	GameProtocol.write_block_region(bytes, 1, AABB(Vector3.ZERO, Vector3.ONE))
+		GameProtocol.write_block_region(bytes, i, AABB(Vector3(9, 9, 9), Vector3.ONE), 9)
+	GameProtocol.write_block_region(bytes, 0, AABB(Vector3(-1, -3, -5), Vector3(4, 5, 5)), 7)
+	GameProtocol.write_block_region(bytes, 1, AABB(Vector3.ZERO, Vector3.ONE), 0xfffffffe)
 	GameProtocol.finish_block_regions(bytes, 2)
 	assert_array(bytes).is_equal(_examples["block_regions"])
 

@@ -1,7 +1,8 @@
 extends GdUnitTestSuite
 ## A body's region: its bounds grown by the margin and by the distance it moves in the shortest lead, then swept along
 ## its path for the rest of the lead, out to whole cells.
-## A path's regions: a box round each piece of at most 8 blocks, grown by the radius and the path's margin.
+## A path's regions: a box round each piece, grown by the radius and the path's margin, the pieces as short as the path
+## strays across its longest axis.
 
 const BlockRegions := preload("res://addons/gdinmc_bridge/game/block_regions.gd")
 const SHORTEST := BlockRegions.BLOCK_LOOKAHEAD_SECONDS
@@ -55,38 +56,39 @@ func test_a_path_s_boxes_hold_every_point_of_it_and_the_margin_round_it() -> voi
 	for step in 1001:
 		var point := from.lerp(to, step / 1000.0)
 		var held := false
-		for piece in BlockRegions.pieces(from, to):
+		for piece in BlockRegions.pieces(from, to, radius):
 			held = held or BlockRegions.along(from, to, radius, piece).encloses(AABB(point - reach, reach * 2))
 		if not held:
 			missed.append(point)
 	assert_array(missed).is_empty()
 
 
-func test_a_long_ray_is_cut_into_pieces_of_at_most_8_blocks() -> void:
-	# The sample scene's ray: 40 blocks straight down, so 5 pieces of 8, and half a block more makes 6.
+func test_a_ray_along_an_axis_is_one_box() -> void:
+	# The sample scene's ray: 40 blocks straight down, 378 cells, where pieces of 8 blocks asked for 450.
 	var from := Vector3(8.5, 38, -4.5)
 	var to := Vector3(8.5, -2, -4.5)
-	assert_int(BlockRegions.pieces(from, to)).is_equal(5)
-	assert_int(BlockRegions.pieces(from, to + Vector3.DOWN * 0.5)).is_equal(6)
-	var cells := 0
-	for piece in 5:
-		var box := BlockRegions.along(from, to, 0.0, piece)
-		assert_that(box).is_equal(AABB(Vector3(7, 29 - 8 * piece, -6), Vector3(3, 10, 3)))
-		cells += int(box.get_volume())
-	assert_int(cells).is_equal(450)
+	assert_int(BlockRegions.pieces(from, to, 0.0)).is_equal(1)
+	assert_that(BlockRegions.along(from, to, 0.0, 0)).is_equal(AABB(Vector3(7, -3, -6), Vector3(3, 42, 3)))
+
+
+func test_a_path_is_cut_into_more_pieces_the_further_it_strays_across_and_the_thinner_it_is() -> void:
+	# 30 blocks across in all, in boxes 3 cells thick, or 7 with a radius of 2.
+	var from := Vector3(0.5, 0.5, 0.5)
+	assert_int(BlockRegions.pieces(from, from + Vector3(100, 20, -10), 0.0)).is_equal(10)
+	assert_int(BlockRegions.pieces(from, from + Vector3(100, 20, -10), 2.0)).is_equal(5)
 
 
 func test_a_long_diagonal_ray_asks_for_a_small_part_of_the_box_round_it() -> void:
 	var from := Vector3(0.5, 0.5, 0.5)
 	var to := from + Vector3.ONE.normalized() * 200
 	var cells := 0
-	for piece in BlockRegions.pieces(from, to):
+	for piece in BlockRegions.pieces(from, to, 0.0):
 		cells += int(BlockRegions.along(from, to, 0.0, piece).get_volume())
-	# Under 1% of one box round the whole ray, some 1.5 million cells.
-	assert_int(cells).is_less(int(AABB(from, Vector3.ZERO).expand(to).get_volume() / 100))
+	# Pieces of 8 blocks asked for 10777 cells, and no length of piece asks for under 7189.
+	assert_int(cells).is_less_equal(7300)
 
 
 func test_a_path_of_no_length_is_one_box_round_its_point() -> void:
 	var point := Vector3(0.5, 0.5, 0.5)
-	assert_int(BlockRegions.pieces(point, point)).is_equal(1)
+	assert_int(BlockRegions.pieces(point, point, 0.0)).is_equal(1)
 	assert_that(BlockRegions.along(point, point, 0.0, 0)).is_equal(AABB(Vector3(-1, -1, -1), Vector3(3, 3, 3)))

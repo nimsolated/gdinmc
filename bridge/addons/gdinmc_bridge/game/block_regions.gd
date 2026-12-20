@@ -8,8 +8,6 @@ extends RefCounted
 const BLOCK_MARGIN := 2.0
 ## The shortest lead: how long a region's blocks are expected to take at the least.
 const BLOCK_LOOKAHEAD_SECONDS := 0.25
-## The longest piece a path is cut into, so a long diagonal path asks for thin boxes along it, not one huge box.
-const PIECE_BLOCKS := 8.0
 ## How far a path's boxes reach past its radius, so a ray that moved a little since the last poll meets its blocks.
 const PATH_MARGIN := 1.0
 
@@ -29,15 +27,19 @@ static func region(bounds: AABB, velocity: Vector3, lead_seconds: float, fall: V
 	return _whole_cells(region)
 
 
-## How many pieces of at most PIECE_BLOCKS the path from [param from] to [param to] is cut into, 1 at no length.
-static func pieces(from: Vector3, to: Vector3) -> int:
-	return maxi(1, ceili(from.distance_to(to) / PIECE_BLOCKS))
+## How many pieces the path from [param from] to [param to] is cut into, at least 1. Each piece strays from the path's
+## longest axis by about its box's thickness, twice [param radius] and PATH_MARGIN and a cell more, which keeps the boxes
+## near the fewest cells: a path along an axis is one box, and a diagonal one is cut short, not one huge box round it.
+static func pieces(from: Vector3, to: Vector3, radius: float) -> int:
+	var extent := (to - from).abs()
+	var across := extent.x + extent.y + extent.z - maxf(extent.x, maxf(extent.y, extent.z))
+	return maxi(1, ceili(across / (2.0 * (radius + PATH_MARGIN) + 1.0)))
 
 
 ## Every whole cell within [param radius] and PATH_MARGIN of piece [param piece] of the path from [param from] to
 ## [param to]. One piece at a time, so a caller writes the boxes out without an array.
 static func along(from: Vector3, to: Vector3, radius: float, piece: int) -> AABB:
-	var count := pieces(from, to)
+	var count := pieces(from, to, radius)
 	var start := from.lerp(to, float(piece) / count)
 	var end := from.lerp(to, float(piece + 1) / count)
 	return _whole_cells(AABB(start, Vector3.ZERO).expand(end).grow(radius + PATH_MARGIN))

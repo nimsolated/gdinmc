@@ -115,7 +115,7 @@ class GameMessagesTest {
         assertEquals(2, count);
         int[] regions = new int[count * GameMessages.REGION_INTS];
         GameMessages.decodeRegions(payload, count, regions);
-        assertArrayEquals(new int[] {-1, -3, -5, 3, 2, 0, 0, 0, 0, 1, 1, 1}, regions);
+        assertArrayEquals(new int[] {-1, -3, -5, 3, 2, 0, 7, 0, 0, 0, 1, 1, 1, 0xfffffffe}, regions);
         ByteBuffer wrong = copy("block_regions");
         wrong.putInt(0, 3);
         assertThrows(ProtocolException.class, () -> GameMessages.regionCount(wrong));

@@ -60,8 +60,9 @@ func test_need_blocks_along_reaches_the_world_s_blocks_only_once_there_is_a_worl
 	var blocks: FakeBlocks = auto_free(FakeBlocks.new())
 	Minecraft.need_blocks_along(Vector3.ZERO, Vector3.ONE)
 	Minecraft._world = MinecraftWorld.new(null, blocks)
-	Minecraft.need_blocks_along(Vector3.UP, Vector3.DOWN)
+	Minecraft.need_blocks_along(Vector3.UP, Vector3.DOWN, 1.5)
 	assert_array(blocks.paths).is_equal(PackedVector3Array([Vector3.UP, Vector3.DOWN]))
+	assert_array(blocks.radii).is_equal(PackedFloat32Array([1.5]))
 
 
 func _read_everything() -> void:
@@ -90,10 +91,12 @@ func _assert_empty_of(array: Array, type: Script) -> void:
 ## Records the paths it is asked for instead of keeping blocks along them.
 class FakeBlocks extends GameBlocks:
 	var paths := PackedVector3Array()
+	var radii := PackedFloat32Array()
 
 	func _init() -> void:
 		super(null)
 
-	func need_path(from: Vector3, to: Vector3) -> void:
+	func need_path(from: Vector3, to: Vector3, radius: float = 0.0) -> void:
 		paths.append(from)
 		paths.append(to)
+		radii.append(radius)
