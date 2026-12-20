@@ -358,6 +358,18 @@ shape = SubResource("SphereShape3D_ball")
 mesh = SubResource("SphereMesh_ball")
 surface_material_override/0 = SubResource("StandardMaterial3D_ball")
 
+[node name="DropBall" type="RigidBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 3.7, -9.5)
+axis_lock_linear_x = true
+axis_lock_linear_z = true
+
+[node name="Shape" type="CollisionShape3D" parent="DropBall"]
+shape = SubResource("SphereShape3D_ball")
+
+[node name="Mesh" type="MeshInstance3D" parent="DropBall"]
+mesh = SubResource("SphereMesh_ball")
+surface_material_override/0 = SubResource("StandardMaterial3D_ball")
+
 [node name="Character" type="CharacterBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.5, -1.3, -2.5)
 script = ExtResource("3_fall")

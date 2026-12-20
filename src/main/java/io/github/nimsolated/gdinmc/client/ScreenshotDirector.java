@@ -62,14 +62,14 @@ import org.slf4j.Logger;
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
- * it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back 25 ticks, as a slow
- * Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
+ * it floated at rest at Play, game 1's 16 blocks east of it. The run holds every answer to a game's regions back 20 ticks, as a
+ * slow Minecraft does, and the sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor, must still come to
+ * rest on the floor in both games (#164).
  *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
- * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
- * check stays until #164's drop check takes it over. The checks of milestones 1 to 8 and of the work merged between them, and the
- * questions to the Bridge's test probe, the pixel reads, the input calls and the picture taking they use, are in the git history of
- * this file and come back when that work changes.
+ * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
+ * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
+ * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class ScreenshotDirector {
@@ -113,10 +113,13 @@ public final class ScreenshotDirector {
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
-    /** How long the run holds back each game's first blocks after its first regions, as a slow Minecraft does on CI. */
-    private static final int FIRST_BLOCKS_HELD_TICKS = 25;
-    /** The sample's FrontBall and Character: x and z in the game's space, then how high the body's origin rests over the floor. */
-    private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}};
+    /** How long the run holds back every answer to a game's regions, about as long as CI's Minecraft takes. */
+    private static final int ANSWERS_HELD_TICKS = 20;
+    /**
+     * The sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor and far from the others, so no other body's
+     * region brings its floor: x and z in the game's space, then how high the body's origin rests over the floor.
+     */
+    private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}, {-4.5, -9.5, 0.4}};
     /** How long the resting bodies must stay put, so a body falling past its resting height does not count. */
     private static final int TICKS_AT_REST = 20;
     private enum Phase {
@@ -229,7 +232,7 @@ public final class ScreenshotDirector {
                         && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
-                    GameBlocks.firstBlocksHeldTicks = FIRST_BLOCKS_HELD_TICKS;
+                    GameBlocks.answersHeldTicks = ANSWERS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     presses = 1;
                     enter(Phase.STARTING_THE_GAMES);
@@ -271,11 +274,11 @@ public final class ScreenshotDirector {
             case CHECKING_THE_BODIES_REST -> {
                 double feet = minecraft.player.getY();
                 ticksAtRest = bodiesAtRest(0, feet) && bodiesAtRest(1, feet) ? ticksAtRest + 1 : 0;
-                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall and Character to rest on the floor in both games, with their first"
-                        + " blocks %d ticks late, the bodies nearest are %s and %s".formatted(FIRST_BLOCKS_HELD_TICKS, bodiesNear(0, feet),
+                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall, Character and DropBall to rest on the floor in both games, with"
+                        + " every answer %d ticks late, the bodies nearest are %s and %s".formatted(ANSWERS_HELD_TICKS, bodiesNear(0, feet),
                         bodiesNear(1, feet)))) {
-                    LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
-                            FIRST_BLOCKS_HELD_TICKS);
+                    LOGGER.info("[screenshots] With every answer {} ticks late, both games' FrontBall, Character and DropBall rest on the"
+                            + " floor", ANSWERS_HELD_TICKS);
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
