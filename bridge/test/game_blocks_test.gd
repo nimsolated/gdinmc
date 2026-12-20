@@ -188,6 +188,29 @@ func test_a_character_s_region_reaches_ahead_by_how_far_it_moves_not_by_its_velo
 	assert_int(regions.decode_s32(at + 16) - regions.decode_s32(at + 4)).is_greater_equal(25)
 
 
+func test_an_answer_that_comes_late_makes_the_regions_reach_further_along_gravity() -> void:
+	var body: CharacterBody3D = _add(CharacterBody3D.new())
+	body.add_child(_sphere())
+	body.position = Vector3(0.5, 0.5, 0.5)
+	_start()
+	await _polls()
+	var at := GameProtocol.HEADER_BYTES + 4
+	var low_before := _last_regions().decode_s32(at + 4)
+	# Minecraft answers at least 0.4 seconds after the regions left, timed on Time.get_ticks_usec().
+	OS.delay_msec(400)
+	_cells([])
+	var poll_seconds := 1.0 / GameBlocks.SceneTracker.STATE_POLLS_PER_SECOND
+	assert_float(_blocks._lead_seconds).is_between(0.4 * GameBlocks.LEAD_MARGIN + poll_seconds, GameBlocks.MAX_LEAD_SECONDS)
+	await _polls()
+	# 9.8 / 2 * (0.55 ^ 2 - 0.25 ^ 2) is about 1.2 blocks further down, at the least.
+	assert_int(_last_regions().decode_s32(at + 4)).is_less(low_before)
+	# A quick answer next lowers the lead only a little.
+	var lead := _blocks._lead_seconds
+	_blocks._unanswered_since_usec = Time.get_ticks_usec()
+	_cells([])
+	assert_float(_blocks._lead_seconds).is_equal_approx(lead * GameBlocks.LEAD_DECAY, 0.001)
+
+
 func test_enabled_rays_and_shape_casts_with_the_block_layer_send_their_paths() -> void:
 	var ray: RayCast3D = _add(RayCast3D.new())
 	ray.position = Vector3(20.5, 10, 0.5)
@@ -225,7 +248,8 @@ func test_a_soft_body_sends_the_region_round_its_points() -> void:
 	_start()
 	await _polls()
 	var expected := PackedByteArray()
-	GameProtocol.write_block_region(expected, 0, BlockRegions.region(AABB(Vector3(20, 5, 0), Vector3(1, 0, 1)), 0.0))
+	GameProtocol.write_block_region(expected, 0, BlockRegions.region(AABB(Vector3(20, 5, 0), Vector3(1, 0, 1)), Vector3.ZERO,
+			BlockRegions.BLOCK_LOOKAHEAD_SECONDS, Vector3.ZERO))
 	GameProtocol.finish_block_regions(expected, 1)
 	assert_array(_last_regions()).is_equal(expected)
 

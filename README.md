@@ -129,9 +129,13 @@ You collide with each of the game's bodies at its newest transform.
 
 Minecraft's blocks are solid in the game. Around each RigidBody3D and CharacterBody3D whose collision mask is not 0, Minecraft
 sends the blocks within 2 blocks of the body, plus the distance the body covers in a quarter of a second, also while the body
-sleeps. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a stair is two boxes.
-At Play the game waits for the first blocks before its first physics step, up to 5 seconds, so its bodies do not fall through a
-floor that has not come yet.
+sleeps. That box then follows the body's path for the rest of the lead: its velocity, and its fall along the project's gravity
+unless it is a frozen RigidBody3D. The lead is how long Minecraft takes to answer the game's regions with their blocks, plus a
+quarter more and a twentieth of a second, from a quarter of a second up to 2 seconds. A slower answer raises it at once, and
+quicker ones lower it by 2 percent each. Each block becomes a static body with the block's collision shape, so a slab is half a block high and a
+stair is two boxes. At Play the game waits for the first blocks before its first physics step. That first answer times
+Minecraft, so the game sends the regions again with that lead and waits for those blocks too, up to 5 seconds in all, so a body
+high over a floor that has not come yet does not fall through it.
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Minecraft reads a
 block again only when it changes, when a body's region moves over it, when a chunk loads or unloads, or when the render distance
 changes. Moving pistons and shulker
@@ -141,7 +145,7 @@ The body that passes the limit gets the whole slices along the world's X that fi
 it get none. Past the limit, Minecraft writes one warning to its log and the other blocks are air.
 
 Around each SoftBody3D whose collision mask is not 0, Minecraft sends the blocks within 2 blocks of its points, plus the distance
-the points cover in a quarter of a second. The Bridge checks the points 20 times a second and takes their speed from how far they
+the points cover in a quarter of a second, along their path for the rest of the lead as a body's region is. The Bridge checks the points 20 times a second and takes their speed from how far they
 moved since the last check. A soft body asleep on a block wakes when the block changes. In Godot 4.8 a soft body rests on blocks
 only when the project setting Physics, 3D, Physics Engine is Jolt Physics. With GodotPhysics3D, a soft body falls through every
 static body in the scene, so it falls through blocks too.
@@ -586,8 +590,9 @@ instances, as the test project's Run Instances asks. The editor drops an `F5` du
 it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays until #164's drop check takes it over.
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds every answer to a game's
+regions back 20 ticks, about as long as CI's Minecraft takes, and the sample's `FrontBall`, `Character` and `DropBall` must still
+come to rest on the floor in both games. `DropBall` starts 5 blocks over the floor, far from the other bodies.
 Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.

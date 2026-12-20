@@ -8,6 +8,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -41,8 +42,8 @@ final class GameBlocks {
     /** Reused every tick that sends, by every game, so a tick allocates nothing once they have grown. A send copies them. */
     private static ByteBuffer cellsMessage = ByteBuffer.allocate(0);
     private static ByteBuffer ownerMessage = ByteBuffer.allocate(0);
-    /** For the client run: how many ticks each game's first blocks wait after its first regions came, as on a slow machine. */
-    static int firstBlocksHeldTicks;
+    /** For the client run: how many ticks every BLOCK_SHAPES and BLOCK_CELLS waits before it goes, as on a slow machine. */
+    static int answersHeldTicks;
 
     private final GameLink.Game game;
     private final Placement placement;
@@ -56,9 +57,9 @@ final class GameBlocks {
     private boolean warned;
     private boolean ownerSent;
     private boolean ownerPresent;
-    private int firstBlocksWaited;
-    /** Whether the game's first regions were answered. */
-    private boolean regionsAnswered;
+    /** The client run's held answers, oldest first, and the ticks this game has had. */
+    private final ArrayDeque<Held> held = new ArrayDeque<>();
+    private long ticks;
 
     GameBlocks(GameLink.Game game, Placement placement) {
         this.game = game;
@@ -90,7 +91,11 @@ final class GameBlocks {
 
     void tick(ClientLevel level, LocalPlayer player) {
         // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the next scan and OWNER compare with what went.
-        if (!game.backlogged() && !holdingTheFirstBlocks()) {
+        ticks++;
+        if (!game.backlogged()) {
+            while (!held.isEmpty() && held.peek().dueTick() <= ticks) {
+                game.send(held.poll().message());
+            }
             send(level, player);
         }
         // After the lead went out, so the next tick's move meets the bodies where they are now.
@@ -98,19 +103,22 @@ final class GameBlocks {
         collision.update(bodies);
     }
 
-    /** Whether the client run still holds the game's first blocks back, counting ticks from its first regions. */
-    private boolean holdingTheFirstBlocks() {
-        if (regionsAnswered || firstBlocksWaited >= firstBlocksHeldTicks || firstBlocksWaited == 0 && !game.regions().fresh()) {
-            return false;
+    /** Sends a BLOCK_SHAPES or BLOCK_CELLS, or for the client run holds a copy back answersHeldTicks ticks. */
+    private void answer(ByteBuffer message) {
+        if (answersHeldTicks == 0) {
+            game.send(message);
+        } else {
+            held.add(new Held(ticks + answersHeldTicks, ByteBuffer.allocate(message.remaining()).put(message.duplicate()).flip()));
         }
-        firstBlocksWaited++;
-        return true;
+    }
+
+    private record Held(long dueTick, ByteBuffer message) {
     }
 
     /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */
     private void send(ClientLevel level, LocalPlayer player) {
-        // The game holds its physics until its first regions are answered, so that answer goes even when they hold no block.
-        boolean firstAnswer = cells.take(game.regions()) && !regionsAnswered;
+        // Every regions taken get an answer, empty when no cell changed: the game times it, and holds its physics until the first.
+        boolean took = cells.take(game.regions());
         READER.level = level;
         if (!cells.scan(READER) && !warned) {
             warned = true;
@@ -122,13 +130,12 @@ final class GameBlocks {
         List<double[]> shapes = cells.shapes();
         // Before the cells that name them.
         if (shapes.size() > shapesSent) {
-            game.send(GameMessages.encodeBlockShapes(shapes, shapesSent));
+            answer(GameMessages.encodeBlockShapes(shapes, shapesSent));
             shapesSent = shapes.size();
         }
-        if (cells.changeCount() > 0 || firstAnswer) {
-            regionsAnswered = true;
+        if (cells.changeCount() > 0 || took) {
             cellsMessage = GameMessages.encodeBlockCells(cellsMessage, cells.changes(), cells.changeCount());
-            game.send(cellsMessage);
+            answer(cellsMessage);
         }
         sendOwner(player);
     }
