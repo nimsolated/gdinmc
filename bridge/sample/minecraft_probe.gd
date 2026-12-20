@@ -21,6 +21,9 @@ const ABOVE := Vector3(0, 3, 0)
 const DROP_FROM := Vector3(0, 2, 0)
 ## How many requests for the hurt pig's saved data the probe sends in one frame, past the Owner's limit of 8 at once.
 const SAVED_DATA_BURST := 50
+## The run's world starts on day 0 at noon, and the probe sets midnight. In any other world it changes nothing.
+const RUN_NOON := 6000
+const MIDNIGHT := 18000
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -81,6 +84,9 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 ## Rises by 1 once every await of a burst of SAVED_DATA_BURST requests for the hurt pig's saved data ended, some with
 ## data and some with null.
 @onready var _saved_burst: Node3D = $SavedBurst
+## Rises by 1 once the game set the time to midnight and reads it back. A body with no shape, so the game sends its
+## transform for the run to read.
+@onready var _wrote_time: Node3D = $WroteTime
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -95,6 +101,7 @@ var _exits := 0
 ## How many of the burst's awaits ended, and how many of them with data.
 var _burst_ended := 0
 var _burst_data := 0
+var _time_set := false
 
 
 func _ready() -> void:
@@ -103,6 +110,7 @@ func _ready() -> void:
 	Minecraft.entity_exited.connect(_on_entity_exited)
 	_item_ray.add_exception(_item_ball)
 	_read_points()
+	_set_midnight()
 
 
 func _process(_delta: float) -> void:
@@ -130,6 +138,7 @@ func _process(_delta: float) -> void:
 	if _pig_handle != null and _pig_handle.is_present:
 		_place(_pig, _pig_handle.position + ABOVE)
 	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
+	_rise(_wrote_time, 1.0 if _time_set and Minecraft.get_time_of_day() == MIDNIGHT else 0.0)
 
 
 func _physics_process(_delta: float) -> void:
@@ -249,6 +258,12 @@ func _ask_in_burst(pig: MinecraftEntity) -> void:
 
 ## Only on a change, since each set sends the marker's transform to Minecraft again. Approximately, since a height such
 ## as 13000 / 6000.0 does not fit the position's 32-bit float.
+## Sets midnight in the run's world. The run's second game may start after the first set it, so midnight counts too.
+func _set_midnight() -> void:
+	if Minecraft.get_day() == 0 and Minecraft.get_time_of_day() in [RUN_NOON, MIDNIGHT]:
+		_time_set = await Minecraft.set_time(0, MIDNIGHT)
+
+
 func _rise(marker: Node3D, height: float) -> void:
 	if not is_equal_approx(marker.position.y, height):
 		marker.position.y = height

@@ -84,6 +84,7 @@ public final class ReadRelay {
     /** The sender is the connection's player: the payload names nobody. */
     public static void onSubscribe(ReadSubscribePayload payload, IPayloadContext context) {
         RULES.subscribe(context.player().getUUID(), payload.on(), ServerConfig.SERVER_VALUES.get(), OUT);
+        WriteRelay.onSubscribe((ServerPlayer) context.player(), payload.on());
     }
 
     /**

@@ -201,6 +201,7 @@ public final class GamePlay {
             }
             if (!paused) {
                 ServerValues.tick();
+                ServerWrites.tick();
             }
             for (int slot = 0; slot < GAMES.length; slot++) {
                 if (GAMES[slot] != null) {
@@ -208,6 +209,8 @@ public final class GamePlay {
                     WORLDS[slot].tick(minecraft.level);
                 }
             }
+            // One body for every game's actions of this tick.
+            ServerWrites.send();
         }
     }
 
@@ -289,6 +292,7 @@ public final class GamePlay {
         if (playingOn != null) {
             ServerValues.unsubscribe();
         }
+        ServerWrites.clear();
         playingOn = null;
         dimension = null;
         hidesMonitor = false;

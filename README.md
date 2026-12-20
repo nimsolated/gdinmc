@@ -208,7 +208,8 @@ The Bridge adds six global classes to your project, so the game's scripts can re
 ([ADR 0007](docs/adr/0007-the-game-reads-minecraft-through-global-classes.md)): `Minecraft`, `MinecraftEntity`,
 `MinecraftLivingEntity`, `MinecraftPlayer`, `MinecraftItemEntity` and `MinecraftItem`. They are the only global names the
 Bridge adds, and Godot's help shows each of them. `Minecraft` has only static members, such as `Minecraft.get_owner()`, and
-the other five are the handles it gives out. The game only reads, and nothing in the classes changes Minecraft.
+the other five are the handles it gives out. The game reads Minecraft through them, and `Minecraft` also changes the time and
+the weather (see "Changing Minecraft" below).
 
 `Minecraft.is_in_minecraft()` is true in a game that GDinMC's editor runs in Minecraft, from a few frames after the game starts,
 when Minecraft has welcomed it. Anywhere else, in the editor, in a game run from plain Godot or in an exported game, the classes
@@ -360,9 +361,34 @@ A project with its own class named like one of the six gets a parse error from G
 Bridge writes a warning with your script's path to the editor's Output when the project opens and as soon as you save such a
 class. Rename your class, since the Bridge has no option to rename its own.
 
+### Changing Minecraft
+
+`Minecraft.set_time(day, time_of_day)` sets the time in every dimension, as `/time set` does. `Minecraft.set_weather(kind,
+ticks = -1)` sets the weather to `&"clear"`, `&"rain"` or `&"thunder"`, as `/weather` does. With -1, Minecraft picks how long the
+weather lasts. Minecraft answers a tick or more later, so call them with `await`. Each gives true when Minecraft
+made the change and false when it did not. A change Minecraft did not make also fires `Minecraft.write_failed(reason, detail)`.
+`reason` is `&"off"`, `&"permission"`, `&"rate"`, `&"invalid"`, `&"no_server"` or `&"timeout"`, and `detail` says more or is
+empty. Outside Minecraft both functions give false and fire nothing.
+
+```gdscript
+func _ready() -> void:
+	Minecraft.write_failed.connect(func(reason: StringName, detail: String) -> void: print("No change: ", reason, " ", detail))
+	if await Minecraft.set_time(Minecraft.get_day() + 1, 0):
+		print("A new day starts.")
+```
+
+The server makes every change ([ADR 0010](docs/adr/0010-the-game-changes-minecraft-under-the-servers-rules.md)). In singleplayer,
+and on a LAN world you host, your game may change Minecraft unless the server's `gameWrites` is off. On a server, a player's game
+needs the server's `gameWrites` on and the player's permission level at least the server's `writePermissionLevel`, 2 by default,
+the level `/time` needs. `Minecraft.can_write()` says whether the server lets your game change Minecraft now. A player's games
+may make 256 changes in one server tick together, and the server refuses the rest as `&"rate"`. A change the server has not
+answered after 100 ticks gives false with `&"timeout"`. To keep your own games from changing anything, turn off Let my games
+change Minecraft in Mods, GDinMC, Config.
+
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
-handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, and the server configs
-`serverValues` and `readOtherPlayers`.
+handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, `set_time`, `set_weather`,
+`can_write`, `write_failed` and its reasons, the limits of changes, the server configs `serverValues`, `readOtherPlayers`,
+`gameWrites` and `writePermissionLevel`, and the client config `allowGameWrites`.
 
 ## Watching
 
@@ -415,6 +441,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 | `serverValues` | true | true or false | Whether the server sends players' games the values only it knows: effects, every attribute, targets and saved data |
 | `readOtherPlayers` | false | true or false | Whether a player's game may read other players' hunger, saturation, XP, selected slot, inventory, effects and saved data. A player's saved data holds their ender chest, where they stand, their spawn point and more |
+| `gameWrites` | true | true or false | Whether a player's game may change Minecraft: the time and the weather. Off, no game changes anything, also the host's in singleplayer and on LAN |
+| `writePermissionLevel` | 2 | 0 to 4 | The permission level a player needs before their game may change Minecraft. The host of a singleplayer or LAN world needs none |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
 change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
@@ -469,7 +497,9 @@ until the editor's picture arrives in Focus at the window's size. Then `F5` in t
 instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Then `G` brings Focus back, and `F8`
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. The sample sets
+midnight through the server as it starts in the test world, so the client's time must read 18000 and the sample's `WroteTime`
+marker must rise in both games once each reads midnight back. The run sets noon again. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -516,10 +546,12 @@ and a Godot window for well under a minute, and it is silent. Nothing in it happ
 Starts a dedicated server with the mod in its own folder, `runs/servercheck/`, and stops it once it has started. On the way the
 server writes its config to `runs/servercheck/config/gdinmc-server.toml`, and gives a pig that no world holds slowness III. It
 reads the pig's values as it would for a player's game, writes them through the payload's codec with the server's registries and
-reads them back. The task fails unless the server's log has all three of the check's lines. The first says that the server
+reads them back. The task fails unless the server's log has all four of the check's lines. The first says that the server
 started, because a server still exits with code 0 when its mod loading fails, for example when the mod loads a client-only class.
 The second says that the pig's effect, its follow range and its target came back as they went. The third says that the pig's
-saved data came back whole through its payload's codec, and that the server sends none once the pig carries 512 KiB more. CI runs
+saved data came back whole through its payload's codec, and that the server sends none once the pig carries 512 KiB more. The
+fourth says that a body of two changes, day 1 at midnight and thunder for 600 ticks, came through both change payloads' codecs and
+the server's own code that makes them with two ok results, and that the overworld then holds that time and that weather. CI runs
 it in the `server` job.
 
 ## Run

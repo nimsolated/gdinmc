@@ -87,7 +87,7 @@ func _on_message(message: Dictionary) -> void:
 				Minecraft._world.take(message)
 				_blocks.take(message)
 		GameProtocol.MessageType.STRINGS, GameProtocol.MessageType.WORLD, GameProtocol.MessageType.ENTITIES, \
-				GameProtocol.MessageType.ANSWER:
+				GameProtocol.MessageType.ANSWER, GameProtocol.MessageType.ACTION_RESULTS:
 			if Minecraft._world != null:
 				Minecraft._world.take(message)
 				_has_values = _has_values or message[&"type"] == GameProtocol.MessageType.WORLD

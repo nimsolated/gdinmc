@@ -1,0 +1,61 @@
+package io.github.nimsolated.gdinmc.writing;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+/** The body walk on broken bodies, the payload sizes each op takes, and how results grow and cut their details. */
+class ActionsTest {
+
+    @Test
+    void aBodyThatEndsInsideAnActionOrRunsOnPastItsLastIsRefused() throws ProtocolException {
+        ByteBuffer body = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN).putShort((short) 1);
+        body.putInt(5).put((byte) Actions.SET_TIME).putShort((short) 8).putLong(0).flip();
+        assertEquals(1, Actions.check(body.duplicate().order(ByteOrder.LITTLE_ENDIAN)));
+        assertThrows(ProtocolException.class, () -> Actions.check(body.duplicate().limit(body.limit() - 1)));
+        assertThrows(ProtocolException.class, () -> Actions.check(body.duplicate().limit(body.limit() + 1)));
+        assertThrows(ProtocolException.class, () -> Actions.check(body.duplicate().limit(1)));
+        // A count of two over one action's bytes.
+        ByteBuffer twoCounted = body.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        twoCounted.putShort(0, (short) 2);
+        assertThrows(ProtocolException.class, () -> Actions.check(twoCounted));
+    }
+
+    @Test
+    void eachOpTakesOnlyItsOwnPayloadSize() {
+        assertTrue(Actions.fits(Actions.SET_TIME, 8));
+        assertFalse(Actions.fits(Actions.SET_TIME, 7));
+        assertTrue(Actions.fits(Actions.SET_WEATHER, 5));
+        assertFalse(Actions.fits(Actions.SET_WEATHER, 8));
+        assertFalse(Actions.fits(99, 0));
+    }
+
+    @Test
+    void resultsGrowTheirBufferCountThemselvesAndCutADetailAtAWholeCharacter() {
+        ByteBuffer results = Actions.startResults(ByteBuffer.allocate(4));
+        results = Actions.appendResult(results, 1, Actions.OK, "", 100);
+        // "é" is two bytes, so a budget of 4 bytes keeps "a" and "é" and drops the second "é" whole.
+        results = Actions.appendResult(results, 2, Actions.INVALID, "aéé", 4);
+        results = Actions.appendResult(results, 3, Actions.INVALID, "x".repeat(Actions.MAX_DETAIL_BYTES + 1), Integer.MAX_VALUE);
+        results.flip();
+        assertEquals(3, results.getShort());
+        assertEquals(1, results.getInt());
+        assertEquals(Actions.OK, results.get());
+        assertEquals(0, results.getInt());
+        assertEquals(2, results.getInt());
+        assertEquals(Actions.INVALID, results.get());
+        byte[] detail = new byte[results.getInt()];
+        results.get(detail);
+        assertEquals("aé", new String(detail, StandardCharsets.UTF_8));
+        assertEquals(3, results.getInt());
+        results.get();
+        assertEquals(Actions.MAX_DETAIL_BYTES, results.getInt());
+    }
+}

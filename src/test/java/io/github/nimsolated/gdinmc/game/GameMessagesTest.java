@@ -12,6 +12,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.writing.Actions;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -254,6 +255,23 @@ class GameMessagesTest {
             expected.put(examples.get(name));
         }
         assertArrayEquals(bytes(expected.flip()), bytes(answers.flip()));
+    }
+
+    @Test
+    void theActionsExampleWalksAsTwoActionsAndTheResultsMatchTheirExamples() throws ProtocolException {
+        ByteBuffer actions = payload("actions");
+        assertEquals(2, Actions.check(actions));
+        int at = actions.position();
+        assertEquals(List.of(7, Actions.SET_TIME, 8, 42000L), List.of(Actions.request(actions, at), Actions.op(actions, at),
+                Actions.payloadBytes(actions, at), actions.getLong(at + Actions.ACTION_HEADER_BYTES)));
+        at = Actions.next(actions, at);
+        assertEquals(List.of(8, Actions.SET_WEATHER, 5, (byte) Actions.THUNDER, 600), List.of(Actions.request(actions, at),
+                Actions.op(actions, at), Actions.payloadBytes(actions, at), actions.get(at + Actions.ACTION_HEADER_BYTES),
+                actions.getInt(at + Actions.ACTION_HEADER_BYTES + 1)));
+        ByteBuffer results = GameMessages.appendActionResult(ByteBuffer.allocate(4), 7, Actions.OK, ByteBuffer.allocate(0), 0);
+        results = GameMessages.appendActionResult(results, 9, Actions.INVALID, ByteBuffer.wrap("xbad".getBytes()).position(1), 3);
+        ByteBuffer expected = ByteBuffer.allocate(64).put(examples.get("action_result_ok")).put(examples.get("action_result_invalid"));
+        assertArrayEquals(bytes(expected.flip()), bytes(results.flip()));
     }
 
     /** NBT of every type, written as CompoundTag.write writes it, makes the example's value tree. */

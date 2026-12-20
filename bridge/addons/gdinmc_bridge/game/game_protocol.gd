@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 7
+const GAME_PROTOCOL_VERSION := 8
 const HEADER_BYTES := 5
 
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
@@ -53,6 +53,14 @@ const MODIFIER_BYTES := 4 + 8 + 4 + 4
 const EFFECT_BYTES := 4 + 1 + 4
 ## ENTITIES' TARGET: the target's entity id, -1 for none.
 const TARGET_BYTES := 4
+## An action's request, op and payload's byte count, and a result's request, code and detail's byte count.
+const ACTION_HEADER_BYTES := 4 + 1 + 2
+const RESULT_HEADER_BYTES := 4 + 1 + 4
+## [P] Past this many actions in one frame, the world sends them at once, so a count always fits ACTIONS' u16.
+const MAX_ACTIONS := 4096
+## [P] Minecraft's reasons for a change it did not make, by result code. Code 0 is success.
+const FAILURES: Array[StringName] = [&"", &"off", &"permission", &"other_player", &"rate", &"not_found", &"invalid",
+		&"no_server", &"timeout"]
 
 ## 2 to 7 and 12 stay reserved: they carried the scene Minecraft drew before Godot drew it itself.
 enum MessageType {
@@ -64,6 +72,8 @@ enum MessageType {
 	QUERY = 13,
 	## The first message of the game's second connection, its view link, which carries its pictures.
 	VIEW_HELLO = 14,
+	## [P] The game's changes to Minecraft (ADR 0010).
+	ACTIONS = 15,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
@@ -73,6 +83,8 @@ enum MessageType {
 	ENTITIES = 107,
 	ANSWER = 108,
 	PLACEMENT = 109,
+	## [P] Minecraft's results of the game's ACTIONS.
+	ACTION_RESULTS = 110,
 }
 
 ## ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order, and GONE comes alone.
@@ -97,7 +109,20 @@ enum EntityGroup {
 enum WorldFlag {
 	## The server has GDinMC and sends its values: effects, every attribute and targets.
 	SERVER_VALUES = 2,
+	## [P] The server lets the game make typed changes: the time, the weather and more.
+	WRITES = 4,
 }
+
+## [P] ACTIONS' ops.
+enum ActionOp {
+	## The day time on every level: an s64 of days times 24000 plus the time of day.
+	SET_TIME = 1,
+	## The weather: a u8 index in WEATHERS, then an s32 of ticks, -1 for Minecraft's default.
+	SET_WEATHER = 2,
+}
+
+## SET_WEATHER's kinds, by their index.
+const WEATHERS: Array[StringName] = [&"clear", &"rain", &"thunder"]
 
 ## SPAWN's kinds: the nearest of the handle classes that the entity's class matches.
 enum EntityKind {
@@ -305,6 +330,47 @@ static func write_saved_data_query(bytes: PackedByteArray, request: int, id: int
 	bytes.encode_s32(10, id)
 
 
+## A new ACTIONS message, for [method put_action] to add to and [method end_actions] to finish.
+static func begin_actions() -> StreamPeerBuffer:
+	var message := _begin(MessageType.ACTIONS)
+	message.put_u16(0)
+	return message
+
+
+## Adds an action to [param message]: request [param request] asks for [param op] with [param payload].
+static func put_action(message: StreamPeerBuffer, request: int, op: ActionOp, payload: PackedByteArray) -> void:
+	message.put_u32(request)
+	message.put_u8(op)
+	message.put_u16(payload.size())
+	message.put_data(payload)
+
+
+## The whole ACTIONS message of the [param count] actions in [param message].
+static func end_actions(message: StreamPeerBuffer, count: int) -> PackedByteArray:
+	message.seek(HEADER_BYTES)
+	message.put_u16(count)
+	return _end(message)
+
+
+## SET_TIME's payload: [param day_time] is days times 24000 plus the time of day.
+static func time_action(day_time: int) -> PackedByteArray:
+	var payload := PackedByteArray()
+	payload.resize(8)
+	payload.encode_s64(0, day_time)
+	return payload
+
+
+## SET_WEATHER's payload: [param kind] is one of WEATHERS, and any other gives an index Minecraft refuses as invalid.
+static func weather_action(kind: StringName, ticks: int) -> PackedByteArray:
+	var payload := PackedByteArray()
+	payload.resize(5)
+	var index := WEATHERS.find(kind)
+	payload[0] = index if index >= 0 else 255
+	# Kept inside an s32, and any count below -1 stays below it, for Minecraft to refuse.
+	payload.encode_s32(1, clampi(ticks, -2, 0x7FFFFFFF))
+	return payload
+
+
 ## A message from the mod as a Dictionary with a [code]&"type"[/code] key, or an empty Dictionary when
 ## it is malformed or of a type this game does not read. WELCOME has [code]&"game"[/code], the id the game's view
 ## link gives. BLOCK_SHAPES has [code]&"shapes"[/code], its box
@@ -317,6 +383,8 @@ static func write_saved_data_query(bytes: PackedByteArray, request: int, id: int
 ## [code]&"request"[/code], [code]&"kind"[/code] and [code]&"found"[/code], and when found a block's [code]&"id"[/code]
 ## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], [code]&"block"[/code]
 ## and [code]&"sky"[/code] light, or saved data's [code]&"value"[/code], its value tree read into Godot's types.
+## ACTION_RESULTS has [code]&"requests"[/code], [code]&"codes"[/code] and [code]&"details"[/code], one of each per
+## result.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -367,7 +435,31 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			return _decode_entities(message)
 		MessageType.ANSWER:
 			return _decode_answer(message)
+		MessageType.ACTION_RESULTS:
+			return _decode_action_results(message)
 	return {}
+
+
+static func _decode_action_results(message: PackedByteArray) -> Dictionary:
+	if message.size() < HEADER_BYTES + 2:
+		return {}
+	var requests := PackedInt64Array()
+	var codes := PackedByteArray()
+	var details := PackedStringArray()
+	var at := HEADER_BYTES + 2
+	for i in message.decode_u16(HEADER_BYTES):
+		# The detail's length is read only once the message is known to hold it.
+		if message.size() - at < RESULT_HEADER_BYTES \
+				or message.decode_u32(at + 5) > message.size() - at - RESULT_HEADER_BYTES:
+			return {}
+		var end := at + RESULT_HEADER_BYTES + message.decode_u32(at + 5)
+		requests.append(message.decode_u32(at))
+		codes.append(message[at + 4])
+		details.append(message.slice(at + RESULT_HEADER_BYTES, end).get_string_from_utf8())
+		at = end
+	if at != message.size():
+		return {}
+	return {&"type": MessageType.ACTION_RESULTS, &"requests": requests, &"codes": codes, &"details": details}
 
 
 static func _decode_block_shapes(message: PackedByteArray) -> Dictionary:

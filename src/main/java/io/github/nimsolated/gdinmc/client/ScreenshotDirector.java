@@ -99,6 +99,11 @@ public final class ScreenshotDirector {
      * The marker is a body with no shape, so the game sends its transform.
      */
     private static final float ORIGIN_SCALE = 0.28f;
+    /** The scale of the sample's WroteTime marker, which rises by 1 once its game set midnight and read it back. */
+    private static final float WROTE_TIME_SCALE = 0.55f;
+    /** The height of the sample's MinecraftProbe, where its markers stand before they rise. */
+    private static final double PROBE_Y = 2;
+    private static final long MIDNIGHT = 18000;
     /** How near the panel's centre the game's origin must be. */
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
@@ -111,7 +116,8 @@ public final class ScreenshotDirector {
     private static final int TICKS_AT_REST = 20;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, FOCUS_TO_STOP,
+        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
+        CHECKING_THE_WRITE, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -258,6 +264,16 @@ public final class ScreenshotDirector {
                         bodiesNear(1, feet)))) {
                     LOGGER.info("[screenshots] With their first blocks {} ticks late, both games' FrontBall and Character rest on the floor",
                             FIRST_BLOCKS_HELD_TICKS);
+                    enter(Phase.CHECKING_THE_WRITE);
+                }
+            }
+            case CHECKING_THE_WRITE -> {
+                long time = minecraft.level.getDayTime() % 24000;
+                if (waitUntil(time == MIDNIGHT && wroteTheTime(0) && wroteTheTime(1), "both games to set midnight through the server and"
+                        + " read it back, with the client's time at %d and WroteTime at %s and %s".formatted(time, wroteTimeHeight(0),
+                        wroteTimeHeight(1)))) {
+                    LOGGER.info("[screenshots] Both games set midnight through the server and read it back");
+                    runCommands(minecraft, List.of("time set noon"));
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
@@ -414,6 +430,18 @@ public final class ScreenshotDirector {
             games += markerPlace(slot, ORIGIN_SCALE) != null ? 1 : 0;
         }
         return games;
+    }
+
+    /** Whether the sample's WroteTime marker rose in the game in {@code slot}. */
+    private static boolean wroteTheTime(int slot) {
+        double[] place = markerPlace(slot, WROTE_TIME_SCALE);
+        return place != null && place[1] - PROBE_Y > 0.5;
+    }
+
+    /** How high the sample's WroteTime marker stands over the probe in the game in {@code slot}, or "none" without it. */
+    private static String wroteTimeHeight(int slot) {
+        double[] place = markerPlace(slot, WROTE_TIME_SCALE);
+        return place == null ? "none" : "%.2f".formatted(place[1] - PROBE_Y);
     }
 
     /** Where the marker with {@code scale} stands in the game in {@code slot}, or null without it. */

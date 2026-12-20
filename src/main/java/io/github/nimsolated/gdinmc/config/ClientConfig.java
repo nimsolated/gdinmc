@@ -16,6 +16,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ALLOWED_VIEWERS;
     public static final ModConfigSpec.BooleanValue ALLOW_TEAM_VIEWERS;
     public static final ModConfigSpec.BooleanValue SHARE_PICTURES;
+    public static final ModConfigSpec.BooleanValue GAME_WRITES;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -42,6 +43,10 @@ public final class ClientConfig {
         SHARE_PICTURES = builder.comment("Whether a running game shares its pictures with Minecraft on the GPU when it can. Off, every "
                 + "picture comes over the game's connection, which is slower.")
                 .define("sharePictures", true);
+        // [P]
+        GAME_WRITES = builder.comment("Whether your games may change Minecraft: the time, the weather and more, where the server lets "
+                + "them. Off, nothing a game asks for changes anything.")
+                .define("allowGameWrites", true);
         SPEC = builder.build();
     }
 

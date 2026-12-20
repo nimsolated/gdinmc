@@ -42,7 +42,8 @@ func before_test() -> void:
 
 func after_test() -> void:
 	Minecraft._world = null
-	for connection in Minecraft.entity_entered.get_connections() + Minecraft.entity_exited.get_connections():
+	for connection in Minecraft.entity_entered.get_connections() + Minecraft.entity_exited.get_connections() \
+			+ Minecraft.write_failed.get_connections():
 		(connection[&"signal"] as Signal).disconnect(connection[&"callable"])
 
 
@@ -127,6 +128,53 @@ func test_an_absent_entity_s_saved_data_is_null_in_the_same_frame() -> void:
 	assert_that(await pig.get_saved_data()).is_null()
 	assert_int(Engine.get_process_frames()).is_equal(frame)
 	assert_array(_connection.sent).is_empty()
+
+
+func test_changes_go_out_together_on_the_next_frame_and_each_result_ends_its_own_await() -> void:
+	var done := {}
+	var failures: Array = []
+	Minecraft.write_failed.connect(func(reason: StringName, detail: String) -> void: failures.append([reason, detail]))
+	var set_time := func() -> void: done[&"time"] = await Minecraft.set_time(1, 18000)
+	var set_weather := func() -> void: done[&"weather"] = await Minecraft.set_weather(&"thunder", 600)
+	set_time.call()
+	set_weather.call()
+	assert_array(_connection.sent).is_empty()
+	_world.step()
+	# Requests 0 and 1, as the example's 7 and 8 but numbered from the world's first request.
+	var expected := _examples["actions"].duplicate()
+	expected.encode_u32(GameProtocol.HEADER_BYTES + 2, 0)
+	expected.encode_u32(GameProtocol.HEADER_BYTES + 2 + GameProtocol.ACTION_HEADER_BYTES + 8, 1)
+	assert_array(_connection.sent).is_equal([expected])
+	_world.step()
+	assert_int(_connection.sent.size()).is_equal(1)
+	_feed_result("action_result_invalid", 1)
+	assert_dict(done).is_equal({&"weather": false})
+	assert_array(failures).is_equal([[&"invalid", "bad"]])
+	_feed_result("action_result_ok", 0)
+	assert_dict(done).is_equal({&"weather": false, &"time": true})
+	assert_array(failures).has_size(1)
+
+
+func test_can_write_follows_world_s_flag() -> void:
+	var world := GameProtocol.decode(_examples["world"])
+	world[&"flags"] = GameProtocol.WorldFlag.SERVER_VALUES
+	_world.take(world)
+	assert_bool(Minecraft.can_write()).is_false()
+	world[&"flags"] = GameProtocol.WorldFlag.WRITES
+	_world.take(world)
+	assert_bool(Minecraft.can_write()).is_true()
+
+
+func test_a_lost_link_ends_a_change_with_false_and_drops_those_not_sent() -> void:
+	var done: Array = []
+	var set_time := func() -> void: done.append(await Minecraft.set_time(0, 0))
+	set_time.call()
+	_world.step()
+	set_time.call()
+	_connection.connection_lost.emit()
+	assert_array(done).is_equal([false, false])
+	_world.step()
+	assert_int(_connection.sent.size()).is_equal(1)
 
 
 func test_a_lost_link_ends_every_await_with_null() -> void:
@@ -408,6 +456,13 @@ func _feed(name: String, request := -1) -> void:
 	var message := GameProtocol.decode(_examples[name])
 	if request >= 0:
 		message[&"request"] = request
+	_world.take(message)
+
+
+## Hands the world the ACTION_RESULTS example [param name], answering [param request].
+func _feed_result(name: String, request: int) -> void:
+	var message := GameProtocol.decode(_examples[name])
+	message[&"requests"] = PackedInt64Array([request])
 	_world.take(message)
 
 
