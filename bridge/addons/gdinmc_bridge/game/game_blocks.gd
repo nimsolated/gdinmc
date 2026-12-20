@@ -51,8 +51,11 @@ var _owner_size := Vector3.ZERO
 var _owner_from := Vector3.ZERO
 var _owner_to := Vector3.ZERO
 var _owner_seconds := TICK_SECONDS
-## Every node the mask rule applies to, by instance id.
+## Every node the mask rule could apply to, by instance id, in any World3D: a SubViewport can take or drop a world of
+## its own at any time, so each poll checks that the node is in the root's.
 var _masked := PackedInt64Array()
+## Whether a soft body in the root's world was seen, which warns once on an engine it falls through blocks on.
+var _saw_a_soft_body := false
 ## Each soft body's centre at the last poll, by instance id, for its speed, which the physics server does not give.
 var _soft_centres: Dictionary[int, Vector3] = {}
 ## The paths scripts asked for: from and to of each, its radius, the number its keys come from, and when it ends in
@@ -234,10 +237,10 @@ func _physics_process(delta: float) -> void:
 func _on_node_added(node: Node) -> void:
 	# A SoftBody3D is no PhysicsBody3D, and a SpringArm3D casts like a RayCast3D.
 	if (node is PhysicsBody3D or node is SoftBody3D or node is CSGShape3D or node is GridMap or node is RayCast3D \
-			or node is ShapeCast3D or node is SpringArm3D) \
-			and (node as Node3D).get_world_3d() == get_world_3d() and not _masked.has(node.get_instance_id()):
+			or node is ShapeCast3D or node is SpringArm3D) and not _masked.has(node.get_instance_id()):
 		_masked.push_back(node.get_instance_id())
-		_apply_mask(node as Node3D)
+		if (node as Node3D).get_world_3d() == get_world_3d():
+			_apply_mask(node as Node3D)
 
 
 ## The mask rule: blocks are solid to whatever collides with anything. Masks of 0 and Area3D are left alone.
@@ -252,6 +255,7 @@ func _apply_mask(node: Node3D) -> void:
 ## The mask rule again, for masks set after a node came, and the regions of the bodies and soft bodies that blocks move,
 ## then along the rays, shape casts, spring arms and paths that blocks stop.
 func _poll() -> void:
+	var world := get_world_3d()
 	var count := 0
 	var i := 0
 	while i < _masked.size():
@@ -261,6 +265,8 @@ func _poll() -> void:
 			_masked.remove_at(i)
 			continue
 		i += 1
+		if node.get_world_3d() != world:
+			continue
 		_apply_mask(node)
 		if (node is RigidBody3D or node is CharacterBody3D) and (node as CollisionObject3D).collision_mask != 0:
 			# A character's real velocity: stuck in blocks, one whose script adds gravity every frame gains velocity without
@@ -275,6 +281,12 @@ func _poll() -> void:
 			_write_region(count, region, node.get_instance_id(), _region_key(node.get_instance_id(), 0))
 			count += 1
 		elif node is SoftBody3D and (node as SoftBody3D).collision_mask != 0 and _simulates(node as SoftBody3D):
+			if not _saw_a_soft_body:
+				_saw_a_soft_body = true
+				if soft_bodies_fall_through(ProjectSettings.get_setting(&"physics/3d/physics_engine")):
+					push_warning(("GDinMC: %s, a SoftBody3D, falls through Minecraft's blocks on GodotPhysics3D, the 3D physics "
+							+ "engine of this project (godotengine/godot#112027). Set physics/3d/physics_engine to Jolt Physics "
+							+ "for soft bodies to rest on blocks.") % node.name)
 			# The points' bounds: a simulating soft body's node stays at the origin and its mesh at rest.
 			var bounds := PhysicsServer3D.soft_body_get_bounds((node as SoftBody3D).get_physics_rid())
 			var id := node.get_instance_id()
@@ -287,7 +299,9 @@ func _poll() -> void:
 			count += 1
 	# After every body's, so past the cell cap a ray loses its blocks before a body does.
 	for id in _masked:
-		var node := instance_from_id(id)
+		var node := instance_from_id(id) as Node3D
+		if node.get_world_3d() != world:
+			continue
 		if node is RayCast3D:
 			var ray := node as RayCast3D
 			if ray.enabled and ray.collide_with_bodies and (ray.collision_mask & BLOCK_LAYER) != 0:
@@ -330,6 +344,13 @@ func _poll() -> void:
 	if _unanswered_since_usec < 0:
 		_unanswered_since_usec = Time.get_ticks_usec()
 	_connection.send(_sent_regions)
+
+
+## Whether a SoftBody3D falls through static bodies, blocks among them, on the 3D physics engine [param engine_setting]
+## names, as physics/3d/physics_engine does. In Godot 4.8 it does on GodotPhysics3D, which DEFAULT is, and rests on Jolt
+## Physics. Dummy moves nothing.
+static func soft_bodies_fall_through(engine_setting: String) -> bool:
+	return engine_setting != "Jolt Physics" and engine_setting != "Dummy"
 
 
 ## Region [param index] of the BLOCK_REGIONS being written, its key, and the node it is for.
