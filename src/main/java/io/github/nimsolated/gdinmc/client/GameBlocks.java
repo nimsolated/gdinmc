@@ -84,11 +84,6 @@ final class GameBlocks {
         return cells;
     }
 
-    /** How many cells the game's regions over its column x, z cover, for the client run. */
-    long cellsOver(int x, int z) {
-        return cells.cellsOver(x, z);
-    }
-
     void tick(ClientLevel level, LocalPlayer player) {
         // Held back while the game reads too slowly, as at a breakpoint. Nothing is lost: the next scan and OWNER compare with what went.
         ticks++;
@@ -145,8 +140,13 @@ final class GameBlocks {
         cells.markDirty(pos.getX(), pos.getY(), pos.getZ());
     }
 
-    /** Has the next tick read every block of the regions, after a chunk came or went with no block change of its own. */
-    void chunkChanged() {
+    /** Has the next tick read the regions' blocks in the chunk at {@code chunkX}, {@code chunkZ}, which came or went with no block change. */
+    void chunkChanged(int chunkX, int chunkZ) {
+        cells.markChunkDirty(chunkX, chunkZ);
+    }
+
+    /** Has the next tick read every block of the regions, after the view radius dropped chunks with no unload. */
+    void chunksChanged() {
         cells.markAllDirty();
     }
 

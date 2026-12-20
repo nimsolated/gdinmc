@@ -13,8 +13,8 @@ import org.jetbrains.annotations.Nullable;
  * The world's blocks as the running game knows them (ADR 0006): the cells inside the regions the game asks for, each with the
  * collision shape it was last sent. {@link #scan} reads only what can have changed since the last scan: the cells marked dirty by
  * block changes, the cells a region newly covers, and the few whose block changes shape by itself, and keeps what changed for the
- * caller to send. A chunk load or unload marks every cell. A cell whose shape is the same object as last time is unchanged and costs
- * nothing. Shapes go to the game once each, interned by their box list. Main thread only, but for {@link Regions}.
+ * caller to send. A chunk load or unload reads the regions' cells in that chunk's columns again. A cell whose shape is the same object as
+ * last time is unchanged and costs nothing. Shapes go to the game once each, interned by their box list. Main thread only, but for {@link Regions}.
  */
 public final class BlockCells {
 
@@ -23,6 +23,9 @@ public final class BlockCells {
      * slices, none after.
      */
     public static final int MAX_BLOCK_CELLS = 32768;
+
+    /** The most chunks a scan reads one by one; past them it reads every cell, as a chunk load near the Owner every tick does not need. */
+    static final int MAX_DIRTY_CHUNKS = 64;
 
     /** Reads the world, in the world's block coordinates. */
     public interface Reader {
@@ -70,6 +73,9 @@ public final class BlockCells {
     /** The world's blocks changed since the last scan, x, y, z each; past {@link #MAX_BLOCK_CELLS} of them, every cell is. */
     private int[] dirty = new int[3 * 64];
     private int dirtyCount;
+    /** The chunks loaded or unloaded since the last scan, x then z each. */
+    private final int[] dirtyChunks = new int[2 * MAX_DIRTY_CHUNKS];
+    private int dirtyChunkCount;
     private boolean allDirty;
     /** Cells read while their block could change shape by itself, x, y, z each, read again every scan until it cannot. */
     private int[] volatiles = new int[3 * 8];
@@ -119,10 +125,30 @@ public final class BlockCells {
         dirtyCount++;
     }
 
-    /** Has the next scan read every cell of the regions, as after a chunk load or unload. */
+    /** Has the next scan read the regions' cells in the chunk at {@code chunkX}, {@code chunkZ}, which loaded or unloaded. */
+    public void markChunkDirty(int chunkX, int chunkZ) {
+        if (allDirty) {
+            return;
+        }
+        for (int i = 0; i < dirtyChunkCount; i++) {
+            if (dirtyChunks[i * 2] == chunkX && dirtyChunks[i * 2 + 1] == chunkZ) {
+                return;
+            }
+        }
+        if (dirtyChunkCount == MAX_DIRTY_CHUNKS) {
+            markAllDirty();
+            return;
+        }
+        dirtyChunks[dirtyChunkCount * 2] = chunkX;
+        dirtyChunks[dirtyChunkCount * 2 + 1] = chunkZ;
+        dirtyChunkCount++;
+    }
+
+    /** Has the next scan read every cell of the regions, as after the view radius changed and dropped chunks with no unload. */
     public void markAllDirty() {
         allDirty = true;
         dirtyCount = 0;
+        dirtyChunkCount = 0;
     }
 
     /**
@@ -165,6 +191,10 @@ public final class BlockCells {
                 readNewCells(r, reader);
             }
         }
+        for (int c = 0; c < dirtyChunkCount; c++) {
+            readChunk(dirtyChunks[c * 2], dirtyChunks[c * 2 + 1], reader);
+        }
+        dirtyChunkCount = 0;
         for (int i = 0; i < dirtyCount; i++) {
             int x = dirty[i * 3];
             int y = dirty[i * 3 + 1];
@@ -195,20 +225,6 @@ public final class BlockCells {
     /** How many cells hold a block now. */
     public int size() {
         return keptList.size();
-    }
-
-    /**
-     * How many cells the regions over the cell column x, z cover, a cell in two regions twice as the cap counts, and above and below the
-     * world too. For the client run.
-     */
-    public long cellsOver(int x, int z) {
-        long cells = 0;
-        for (int at = 0; at < regionCount * GameMessages.REGION_INTS; at += GameMessages.REGION_INTS) {
-            if (regions[at] <= x && x < regions[at + 3] && regions[at + 2] <= z && z < regions[at + 5]) {
-                cells += (long) (regions[at + 3] - regions[at]) * (regions[at + 4] - regions[at + 1]) * (regions[at + 5] - regions[at + 2]);
-            }
-        }
-        return cells;
     }
 
     /**
@@ -307,6 +323,17 @@ public final class BlockCells {
         readBox(ix0, iy1, z0, ix1, y1, z1, r, true, reader);
         readBox(ix0, iy0, z0, ix1, iy1, iz0, r, true, reader);
         readBox(ix0, iy0, iz1, ix1, iy1, z1, r, true, reader);
+    }
+
+    /** Reads every cell of the regions in the chunk's 16 by 16 columns: a load adds its blocks, an unload removes them. */
+    private void readChunk(int chunkX, int chunkZ, Reader reader) {
+        int x0 = chunkX * 16;
+        int z0 = chunkZ * 16;
+        for (int r = 0; r < boxCount; r++) {
+            int at = r * 6;
+            readBox(Math.max(boxes[at], x0), boxes[at + 1], Math.max(boxes[at + 2], z0), Math.min(boxes[at + 3], x0 + 16), boxes[at + 4],
+                    Math.min(boxes[at + 5], z0 + 16), r, false, reader);
+        }
     }
 
     /** Reads every cell of a box in region {@code r}, but those holding a block when {@code skipKept}: their changes are marked dirty. */

@@ -137,8 +137,8 @@ stair is two boxes. At Play the game waits for the first blocks before its first
 Minecraft, so the game sends the regions again with that lead and waits for those blocks too, up to 5 seconds in all, so a body
 high over a floor that has not come yet does not fall through it.
 Blocks in chunks that Minecraft has not loaded are air. A body asleep on a block wakes when the block changes. Minecraft reads a
-block again only when it changes, when a body's region moves over it, when a chunk loads or unloads, or when the render distance
-changes. Moving pistons and shulker
+block again only when it changes, when a body's region moves over it, when its chunk loads or unloads, when the render distance
+changes, or when you move more than a chunk at once, as by a teleport. A chunk that loads or unloads far from every region costs nothing, and more than 64 in one tick read every region. Moving pistons and shulker
 boxes change shape without a block change, so Minecraft reads those every tick. Up to 32768 blocks around the game's bodies are
 solid, counted body by body. Only blocks inside the world's height count, so a body that falls out of the world uses none of them.
 The body that passes the limit gets the whole slices along the world's X that fit, and the bodies after
@@ -593,7 +593,8 @@ shape, so the game sends its transform. In each game the marker, at the game's (
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds every answer to a game's
 regions back 20 ticks, about as long as CI's Minecraft takes, and the sample's `FrontBall`, `Character` and `DropBall` must still
 come to rest on the floor in both games. `DropBall` starts 5 blocks over the floor, far from the other bodies.
-Then `G` brings Focus back, and `F8`
+Then `G` brings Focus back, which does not pause the games. The run moves you 600 blocks east and waits until game 0 holds no
+block, as its chunks unload, then moves you back and waits until its blocks come again with the chunks. `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

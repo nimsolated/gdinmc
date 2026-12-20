@@ -6,6 +6,7 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
+import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
@@ -66,8 +67,9 @@ import org.slf4j.Logger;
  * slow Minecraft does, and the sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor, must still come to
  * rest on the floor in both games (#164).
  *
- * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
- * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
+ * <p>Then G brings Focus back, which does not pause the games. The run moves the Owner 600 blocks east and waits until game 0's blocks
+ * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). F8 in Focus stops both
+ * games and leaves no body or picture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
  * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
  * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
  */
@@ -122,10 +124,12 @@ public final class ScreenshotDirector {
     private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}, {-4.5, -9.5, 0.4}};
     /** How long the resting bodies must stay put, so a body falling past its resting height does not count. */
     private static final int TICKS_AT_REST = 20;
+    /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
+    private static final int CHUNKS_AWAY = 600;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
-        FOCUS_TO_STOP,
+        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
+        COMING_BACK_TO_THE_CHUNKS, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -144,6 +148,9 @@ public final class ScreenshotDirector {
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
     private static int ticksAtRest;
+    /** Where the Owner stood before the chunk check moved them, and how many of game 0's cells held a block there. */
+    private static Vec3 beforeTheTrip;
+    private static int cellsBeforeTheTrip;
 
     private ScreenshotDirector() {
     }
@@ -281,6 +288,26 @@ public final class ScreenshotDirector {
                             + " floor", ANSWERS_HELD_TICKS);
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+                    beforeTheTrip = minecraft.player.position();
+                    cellsBeforeTheTrip = GamePlay.blockCells(0).size();
+                    moveTheOwner(minecraft, beforeTheTrip.add(CHUNKS_AWAY, 0, 0));
+                    enter(Phase.LEAVING_THE_CHUNKS);
+                }
+            }
+            case LEAVING_THE_CHUNKS -> {
+                BlockCells cells = GamePlay.blockCells(0);
+                if (waitUntil(cells != null && cells.size() == 0, "game 0's %d blocks to go with their chunks, %d blocks east of them, %s left"
+                        .formatted(cellsBeforeTheTrip, CHUNKS_AWAY, cells == null ? "no game" : cells.size()))) {
+                    moveTheOwner(minecraft, beforeTheTrip);
+                    enter(Phase.COMING_BACK_TO_THE_CHUNKS);
+                }
+            }
+            case COMING_BACK_TO_THE_CHUNKS -> {
+                // The bodies fell while their floor was gone, but the sample's LongRay asks for the same blocks the whole time.
+                BlockCells cells = GamePlay.blockCells(0);
+                if (waitUntil(cells != null && cells.size() > 0, "game 0's blocks to come back with their chunks")) {
+                    LOGGER.info("[screenshots] Game 0's {} blocks went with their chunks {} blocks east of them, and {} came back with them",
+                            cellsBeforeTheTrip, CHUNKS_AWAY, cells.size());
                     enter(Phase.FOCUS_TO_STOP);
                 }
             }
@@ -571,6 +598,11 @@ public final class ScreenshotDirector {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
                     "tp @a %d.5 %d %d.5".formatted(spawn.getX(), spawn.getY(), spawn.getZ()));
         });
+    }
+
+    /** Moves the Owner to {@code to}. The server's commands run at the spawn, so the place is written out, not relative to the Owner. */
+    private static void moveTheOwner(Minecraft minecraft, Vec3 to) {
+        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp @a %.3f %.3f %.3f", to.x, to.y, to.z)));
     }
 
     /** Runs {@code commands} on the integrated server, in order and without output. */

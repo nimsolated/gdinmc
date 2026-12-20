@@ -5,6 +5,7 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
+import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.Placement;
@@ -14,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -62,6 +64,9 @@ public final class GamePlay {
     private static boolean hidesMonitor;
     /** Where game 0's space sits in the world, fixed at Play, or null while no game runs. */
     private static @Nullable Placement placement;
+    /** The client's chunk view centre as last set, to tell a step from a jump. */
+    private static int viewCenterX;
+    private static int viewCenterZ;
 
     private GamePlay() {
     }
@@ -87,6 +92,11 @@ public final class GamePlay {
     /** The view link of the game in {@code slot}, or null while no game is in it or before its view link joined. */
     static @Nullable GameLink.View view(int slot) {
         return GAMES[slot] == null ? null : GAMES[slot].game().view();
+    }
+
+    /** The blocks of the game in {@code slot}, or null while no game is in it. For the client run. */
+    static @Nullable BlockCells blockCells(int slot) {
+        return GAMES[slot] == null ? null : GAMES[slot].cells();
     }
 
     /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
@@ -152,22 +162,39 @@ public final class GamePlay {
 
     private static void chunkChanged(ChunkEvent event) {
         // The integrated server's levels post these too, on its own thread.
-        if (event.getLevel().isClientSide()) {
-            chunksChanged();
+        if (!event.getLevel().isClientSide() || playingOn == null) {
+            return;
+        }
+        ChunkPos pos = event.getChunk().getPos();
+        for (GameBlocks game : GAMES) {
+            if (game != null) {
+                game.chunkChanged(pos.x, pos.z);
+            }
         }
     }
 
     /**
-     * Has the games read all their blocks again, after the client's chunks came or went. Also called when the client's view radius
-     * changes, which drops the chunks outside it with no unload event.
+     * Has the games read all their blocks again when the client's view centre jumps by more than a chunk, as at a teleport. The client
+     * then stops reading the chunks past its new range at once, with no unload event, and the server's forgets for them do nothing.
+     * A step of one chunk keeps them in range until their forgets come.
      */
+    public static void viewCenterMoved(int x, int z) {
+        boolean jumped = Math.abs(x - viewCenterX) > 1 || Math.abs(z - viewCenterZ) > 1;
+        viewCenterX = x;
+        viewCenterZ = z;
+        if (jumped) {
+            chunksChanged();
+        }
+    }
+
+    /** Has the games read all their blocks again, after the client's view radius changed and dropped the chunks outside it with no unload. */
     public static void chunksChanged() {
         if (playingOn == null) {
             return;
         }
         for (GameBlocks game : GAMES) {
             if (game != null) {
-                game.chunkChanged();
+                game.chunksChanged();
             }
         }
     }
