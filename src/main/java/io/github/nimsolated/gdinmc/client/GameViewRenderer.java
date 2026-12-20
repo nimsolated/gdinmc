@@ -31,6 +31,8 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -87,6 +89,9 @@ public final class GameViewRenderer {
     /** Minecraft's depth terms in this frame, the same for every game. */
     private static float depthAtInfinity;
     private static float depthPerInverseDistance;
+    /** Minecraft's projection times its model view in the last frame, and its camera then, for the client test run. */
+    private static final Matrix4f LAST_CLIP = new Matrix4f();
+    private static Vec3 lastCamera = Vec3.ZERO;
 
     private GameViewRenderer() {
     }
@@ -157,6 +162,53 @@ public final class GameViewRenderer {
         return GAMES[slot] == null ? 0 : GAMES[slot].picturesShown;
     }
 
+    /** Of those, the ones shown from a slot of the game's pool, for the client test run. */
+    static long picturesShared(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.picturesShared();
+    }
+
+    /** How far sharing the pictures of the game in {@code slot} on the GPU got, for the client test run. */
+    static SharedPictures.Proof shareProof(int slot) {
+        return GAMES[slot] == null ? SharedPictures.Proof.WAITING : GAMES[slot].share.proof();
+    }
+
+    /** The width of the images the game in {@code slot} shares its pictures in, or 0, for the client test run. */
+    static int sharedPoolWidth(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.poolWidth();
+    }
+
+    /** The GL objects the pool of the game in {@code slot} holds, for the client test run. */
+    static int sharedObjects(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.objects();
+    }
+
+    /** Whether the game in {@code slot} shows a picture it shared on the GPU, for the client test run. */
+    static boolean showsShared(int slot) {
+        ShownGame game = GAMES[slot];
+        return game != null && game.shows() && game.share.showsShared();
+    }
+
+    /** The time from each shown picture's VIEW to the frame that first shows it, added up over {@link #picturesShown}. */
+    static long delayNanos(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].delayNanos;
+    }
+
+    /**
+     * For the client test run: the pixel of Minecraft's last frame, counted from its top left, that shows the world point x, y, z, or
+     * false when the point is behind the camera.
+     */
+    static boolean screenPixel(double x, double y, double z, int[] pixel) {
+        Vector4f clip = LAST_CLIP.transform(new Vector4f((float) (x - lastCamera.x), (float) (y - lastCamera.y), (float) (z - lastCamera.z),
+                1f));
+        if (clip.w <= 0) {
+            return false;
+        }
+        var target = Minecraft.getInstance().getMainRenderTarget();
+        pixel[0] = (int) ((clip.x / clip.w * 0.5f + 0.5f) * target.width);
+        pixel[1] = (int) ((0.5f - clip.y / clip.w * 0.5f) * target.height);
+        return true;
+    }
+
     /** The full picture's side for a screen side of {@code screenPixels}: {@link #PICTURE_MARGIN} past each edge, whole pixels. */
     static int fullPictureSize(int screenPixels) {
         return screenPixels + 2 * Math.round(screenPixels * PICTURE_MARGIN / 2);
@@ -187,6 +239,8 @@ public final class GameViewRenderer {
         event.getProjectionMatrix().get(PROJECTION);
         event.getModelViewMatrix().get(MODEL_VIEW);
         Vec3 camera = event.getCamera().getPosition();
+        LAST_CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+        lastCamera = camera;
         for (ShownGame game : GAMES) {
             GameLink.View view = game == null ? null : game.game.view();
             if (view != null && view.isOpen()) {
@@ -283,6 +337,10 @@ public final class GameViewRenderer {
         private int shownWidth;
         private int shownHeight;
         private long picturesShown;
+        /** When each VIEW in {@link #sent} went out, by {@link System#nanoTime()}. */
+        private final long[] sentNanos = new long[SENT_POSES];
+        /** The time from each shown picture's VIEW to the frame that first shows it, added up. */
+        private long delayNanos;
         /** Whether Minecraft's camera sees anything the game draws, as of this frame. */
         private boolean drawing;
         /** The first VIEW after the game came back into view: older pictures do not show. */
@@ -363,6 +421,7 @@ public final class GameViewRenderer {
             int height = rect[3] - rect[1];
             view.send(Messages.encodeView(nextView, width, height, pose.origin, pose.basis, pose.tanLeft, pose.tanRight, pose.tanBottom,
                     pose.tanTop, pose.near, pose.far));
+            sentNanos[Math.floorMod(nextView, SENT_POSES)] = System.nanoTime();
             nextView++;
         }
 
@@ -435,6 +494,7 @@ public final class GameViewRenderer {
 
         private void show(int view, int colourTexture, int depthTexture, int width, int height) {
             shownPose.copy(sent[Math.floorMod(view, SENT_POSES)]);
+            delayNanos += System.nanoTime() - sentNanos[Math.floorMod(view, SENT_POSES)];
             shownView = view;
             shownColour = colourTexture;
             shownDepth = depthTexture;

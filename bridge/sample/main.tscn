@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://sample/minecraft_probe.gd" id="6_minecraft_probe"]
 [ext_resource type="Script" path="res://sample/sound_probe.gd" id="7_sound_probe"]
 [ext_resource type="Script" path="res://sample/input_markers.gd" id="8_input_markers"]
+[ext_resource type="Script" path="res://sample/noop_effect.gd" id="9_noop_effect"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_box"]
 
@@ -239,6 +240,13 @@ albedo_color = Color(0.95, 0.5, 0.1, 1)
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hud"]
 bg_color = Color(1, 0.53333336, 0, 1)
+
+; [P] The camera's effect, so the Bridge runs a game's effects before its depth pass.
+[sub_resource type="CompositorEffect" id="CompositorEffect_noop"]
+script = ExtResource("9_noop_effect")
+
+[sub_resource type="Compositor" id="Compositor_camera"]
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_noop")])
 
 [node name="Main" type="Node3D"]
 
@@ -705,6 +713,7 @@ transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 
 
 [node name="Camera" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 4)
+compositor = SubResource("Compositor_camera")
 
 [node name="ViewportWorld" type="SubViewportContainer" parent="."]
 visible = false

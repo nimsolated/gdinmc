@@ -5,6 +5,7 @@ extends GdUnitTestSuite
 
 const BridgeConnection := preload("res://addons/gdinmc_bridge/bridge_connection.gd")
 const BridgeProtocol := preload("res://addons/gdinmc_bridge/bridge_protocol.gd")
+const DepthEffect := preload("res://addons/gdinmc_bridge/game/depth_effect.gd")
 const FrameCapture := preload("res://addons/gdinmc_bridge/frame_capture.gd")
 const GameView := preload("res://addons/gdinmc_bridge/game/game_view.gd")
 const InputInjector := preload("res://addons/gdinmc_bridge/input_injector.gd")
@@ -144,6 +145,42 @@ func test_a_sky_draws_everywhere() -> void:
 	world_environment.environment = environment
 	add_child(world_environment)
 	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.EVERYWHERE, []))
+
+
+func test_the_depth_pass_runs_after_the_transparent_surfaces_on_the_resolved_depth() -> void:
+	var effect := DepthEffect.new()
+	assert_int(effect.effect_callback_type).is_equal(CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT)
+	assert_bool(effect.access_resolved_depth).is_true()
+
+
+func test_the_picture_camera_runs_the_game_camera_s_effects_then_the_depth_pass() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._depth_effect = DepthEffect.new()
+	var game_effect := CompositorEffect.new()
+	var game_compositor := Compositor.new()
+	game_compositor.compositor_effects = [game_effect]
+	view._follow_game_effects(game_compositor, null)
+
+	assert_array(view._compositor.compositor_effects).is_equal([game_effect, view._depth_effect])
+	assert_array(game_compositor.compositor_effects).is_equal([game_effect])
+
+
+func test_without_a_camera_compositor_the_picture_takes_the_world_environment_s() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	view._depth_effect = DepthEffect.new()
+	var game_effect := CompositorEffect.new()
+	var world_environment: WorldEnvironment = auto_free(WorldEnvironment.new())
+	world_environment.compositor = Compositor.new()
+	world_environment.compositor.compositor_effects = [game_effect]
+	add_child(world_environment)
+	view._follow_game_effects(null, view._picture.find_world_3d())
+
+	assert_array(view._compositor.compositor_effects).is_equal([game_effect, view._depth_effect])
+	world_environment.compositor = null
+	view._follow_game_effects(null, view._picture.find_world_3d())
+	assert_array(view._compositor.compositor_effects).is_equal([view._depth_effect])
 
 
 func test_the_2d_shows_on_the_screen_of_a_3d_scene_while_some_is_visible() -> void:
