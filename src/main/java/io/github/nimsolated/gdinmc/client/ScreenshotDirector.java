@@ -59,7 +59,8 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture arrives in Focus at the window's size. Then F5 in the editor starts the game (ADR 0006) in two instances,
+ * editor's picture arrives in Focus at the window's size. It grows the window to 1920x1080, counts the editor's pictures a second
+ * there for 10 seconds and shrinks it back (#115). Then F5 in the editor starts the game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
@@ -130,6 +131,10 @@ public final class ScreenshotDirector {
      * as the bodies start to fall, and the bodies of a game starved that long missed the default 20 seconds.
      */
     private static final int TICKS_TO_WAIT_FOR_THE_BLOCKS = 1200;
+    /** The size of #115's count of the editor's pictures a second. */
+    private static final int SPEED_WIDTH = 1920;
+    private static final int SPEED_HEIGHT = 1080;
+    private static final long NANOS_TO_COUNT_PICTURES = 10_000_000_000L;
     /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
     private static final int CHUNKS_AWAY = 600;
     /** How long the server's chunk count must hold still after the trip: its chunks there are made and gone. */
@@ -138,7 +143,7 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_SETTLE_THE_SERVER = 2400;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
+        GROWING_THE_WINDOW, COUNTING_THE_PICTURES, SHRINKING_THE_WINDOW, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
         COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
@@ -158,6 +163,10 @@ public final class ScreenshotDirector {
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
     private static int ticksAtRest;
+    private static long picturesAtCountStart;
+    private static long nanosAtCountStart;
+    private static int widthBeforeTheCount;
+    private static int heightBeforeTheCount;
     /** Where the Owner stood before the chunk check moved them, and how many of game 0's cells held a block there. */
     private static Vec3 beforeTheTrip;
     private static int cellsBeforeTheTrip;
@@ -253,6 +262,35 @@ public final class ScreenshotDirector {
                         && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    widthBeforeTheCount = minecraft.getWindow().getWidth();
+                    heightBeforeTheCount = minecraft.getWindow().getHeight();
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), SPEED_WIDTH, SPEED_HEIGHT);
+                    enter(Phase.GROWING_THE_WINDOW);
+                }
+            }
+            case GROWING_THE_WINDOW -> {
+                // CI's window manager may keep a window on its 1920x1080 screen smaller than that, so any larger size counts.
+                if (waitUntil(minecraft.getWindow().getWidth() > widthBeforeTheCount && fitsTheWindow(minecraft, session.latestFrameSize()),
+                        "the editor's picture in the window grown to %dx%d".formatted(SPEED_WIDTH, SPEED_HEIGHT), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
+                    LOGGER.info("[screenshots] Counting the editor's pictures at {}", session.latestFrameSize());
+                    picturesAtCountStart = session.framesReceived();
+                    nanosAtCountStart = System.nanoTime();
+                    enter(Phase.COUNTING_THE_PICTURES);
+                }
+            }
+            case COUNTING_THE_PICTURES -> {
+                long nanos = System.nanoTime() - nanosAtCountStart;
+                if (nanos >= NANOS_TO_COUNT_PICTURES) {
+                    LOGGER.info("[screenshots] At {} with {} pictures in flight, {} of the editor's pictures a second reached Minecraft",
+                            session.latestFrameSize(), EditorSession.CREDITS_IN_FLIGHT, String.format(Locale.ROOT, "%.1f",
+                                    (session.framesReceived() - picturesAtCountStart) * 1e9 / nanos));
+                    GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), widthBeforeTheCount, heightBeforeTheCount);
+                    enter(Phase.SHRINKING_THE_WINDOW);
+                }
+            }
+            case SHRINKING_THE_WINDOW -> {
+                if (waitUntil(minecraft.getWindow().getWidth() == widthBeforeTheCount && fitsTheWindow(minecraft, session.latestFrameSize()),
+                        "the editor's picture at the window's size again", TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     GameBlocks.answersHeldTicks = ANSWERS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     presses = 1;
