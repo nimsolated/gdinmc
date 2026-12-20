@@ -8,12 +8,14 @@ import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.game.StringTable;
 import java.nio.ByteBuffer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -80,7 +82,8 @@ final class GameWorld implements Queries.Reader {
         long dayTime = level.getDayTime();
         int flags = (ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0) | ServerWrites.flags();
         worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, (int) Math.floorMod(dayTime, TICKS_PER_DAY),
-                (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1), level.getThunderLevel(1), dimension);
+                (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1), level.getThunderLevel(1), dimension,
+                Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER));
         game.send(worldMessage);
     }
 

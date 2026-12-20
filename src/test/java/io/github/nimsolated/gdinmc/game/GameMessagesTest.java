@@ -235,7 +235,7 @@ class GameMessagesTest {
     @Test
     void worldMatchesTheExampleAndReusesABigEnoughBuffer() {
         ByteBuffer big = ByteBuffer.allocate(64);
-        ByteBuffer world = GameMessages.encodeWorld(big, 1234, 0, 6000, 3, 0.5f, 0.25f, 4);
+        ByteBuffer world = GameMessages.encodeWorld(big, 1234, 0, 6000, 3, 0.5f, 0.25f, 4, 0.75f);
         assertSame(big, world);
         assertArrayEquals(examples.get("world"), bytes(world));
     }

@@ -111,8 +111,10 @@ the picture has nothing, and the object's edge stretches across that gap until t
 The game's window sits behind Minecraft's, at its place and size, and Minecraft keeps the focus. Nobody sees that window, so
 the game draws without vsync, up to 240 frames a second unless the project sets its own Max FPS, and each camera Minecraft
 sends is drawn without waiting for the screen's refresh. The game plays its sound as it
-would in its own window, heard from your camera, at Godot's volume and apart from Minecraft's sliders. It goes quiet while
-Minecraft is paused.
+would in its own window, heard from your camera, at Minecraft's master volume. The Bridge keeps an amplifier as the last
+effect on the game's Master bus and sets it from that slider, so the game's own bus volumes and effects stay as its project
+sets them. A change in the pause menu reaches the game once the world runs again. The game goes quiet while Minecraft is
+paused.
 
 Press `K` while a game plays to control it (`[P]` key and name, "Control the game" in Controls). Every key, click, pointer move
 and wheel turn then goes to the game, as Focus gives them to the editor, while the world keeps running. The pointer falls on the
@@ -608,7 +610,9 @@ with the sky round it, though the game sends only the box round its Controls. Th
 regions back 20 ticks, about as long as CI's Minecraft takes, and the sample's `FrontBall`, `Character` and `DropBall` must still
 come to rest on the floor in both games. `DropBall` starts 5 blocks over the floor, far from the other bodies.
 Then `G` brings Focus back, which does not pause the games. The run moves you 600 blocks east and waits until game 0 holds no
-block, as its chunks unload, then moves you back and waits until its blocks come again with the chunks. `F8`
+block, as its chunks unload, then moves you back and waits until its blocks come again with the chunks. With every other
+sound source at 0, so nothing is heard, Minecraft's master volume goes to 1, where the sample's `Quiet` marker must stay down in
+both games, then back to 0, where it must rise. `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
