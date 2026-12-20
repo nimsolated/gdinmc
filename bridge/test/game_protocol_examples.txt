@@ -2,8 +2,8 @@
 # Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, game protocol 9, token "abc123"
-hello = 0d00000001090000000600616263313233
+# HELLO, game protocol 10, token "abc123"
+hello = 0d000000010a0000000600616263313233
 # WELCOME, game 3
 welcome = 050000006503000000
 # VIEW_HELLO, token "abc123", game 3, window 0x000a0b2c, process 4242
@@ -29,8 +29,8 @@ query = 120000000d07000000010000c03f000000c00000803e
 query_saved_data = 0a0000000d0b000000042a000000
 # STRINGS from index 1: "minecraft:oak_stairs", "facing", "east", "minecraft:overworld" and "minecraft:plains"
 strings = 5400000069010000000500000014006d696e6563726166743a6f616b5f7374616972730600666163696e6704006561737413006d696e6563726166743a6f766572776f726c6410006d696e6563726166743a706c61696e73
-# WORLD: tick 1234, no flags, time of day 6000 on day 3, rain 0.5, thunder 0.25, in dimension string 4
-world = 1a0000006ad20400000070170000030000000000003f0000803e04000000
+# WORLD: tick 1234, no flags, time of day 6000 on day 3, rain 0.5, thunder 0.25, in dimension string 4, master volume 0.75
+world = 1e0000006ad20400000070170000030000000000003f0000803e040000000000403f
 # PLACEMENT of an origin at (10.25, -58.375, -4.5) facing north, 2 quarter turns: the cells count from the block corner
 # (10, -59, -5), which sits at (-0.25, -0.625, -0.5) in the game's space
 placement = 1a0000006d0a000000c5fffffffbffffff000080be000020bf000000bf02

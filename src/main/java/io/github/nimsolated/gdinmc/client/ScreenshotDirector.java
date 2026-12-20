@@ -69,7 +69,9 @@ import org.slf4j.Logger;
  *
  * <p>Then G brings Focus back, which does not pause the games. The run moves the Owner 600 blocks east and waits until game 0's blocks
  * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). Last it waits until the
- * server's chunk count holds still, since a chunk the server still makes at the stop keeps it from saving. F8 in Focus stops both
+ * server's chunk count holds still, since a chunk the server still makes at the stop keeps it from saving. With every other sound
+ * source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both games, then back to 0, where
+ * it must rise (#157). F8 in Focus stops both
  * games and leaves no body or picture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
  * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
  * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
@@ -136,10 +138,14 @@ public final class ScreenshotDirector {
     private static final int TICKS_SETTLED = 40;
     /** How long the server may take to finish the chunks of the trip. CI's server makes them slowly beside its software rendering. */
     private static final int TICKS_TO_SETTLE_THE_SERVER = 2400;
+    /** The sample's Quiet marker, which rises by 1 from QUIET_REST_Y while the game plays at -60 dB or lower. */
+    private static final float QUIET_SCALE = 0.63f;
+    private static final double QUIET_REST_Y = -20;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
         COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
+        TURNING_THE_VOLUME_UP, TURNING_THE_VOLUME_DOWN,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -179,7 +185,10 @@ public final class ScreenshotDirector {
             var options = Minecraft.getInstance().options;
             options.onboardAccessibility = false;
             options.narrator().set(NarratorStatus.OFF);
-            options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.0);
+            // Every other source at 0 keeps the run silent while the volume check turns the master volume up.
+            for (SoundSource source : SoundSource.values()) {
+                options.getSoundSourceOptionInstance(source).set(0.0);
+            }
             options.tutorialStep = TutorialSteps.NONE;
             // The sample's games set these through object paths in every run, and the options file keeps them.
             options.fov().set(RUN_FOV);
@@ -337,6 +346,22 @@ public final class ScreenshotDirector {
                 if (waitUntil(ticksSettled >= TICKS_SETTLED, "the server's chunk count to hold still after the trip, at %d now"
                         .formatted(chunks), TICKS_TO_SETTLE_THE_SERVER)) {
                     LOGGER.info("[screenshots] The server's chunks settled at {} after the trip", chunks);
+                    minecraft.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(1.0);
+                    enter(Phase.TURNING_THE_VOLUME_UP);
+                }
+            }
+            case TURNING_THE_VOLUME_UP -> {
+                if (waitUntil(quiet(0) == Boolean.FALSE && quiet(1) == Boolean.FALSE, "both games to play aloud at Minecraft's master volume 1, their Quiet markers"
+                        + " at %s and %s".formatted(quietHeight(0), quietHeight(1)))) {
+                    LOGGER.info("[screenshots] At Minecraft's master volume 1 both games play aloud");
+                    minecraft.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.0);
+                    enter(Phase.TURNING_THE_VOLUME_DOWN);
+                }
+            }
+            case TURNING_THE_VOLUME_DOWN -> {
+                if (waitUntil(quiet(0) == Boolean.TRUE && quiet(1) == Boolean.TRUE, "both games to fall quiet at Minecraft's master volume 0, their Quiet markers"
+                        + " at %s and %s".formatted(quietHeight(0), quietHeight(1)))) {
+                    LOGGER.info("[screenshots] At Minecraft's master volume 0 both games fall quiet");
                     enter(Phase.FOCUS_TO_STOP);
                 }
             }
@@ -413,6 +438,18 @@ public final class ScreenshotDirector {
         Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
                 message -> LOGGER.info("[screenshots] {}", message.getString()));
         pendingShot = null;
+    }
+
+    /** Whether the sample's Quiet marker in the game in {@code slot} has risen, as the game plays at -60 dB or lower, or null without it. */
+    private static Boolean quiet(int slot) {
+        double[] place = markerPlace(slot, QUIET_SCALE);
+        return place == null ? null : place[1] - QUIET_REST_Y > 0.5;
+    }
+
+    /** How high the Quiet marker of the game in {@code slot} stands over its rest, or "none" without it. */
+    private static String quietHeight(int slot) {
+        double[] place = markerPlace(slot, QUIET_SCALE);
+        return place == null ? "none" : String.format(Locale.ROOT, "%.2f", place[1] - QUIET_REST_Y);
     }
 
     /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */

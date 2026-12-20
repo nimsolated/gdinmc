@@ -10,6 +10,7 @@ const GameBlocks := preload("game_blocks.gd")
 const GameConnection := preload("game_connection.gd")
 const GameProtocol := preload("game_protocol.gd")
 const GameView := preload("game_view.gd")
+const GameVolume := preload("game_volume.gd")
 const MinecraftWorld := preload("minecraft_world.gd")
 const SceneTracker := preload("scene_tracker.gd")
 ## [P] How long the game's start waits for Minecraft's first values, in milliseconds.
@@ -19,6 +20,7 @@ var _connection: GameConnection
 ## Signals hold no reference to it, so this does.
 var _tracker: SceneTracker
 var _blocks: GameBlocks
+var _volume: GameVolume
 ## Whether Minecraft's first WORLD came, with the first values the Minecraft classes read.
 var _has_values := false
 
@@ -50,6 +52,9 @@ func _exit_tree() -> void:
 		_connection = null
 	_tracker = null
 	_blocks = null
+	if _volume:
+		_volume.end()
+		_volume = null
 	var world := Minecraft._world
 	# Out first, so a script whose wait ends here meets a game outside Minecraft and asks nothing more.
 	Minecraft._world = null
@@ -64,6 +69,7 @@ func _on_message(message: Dictionary) -> void:
 			if _tracker == null:
 				_tracker = SceneTracker.new(get_tree(), _connection, self)
 				_blocks = GameBlocks.new(_connection)
+				_volume = GameVolume.new()
 				add_child(_blocks)
 				var bodies := EntityBodies.new(_blocks)
 				add_child(bodies)
@@ -90,7 +96,9 @@ func _on_message(message: Dictionary) -> void:
 				GameProtocol.MessageType.ANSWER, GameProtocol.MessageType.ACTION_RESULTS:
 			if Minecraft._world != null:
 				Minecraft._world.take(message)
-				_has_values = _has_values or message[&"type"] == GameProtocol.MessageType.WORLD
+				if message[&"type"] == GameProtocol.MessageType.WORLD:
+					_has_values = true
+					_volume.follow(message[&"volume"])
 		_:
 			if _blocks != null:
 				_blocks.take(message)
