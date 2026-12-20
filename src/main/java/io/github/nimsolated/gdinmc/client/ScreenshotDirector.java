@@ -68,7 +68,8 @@ import org.slf4j.Logger;
  * rest on the floor in both games (#164).
  *
  * <p>Then G brings Focus back, which does not pause the games. The run moves the Owner 600 blocks east and waits until game 0's blocks
- * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). F8 in Focus stops both
+ * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). Last it waits until the
+ * server's chunk count holds still, since a chunk the server still makes at the stop keeps it from saving. F8 in Focus stops both
  * games and leaves no body or picture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
  * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
  * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
@@ -126,10 +127,14 @@ public final class ScreenshotDirector {
     private static final int TICKS_AT_REST = 20;
     /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
     private static final int CHUNKS_AWAY = 600;
+    /** How long the server's chunk count must hold still after the trip: its chunks there are made and gone. */
+    private static final int TICKS_SETTLED = 40;
+    /** How long the server may take to finish the chunks of the trip. CI's server makes them slowly beside its software rendering. */
+    private static final int TICKS_TO_SETTLE_THE_SERVER = 2400;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
-        COMING_BACK_TO_THE_CHUNKS, FOCUS_TO_STOP,
+        COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -151,6 +156,10 @@ public final class ScreenshotDirector {
     /** Where the Owner stood before the chunk check moved them, and how many of game 0's cells held a block there. */
     private static Vec3 beforeTheTrip;
     private static int cellsBeforeTheTrip;
+    /** The server's chunk count as its thread last gave it, and how long it has held still. */
+    private static volatile int serverChunks = -1;
+    private static int lastServerChunks = -1;
+    private static int ticksSettled;
 
     private ScreenshotDirector() {
     }
@@ -308,6 +317,19 @@ public final class ScreenshotDirector {
                 if (waitUntil(cells != null && cells.size() > 0, "game 0's blocks to come back with their chunks")) {
                     LOGGER.info("[screenshots] Game 0's {} blocks went with their chunks {} blocks east of them, and {} came back with them",
                             cellsBeforeTheTrip, CHUNKS_AWAY, cells.size());
+                    enter(Phase.SETTLING_THE_SERVER);
+                }
+            }
+            case SETTLING_THE_SERVER -> {
+                // Vanilla's stop waits for every chunk the server still makes, and one it never finishes held CI's run until its limit.
+                IntegratedServer server = minecraft.getSingleplayerServer();
+                server.execute(() -> serverChunks = server.overworld().getChunkSource().getLoadedChunksCount());
+                int chunks = serverChunks;
+                ticksSettled = chunks >= 0 && chunks == lastServerChunks ? ticksSettled + 1 : 0;
+                lastServerChunks = chunks;
+                if (waitUntil(ticksSettled >= TICKS_SETTLED, "the server's chunk count to hold still after the trip, at %d now"
+                        .formatted(chunks), TICKS_TO_SETTLE_THE_SERVER)) {
+                    LOGGER.info("[screenshots] The server's chunks settled at {} after the trip", chunks);
                     enter(Phase.FOCUS_TO_STOP);
                 }
             }
