@@ -97,8 +97,9 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_SETTLE_IN_THE_WORLD = 60;
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear",
-            // The floor's layer around the spawn clear of earlier runs' gold, and the one pig the games change, which stays put.
-            "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~ ~4 minecraft:air",
+            // The two layers over the floor around the spawn clear of earlier runs' gold and emerald, and the one pig the games
+            // change, which stays put.
+            "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~1 ~4 minecraft:air",
             "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air",
             "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
@@ -123,6 +124,10 @@ public final class ScreenshotDirector {
     private static final long NOON = 6000;
     /** The scale of the sample's WroteBlock marker, which rises by 1 once its game set its gold block and read it back. */
     private static final float WROTE_BLOCK_SCALE = 0.56f;
+    /** The scale of the sample's Commanded marker, which rises by 1 once its game's commands ran as they should. */
+    private static final float COMMANDED_SCALE = 0.57f;
+    /** Where the sample's EMERALD_COMMAND sets its block from the Owner's feet. */
+    private static final BlockPos EMERALD_FROM_OWNER = new BlockPos(-3, 1, -4);
     /** The sample's GOLD_SPOT: x and z in the game's space of the gold block each game sets, level with the Owner's feet. */
     private static final double[] GOLD_SPOT = {-3.5, -2.5};
     /** The pig the setup summons, as the sample's PIG_UUID, and where the sample moves it from the Owner's feet, and its name. */
@@ -301,13 +306,16 @@ public final class ScreenshotDirector {
                 long time = minecraft.level.getDayTime() % 24000;
                 boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
                         && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft)
-                        && ownerWritten(minecraft);
+                        && ownerWritten(minecraft) && rose(0, COMMANDED_SCALE) && rose(1, COMMANDED_SCALE) && emeraldSet(minecraft);
                 if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
-                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, and the Owner %s")
+                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, the Owner %s, Commanded at"
+                        + " %s and %s, and the emerald block at %b")
                         .formatted(time, height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE),
-                        height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft)))) {
-                    LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back, and"
-                            + " moved, lit, named and hurt the pig, and gave the Owner apples and night vision");
+                        height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft),
+                        height(0, COMMANDED_SCALE), height(1, COMMANDED_SCALE), emeraldSet(minecraft)))) {
+                    LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back,"
+                            + " moved, lit, named and hurt the pig, gave the Owner apples and night vision, and ran commands: the time came"
+                            + " back as a result, the emerald block was set, and a bad command failed with text");
                     runCommands(minecraft, List.of("time set noon"));
                     enter(Phase.SHOOTING_THE_WRITE);
                 }
@@ -494,6 +502,11 @@ public final class ScreenshotDirector {
         double[] spot = {GOLD_SPOT[0], 0, GOLD_SPOT[1]};
         GamePlay.placement(slot).toWorld(spot);
         return minecraft.level.getBlockState(BlockPos.containing(spot[0], minecraft.player.getY() + 0.5, spot[2])).is(Blocks.GOLD_BLOCK);
+    }
+
+    /** Whether the client's world has the emerald block the sample's command set from the Owner's feet. */
+    private static boolean emeraldSet(Minecraft minecraft) {
+        return minecraft.level.getBlockState(minecraft.player.blockPosition().offset(EMERALD_FROM_OWNER)).is(Blocks.EMERALD_BLOCK);
     }
 
     /** The run's pig in the client's world, or null. */

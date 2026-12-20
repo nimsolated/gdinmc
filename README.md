@@ -399,6 +399,19 @@ func _ready() -> void:
 		print("A new day starts.")
 ```
 
+`Minecraft.run_command(command)` runs any command on the server as the Owner, as if you typed it in chat, with or without its
+slash. Use it for what the typed changes do not reach, such as scoreboards, game rules or another mod's commands. Once the command
+ran, it gives a Dictionary with `&"success"`, `&"result"` and `&"output"`. `&"result"` is the number the command gives `/execute
+store result`. `&"output"` is the text the command would have shown you in chat, a line for each message, up to 4096 bytes. A
+command that fails, or that Minecraft cannot parse, gives `&"success"` false and says why in `&"output"`. It gives null when the
+server did not run the command, which also fires `write_failed`, and outside Minecraft.
+
+```gdscript
+var ran: Variant = await Minecraft.run_command("setblock ~ ~-1 ~ minecraft:emerald_block")
+if ran != null and not ran[&"success"]:
+	print("Minecraft said: ", ran[&"output"])
+```
+
 The server makes every change ([ADR 0010](docs/adr/0010-the-game-changes-minecraft-under-the-servers-rules.md)). In singleplayer,
 and on a LAN world you host, your game may change Minecraft unless the server's `gameWrites` is off. On a server, a player's game
 needs the server's `gameWrites` on and the player's permission level at least the server's `writePermissionLevel`, 2 by default,
@@ -406,12 +419,19 @@ the level `/time` needs. Your game changes another player only where the server'
 and gets `&"other_player"` otherwise. `Minecraft.can_write()` says whether the server lets your game change Minecraft now. A player's games
 may make 256 changes in one server tick together, and the server refuses the rest as `&"rate"`. A change the server has not
 answered after 100 ticks gives false with `&"timeout"`. To keep your own games from changing anything, turn off Let my games
-change Minecraft in Mods, GDinMC, Config.
+change Minecraft in Mods, GDinMC, Config. That setting also stops their commands.
+
+A command needs the server's `gameWrites` on and the player's permission level at least the server's `commandPermissionLevel`, 2
+by default. It runs at the player's own level, so it does only what the player could type. The host of a singleplayer or LAN
+world runs commands at level 4, also with cheats off. `Minecraft.can_run_commands()` says whether the server lets your game run
+commands now. A player's games may run 20 commands at once and then 10 a second, and the server refuses the rest as `&"rate"`. A
+dedicated server logs each command a game runs and tells its operators what the command did, as for a command a player types.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
 handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, `set_time`, `set_weather`,
-`set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `write_failed` and its reasons, the limits of changes, the server configs
-`serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel` and `writeOtherPlayers`, and the client config
+`set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `run_command`, `can_run_commands`, `write_failed` and its
+reasons, the limits of changes and commands, the server configs `serverValues`, `readOtherPlayers`, `gameWrites`,
+`writePermissionLevel`, `writeOtherPlayers` and `commandPermissionLevel`, and the client config
 `allowGameWrites`.
 
 ## Watching
@@ -465,9 +485,10 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 | `serverValues` | true | true or false | Whether the server sends players' games the values only it knows: effects, every attribute, targets and saved data |
 | `readOtherPlayers` | false | true or false | Whether a player's game may read other players' hunger, saturation, XP, selected slot, inventory, effects and saved data. A player's saved data holds their ender chest, where they stand, their spawn point and more |
-| `gameWrites` | true | true or false | Whether a player's game may change Minecraft: the time, the weather, blocks and entities. Off, no game changes anything, also the host's in singleplayer and on LAN |
+| `gameWrites` | true | true or false | Whether a player's game may change Minecraft: the time, the weather, blocks and entities, and run commands. Off, no game changes anything, also the host's in singleplayer and on LAN |
 | `writePermissionLevel` | 2 | 0 to 4 | The permission level a player needs before their game may change Minecraft. The host of a singleplayer or LAN world needs none |
 | `writeOtherPlayers` | false | true or false | Whether a player's game may change other players: move them, name them, set them on fire and more. The host of a singleplayer or LAN world may always |
+| `commandPermissionLevel` | 2 | 0 to 4 | The permission level a player needs before their game may run commands, which run at the player's own level. The host of a singleplayer or LAN world needs none and runs them at level 4 |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
 change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
@@ -527,7 +548,10 @@ midnight through the server as it starts in the test world, so the client's time
 marker must rise in both games once each reads midnight back. Each game also sets a gold block at the same point of its own space,
 level with the player's feet, so the two land 16 blocks apart, and its `WroteBlock` marker rises once it reads the block back. Both
 games move the run's pig 3 blocks east and 4 north of the player, make it glow, name it and set its health to 3, put 5 golden
-apples in the player's hotbar slot 8 and give the player night vision, and the client must see all of it. The run sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
+apples in the player's hotbar slot 8 and give the player night vision, and the client must see all of it. Each game then runs
+three commands as the player: `time query daytime` must give the result 18000, a `setblock` sets an emerald block on top of
+game 0's gold block, and a command Minecraft cannot parse must fail with text. The sample's `Commanded` marker rises in each
+game once all three did, and the client must see the emerald block. The run sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -581,7 +605,9 @@ saved data came back whole through its payload's codec, and that the server send
 fourth says that a body of two changes, day 1 at midnight and thunder for 600 ticks, came through both change payloads' codecs and
 the server's own code that makes them with two ok results, and that the overworld then holds that time and that weather. It
 also sets a block and the health, absorption, effects, armour, saved data and other values of a pig and a fake player, refuses
-the fake player's saved data, and checks that each change landed. CI runs it in the `server` job.
+the fake player's saved data, and checks that each change landed. Last, it runs `time set 1000` as a host's game does, which must
+succeed with the result 1000 and set the time, and a command Minecraft cannot parse, which must fail with text. CI runs it in the
+`server` job.
 
 ## Run
 

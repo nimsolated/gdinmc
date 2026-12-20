@@ -281,10 +281,22 @@ func test_an_unknown_weather_and_ticks_below_minus_one_stay_for_minecraft_to_ref
 
 func test_action_results_match_the_examples() -> void:
 	var results := GameProtocol.MessageType.ACTION_RESULTS
+	var no_detail: Array[PackedByteArray] = [PackedByteArray()]
+	var bad: Array[PackedByteArray] = ["bad".to_utf8_buffer()]
 	assert_dict(GameProtocol.decode(_examples["action_result_ok"])).is_equal({&"type": results,
-			&"requests": PackedInt64Array([7]), &"codes": PackedByteArray([0]), &"details": PackedStringArray([""])})
+			&"requests": PackedInt64Array([7]), &"codes": PackedByteArray([0]), &"details": no_detail})
 	assert_dict(GameProtocol.decode(_examples["action_result_invalid"])).is_equal({&"type": results,
-			&"requests": PackedInt64Array([9]), &"codes": PackedByteArray([6]), &"details": PackedStringArray(["bad"])})
+			&"requests": PackedInt64Array([9]), &"codes": PackedByteArray([6]), &"details": bad})
+
+
+func test_a_command_and_its_result_match_the_examples() -> void:
+	var actions := GameProtocol.begin_actions()
+	GameProtocol.put_action(actions, 1, GameProtocol.ActionOp.COMMAND, "time set 1000".to_utf8_buffer())
+	assert_array(GameProtocol.end_actions(actions, 1)).is_equal(_examples["command_action"])
+	var result := GameProtocol.decode(_examples["command_result"])
+	assert_dict(GameProtocol.command_result(result[&"details"][0])).is_equal(
+			{&"success": true, &"result": 1000, &"output": "Set the time to 1000"})
+	assert_object(GameProtocol.command_result(PackedByteArray([1, 0, 0, 0]))).is_null()
 
 
 func test_action_results_whose_detail_runs_past_the_message_or_with_bytes_after_it_are_refused() -> void:

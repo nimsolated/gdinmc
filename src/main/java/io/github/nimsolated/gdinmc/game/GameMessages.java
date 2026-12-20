@@ -92,6 +92,8 @@ public final class GameMessages {
     public static final int WORLD_SERVER_VALUES = 1 << 1;
     /** [P] WORLD's flag for a player whose game the server lets make typed writes. */
     public static final int WORLD_WRITES = 1 << 2;
+    /** [P] WORLD's flag for a player whose game the server lets run commands. */
+    public static final int WORLD_COMMANDS = 1 << 3;
 
     // PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
     public static final int KNOWN_STATS = 1;

@@ -277,6 +277,21 @@ class GameMessagesTest {
         assertArrayEquals(bytes(expected.flip()), bytes(results.flip()));
     }
 
+    /** The command's text is the whole payload, and the server's result body is the example's, as the client passes it on. */
+    @Test
+    void theCommandExampleFitsAndTheServersCommandResultIsItsExample() throws ProtocolException {
+        ByteBuffer actions = payload("command_action");
+        assertEquals(1, Actions.check(actions));
+        int at = actions.position();
+        int bytes = Actions.payloadBytes(actions, at);
+        assertEquals(List.of(1, Actions.COMMAND, true), List.of(Actions.request(actions, at), Actions.op(actions, at),
+                Actions.fits(Actions.COMMAND, bytes)));
+        assertEquals("time set 1000", StandardCharsets.UTF_8.decode(actions.slice(at + Actions.ACTION_HEADER_BYTES, bytes)).toString());
+        ByteBuffer results = Actions.appendCommandResult(Actions.startResults(ByteBuffer.allocate(8)), 1, true, 1000,
+                "Set the time to 1000", Actions.MAX_DETAIL_BYTES);
+        assertArrayEquals(bytes(payload("command_result")), bytes(results.flip()));
+    }
+
     @Test
     void theBlockAndEntityActionsExampleFitsEachOpAndHoldsItsValues() throws ProtocolException {
         ByteBuffer actions = payload("block_and_entity_actions");

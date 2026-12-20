@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.writing;
 
 import io.github.nimsolated.gdinmc.game.GameMessages;
+import io.github.nimsolated.gdinmc.reading.ReadRules;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -9,14 +10,21 @@ import java.util.UUID;
  * Who may change Minecraft through their game, on the server (ADR 0010). The server config's {@code gameWrites} turns it all off.
  * Past that, the singleplayer world's or the LAN world's host may do everything, with cheats on or off, since the integrated server
  * runs in the host's own process. Everyone else needs the config's permission level, and the config's {@code writeOtherPlayers} to
- * change another player. Each player has a limit of
- * {@link #TYPED_OPS_PER_TICK} typed writes a tick, also counting the refused ones. Server thread only. Plain Java, so the unit tests
- * run it without the game.
+ * change another player. Commands need the config's command level instead, and the host runs them at level 4. Each player has a limit
+ * of {@link #TYPED_OPS_PER_TICK} typed writes a tick and {@link #COMMAND_BURST} commands at once, one more every
+ * {@link #TICKS_PER_COMMAND} ticks, also counting the refused ones. Server thread only. Plain Java, so the unit tests run it without
+ * the game.
  */
 public final class WriteRules {
 
     /** [P] A player's game may make this many typed writes in one server tick. */
     public static final int TYPED_OPS_PER_TICK = 256;
+    /** [P] A player's games may run one command every this many ticks, 10 a second, past a burst. */
+    public static final int TICKS_PER_COMMAND = 2;
+    /** [P] A player's games may run this many commands at once. */
+    public static final int COMMAND_BURST = 20;
+    /** The permission level of the host's commands, an owner's: their game writes everything in their own world. */
+    public static final int HOST_COMMAND_LEVEL = 4;
 
     private final Map<UUID, Writer> writers = new HashMap<>();
 
@@ -27,6 +35,7 @@ public final class WriteRules {
         int flagsSent = -1;
         long tick = Long.MIN_VALUE;
         int typedOps;
+        final ReadRules.Bucket commands = new ReadRules.Bucket(TICKS_PER_COMMAND, COMMAND_BURST);
     }
 
     /** Where the relay sends a subscriber's write flags. */
@@ -35,12 +44,18 @@ public final class WriteRules {
     }
 
     /** The server's write settings, read once per payload or tick. */
-    public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers) {
+    public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers, int commandPermissionLevel) {
     }
 
     /** WORLD's write flags for a player of permission level {@code level}, the host when {@code host}. */
     public static int flags(Settings settings, int level, boolean host) {
-        return mayWrite(settings, level, host) ? GameMessages.WORLD_WRITES : 0;
+        return (mayWrite(settings, level, host) ? GameMessages.WORLD_WRITES : 0)
+                | (mayRunCommands(settings, level, host) ? GameMessages.WORLD_COMMANDS : 0);
+    }
+
+    /** The permission level a command of {@code player}'s game runs at: their own, or the host's {@link #HOST_COMMAND_LEVEL}. */
+    public static int commandLevel(int level, boolean host) {
+        return host ? Math.max(level, HOST_COMMAND_LEVEL) : level;
     }
 
     /** {@code player}'s game starts or stops reading and writing Minecraft. A start tells them the flags they have now. */
@@ -87,6 +102,21 @@ public final class WriteRules {
         return mayWrite(settings, level, host) ? Actions.OK : Actions.PERMISSION;
     }
 
+    /**
+     * The result of {@code player}'s command at server tick {@code tick}: {@link Actions#OK} when the server goes on to run it, at
+     * {@link #commandLevel}, else why not. Every command counts against the limit, also one that is refused.
+     */
+    public int command(UUID player, int level, boolean host, long tick, Settings settings) {
+        Writer writer = writers.computeIfAbsent(player, ignored -> new Writer());
+        if (!writer.commands.take(tick)) {
+            return Actions.RATE;
+        }
+        if (!settings.gameWrites()) {
+            return Actions.OFF;
+        }
+        return mayRunCommands(settings, level, host) ? Actions.OK : Actions.PERMISSION;
+    }
+
     public void logout(UUID player) {
         writers.remove(player);
     }
@@ -97,5 +127,9 @@ public final class WriteRules {
 
     private static boolean mayWrite(Settings settings, int level, boolean host) {
         return settings.gameWrites() && (host || level >= settings.writePermissionLevel());
+    }
+
+    private static boolean mayRunCommands(Settings settings, int level, boolean host) {
+        return settings.gameWrites() && (host || level >= settings.commandPermissionLevel());
     }
 }

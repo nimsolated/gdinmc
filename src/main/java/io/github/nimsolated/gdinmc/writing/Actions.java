@@ -75,6 +75,11 @@ public final class Actions {
     public static final int INVENTORY_SLOT = 34;
     /** An item entity's: then an i32 count, then the item as {@code /give} takes it. */
     public static final int ITEM = 35;
+    /**
+     * A command's text, as a player types it, with or without its slash. Its ok result's detail is {@link #COMMAND_RESULT_BYTES}, a u8
+     * of 1 when it succeeded and an i32 of its result, then its output.
+     */
+    public static final int COMMAND = 40;
 
     // [P] The result codes.
     public static final int OK = 0;
@@ -132,7 +137,9 @@ public final class Actions {
     public static final int MAX_DETAIL_BYTES = 4096;
     /** [P] The most UTF-8 bytes of a text in an action, such as a block's or a name. */
     public static final int MAX_TEXT_BYTES = 16_384;
-    /** [P] The deepest SNBT or item text may nest its brackets, as Minecraft's parsers recurse on them. */
+    /** A command result's success and result, before its output. */
+    public static final int COMMAND_RESULT_BYTES = 1 + Integer.BYTES;
+    /** [P] The deepest SNBT, item or command text may nest its brackets, as Minecraft's parsers recurse on them. */
     public static final int MAX_NESTING = 64;
 
     private static final int SET_TIME_BYTES = Long.BYTES;
@@ -207,6 +214,7 @@ public final class Actions {
             case BABY, GAME_MODE, SELECTED_SLOT -> bytes == Integer.BYTES + 1;
             case FOOD, XP -> bytes == Integer.BYTES + 1 + Float.BYTES;
             case ITEM -> textAfter(bytes, 2 * Integer.BYTES);
+            case COMMAND -> textAfter(bytes, 0);
             default -> false;
         };
     }
@@ -246,11 +254,32 @@ public final class Actions {
      * copy when it had no room. The detail is cut to {@link #MAX_DETAIL_BYTES} and to {@code maxDetailBytes}, at a whole character.
      */
     public static ByteBuffer appendResult(ByteBuffer into, int request, int code, String detail, int maxDetailBytes) {
-        byte[] text = detail.isEmpty() ? NO_BYTES
-                : GameMessages.cut(detail.getBytes(StandardCharsets.UTF_8), Math.max(0, Math.min(MAX_DETAIL_BYTES, maxDetailBytes)));
+        byte[] text = cut(detail, maxDetailBytes);
         into = room(into, RESULT_HEADER_BYTES + text.length);
         into.putInt(request).put((byte) code).putInt(text.length).put(text);
-        // The count, at the body's start.
+        return counted(into);
+    }
+
+    /**
+     * Appends a command's ok result to {@code into} as {@link #appendResult} does: whether it succeeded, its result, then its output, cut
+     * to {@link #MAX_DETAIL_BYTES} and to {@code maxDetailBytes} less the two numbers.
+     */
+    public static ByteBuffer appendCommandResult(ByteBuffer into, int request, boolean success, int result, String output,
+            int maxDetailBytes) {
+        byte[] text = cut(output, maxDetailBytes - COMMAND_RESULT_BYTES);
+        into = room(into, RESULT_HEADER_BYTES + COMMAND_RESULT_BYTES + text.length);
+        into.putInt(request).put((byte) OK).putInt(COMMAND_RESULT_BYTES + text.length).put((byte) (success ? 1 : 0)).putInt(result)
+                .put(text);
+        return counted(into);
+    }
+
+    private static byte[] cut(String text, int maxBytes) {
+        return text.isEmpty() ? NO_BYTES
+                : GameMessages.cut(text.getBytes(StandardCharsets.UTF_8), Math.max(0, Math.min(MAX_DETAIL_BYTES, maxBytes)));
+    }
+
+    /** {@code into} with the body's count, at its start, one higher. */
+    private static ByteBuffer counted(ByteBuffer into) {
         into.putShort(0, (short) (into.getShort(0) + 1));
         return into;
     }

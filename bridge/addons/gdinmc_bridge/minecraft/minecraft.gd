@@ -14,7 +14,9 @@ extends Object
 ##
 ## [b]Changes.[/b] Your game can also change the time, the weather, blocks and entities, where the server lets it: see
 ## [method can_write]. Each change answers a tick or more later, so call it with [code]await[/code] when you need to know
-## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed].
+## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed]. Where the
+## server lets it, see [method can_run_commands], [method run_command] runs any command as you, for what the typed
+## changes do not reach, such as scoreboards, game rules or another mod's commands.
 ##
 ## Every member is static, so you never make a [Minecraft] object. Call the functions on the class, as in
 ## [code]Minecraft.get_owner()[/code].
@@ -145,6 +147,33 @@ static func set_block(point: Vector3, id: StringName, state: Dictionary = {}) ->
 		text += "[%s]" % ",".join(pairs)
 	var cell := Vector3i(MinecraftEntity._to_minecraft(point).floor())
 	return await _world.act(_GameProtocol.ActionOp.SET_BLOCK, _GameProtocol.block_action(cell, text))
+
+
+## [P] Whether your game may run commands now. In singleplayer, and on a LAN world you host, it may unless you turn
+## changes off. On a server, it needs a server that runs GDinMC with its [code]gameWrites[/code] setting on, and your
+## permission level at least the server's [code]commandPermissionLevel[/code], 2 by default. Your own setting
+## [code]allowGameWrites[/code] must be on too. False outside Minecraft.
+static func can_run_commands() -> bool:
+	return _world != null and (_world.flags & _GameProtocol.WorldFlag.COMMANDS) != 0
+
+
+## [P] Runs [param command] on the server as the Owner, as if you typed it, such as
+## [code]"setblock ~ ~-1 ~ minecraft:emerald_block"[/code], with or without its slash. It runs at your own permission
+## level, and in singleplayer and on a LAN world you host at level 4. Call it with [code]await[/code]: once it ran, a tick
+## or more later, it gives a [Dictionary] with [code]&"success"[/code], [code]&"result"[/code], the number the command
+## gives [code]/execute store[/code], and [code]&"output"[/code], the text it would have shown in chat, a line for each
+## message. A command that fails, such as one Minecraft cannot parse, gives [code]&"success"[/code] false and says why in
+## [code]&"output"[/code]. It gives null when the server did not run it, which also fires [member write_failed], and
+## outside Minecraft. A player's games may run 20 commands at once and 10 a second after that.
+## [codeblock]
+## var ran: Variant = await Minecraft.run_command("time query daytime")
+## if ran != null and ran[&"success"]:
+## 	print("It is tick ", ran[&"result"], " of the day.")
+## [/codeblock]
+static func run_command(command: String) -> Variant:
+	if _world == null:
+		return null
+	return await _world.command(command)
 
 
 ## The Owner: the player whose Minecraft runs this game, usually you. Null outside Minecraft.

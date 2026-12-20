@@ -11,6 +11,7 @@ import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import io.github.nimsolated.gdinmc.reading.EntityValues;
 import io.github.nimsolated.gdinmc.reading.ReadRules;
 import io.github.nimsolated.gdinmc.writing.Actions;
+import io.github.nimsolated.gdinmc.writing.WriteRules;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -58,8 +59,8 @@ import org.slf4j.Logger;
  * Dev tool for {@code ./gradlew runServerCheck}: once a dedicated server with GDinMC has started, it sends a pig's server values
  * through the relay's own reader and the payload's codec, and the pig's saved data through the relay's own capped writer and its
  * payload's codec, and a game's time and weather through both write payloads' codecs and the relay's applier, which then must find
- * neither an unloaded chunk nor an entity the server does not pair the player with. It logs a line for each that
- * worked, and stops the server. The task fails without all four lines, as when the mod loads a client-only class on the server: mod
+ * neither an unloaded chunk nor an entity the server does not pair the player with, then must run a command as a host's game. It logs a
+ * line for each that worked, and stops the server. The task fails without all four lines, as when the mod loads a client-only class on the server: mod
  * loading then fails and the server still exits with code 0. Nothing happens unless the server is started with {@code -Dgdinmc.serverCheck=true}, which only that task sets.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.DEDICATED_SERVER)
@@ -192,7 +193,22 @@ public final class ServerStartCheck {
             return "day time %d, thundering %b for %d".formatted(server.overworld().getDayTime(), weather.isThundering(),
                     weather.getThunderTime());
         }
-        return notFound(server.overworld());
+        String failure = notFound(server.overworld());
+        return failure != null ? failure : commands(server);
+    }
+
+    /**
+     * Runs a command as the host's game does, at level 4, for a fake player: {@code time set 1000} must succeed with the result 1000 and
+     * set the time, and a command Minecraft cannot parse must fail with text. Gives what went wrong, or null.
+     */
+    private static String commands(MinecraftServer server) {
+        ServerPlayer player = FakePlayerFactory.getMinecraft(server.overworld());
+        WriteRelay.Ran time = WriteRelay.runCommand(player, WriteRules.HOST_COMMAND_LEVEL, "/time set 1000");
+        if (!time.success() || time.result() != 1000 || server.overworld().getDayTime() != 1000) {
+            return "time set 1000 gave %s with the day time at %d".formatted(time, server.overworld().getDayTime());
+        }
+        WriteRelay.Ran bad = WriteRelay.runCommand(player, WriteRules.HOST_COMMAND_LEVEL, "setblock nowhere");
+        return bad.success() || bad.output().isEmpty() ? "a command Minecraft cannot parse gave " + bad : null;
     }
 
     /**

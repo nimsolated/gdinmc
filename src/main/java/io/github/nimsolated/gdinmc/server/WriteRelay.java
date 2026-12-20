@@ -20,6 +20,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.advancements.critereon.NbtPredicate;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.arguments.item.ItemParser;
@@ -124,19 +126,39 @@ public final class WriteRelay {
         for (int i = 0; i < count; i++) {
             int op = Actions.op(body, at);
             int bytes = Actions.payloadBytes(body, at);
-            int code = Actions.fits(op, bytes) ? RULES.typedWrite(uuid, level, host, server.getTickCount(), settings) : Actions.INVALID;
-            String detail = "";
-            if (code == Actions.OK) {
-                try {
-                    code = apply(player, WriteRules.mayChangeOtherPlayers(settings, host), op,
-                            body.slice(at + Actions.ACTION_HEADER_BYTES, bytes).order(ByteOrder.LITTLE_ENDIAN));
-                } catch (RuntimeException e) {
-                    code = Actions.INVALID;
-                    detail = String.valueOf(e.getMessage());
-                }
-            }
+            ByteBuffer slice = body.slice(at + Actions.ACTION_HEADER_BYTES, bytes).order(ByteOrder.LITTLE_ENDIAN);
             // Room for every result still to come, so the body stays under the payload's cap whatever the details are.
             int budget = WritePayloads.MAX_RESULTS_BYTES - results.position() - (count - i) * Actions.RESULT_HEADER_BYTES;
+            int code;
+            String detail = "";
+            if (op == Actions.COMMAND) {
+                code = Actions.fits(op, bytes) ? RULES.command(uuid, level, host, server.getTickCount(), settings) : Actions.INVALID;
+                if (code == Actions.OK && budget < Actions.COMMAND_RESULT_BYTES) {
+                    // Earlier details filled the body, so nothing could say what the command did: it does not run.
+                    code = Actions.RATE;
+                } else if (code == Actions.OK) {
+                    try {
+                        Ran ran = runCommand(player, WriteRules.commandLevel(level, host), text(slice, 0));
+                        results = Actions.appendCommandResult(results, Actions.request(body, at), ran.success(), ran.result(), ran.output(),
+                                budget);
+                        at = Actions.next(body, at);
+                        continue;
+                    } catch (IllegalArgumentException e) {
+                        code = Actions.INVALID;
+                        detail = e.getMessage();
+                    }
+                }
+            } else {
+                code = Actions.fits(op, bytes) ? RULES.typedWrite(uuid, level, host, server.getTickCount(), settings) : Actions.INVALID;
+                if (code == Actions.OK) {
+                    try {
+                        code = apply(player, WriteRules.mayChangeOtherPlayers(settings, host), op, slice);
+                    } catch (RuntimeException e) {
+                        code = Actions.INVALID;
+                        detail = String.valueOf(e.getMessage());
+                    }
+                }
+            }
             results = Actions.appendResult(results, Actions.request(body, at), code, detail, budget);
             at = Actions.next(body, at);
         }
@@ -487,6 +509,71 @@ public final class WriteRelay {
         return !(other instanceof ServerPlayer) || other == player || mayChangeOtherPlayers;
     }
 
+    /** What a command gave: whether it succeeded, its result, and the text it sent its source, a line for each message. */
+    record Ran(boolean success, int result, String output) {
+    }
+
+    /**
+     * Runs {@code command} as {@code player} at permission level {@code level}, as the player typing it would, and keeps its text for
+     * the game instead of the player's chat. On a dedicated server the log names the player, and operators see it as they see any
+     * operator's command. Text nested too deep throws, as a text that does not parse does. Open to {@link ServerStartCheck}.
+     */
+    static Ran runCommand(ServerPlayer player, int level, String command) {
+        String text = nested(command);
+        boolean dedicated = player.server.isDedicatedServer();
+        Capture capture = new Capture(dedicated);
+        boolean[] success = {false};
+        int[] result = {0};
+        CommandSourceStack source = player.createCommandSourceStack().withSource(capture).withPermission(level)
+                .withCallback((ok, value) -> {
+                    success[0] = ok;
+                    result[0] = value;
+                });
+        if (dedicated) {
+            LOGGER.info("{}'s game runs a command: {}", player.getGameProfile().getName(), text);
+        }
+        // The command has run, its callback and its text with it, when this returns.
+        player.server.getCommands().performPrefixedCommand(source, text);
+        return new Ran(success[0], result[0], capture.output.toString());
+    }
+
+    /** A command's source that keeps what the command says, up to what a result's detail holds. */
+    private static final class Capture implements CommandSource {
+        private final boolean informAdmins;
+        final StringBuilder output = new StringBuilder();
+
+        Capture(boolean informAdmins) {
+            this.informAdmins = informAdmins;
+        }
+
+        @Override
+        public void sendSystemMessage(Component message) {
+            // A UTF-8 byte per char at the least, so past the detail's bytes nothing more would be sent.
+            if (output.length() < Actions.MAX_DETAIL_BYTES) {
+                if (!output.isEmpty()) {
+                    output.append('\n');
+                }
+                output.append(message.getString());
+            }
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        /** Only on a dedicated server: in singleplayer the host's chat would echo each of their game's commands. */
+        @Override
+        public boolean shouldInformAdmins() {
+            return informAdmins;
+        }
+    }
+
     /** The UTF-8 text from {@code from} to the payload's end. */
     private static String text(ByteBuffer payload, int from) {
         return StandardCharsets.UTF_8.decode(payload.slice(from, payload.limit() - from)).toString();
@@ -649,6 +736,6 @@ public final class WriteRelay {
 
     private static WriteRules.Settings settings() {
         return new WriteRules.Settings(ServerConfig.GAME_WRITES.get(), ServerConfig.WRITE_PERMISSION_LEVEL.get(),
-                ServerConfig.WRITE_OTHER_PLAYERS.get());
+                ServerConfig.WRITE_OTHER_PLAYERS.get(), ServerConfig.COMMAND_PERMISSION_LEVEL.get());
     }
 }
