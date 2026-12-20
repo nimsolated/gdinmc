@@ -575,8 +575,10 @@ public final class ScreenshotDirector {
         return new double[] {panel.centreX(), panel.centreY(), panel.centreZ()};
     }
 
-    /** Whether the Origin marker stands at the panel's centre at Play in game 0, and GAME_1_EAST east of it in game 1. */
-    /** The game answered the offer to share, and on Compatibility it said it has no RenderingDevice. */
+    /**
+     * The game answered the offer to share. On Compatibility it said it has no RenderingDevice, and on Windows with D3D12 held back
+     * that only D3D12 shares there.
+     */
     private static boolean answeredTheShare(int slot) {
         if ("off".equals(System.getProperty("gdinmc.testShare"))) {
             // No offer went out.
@@ -589,17 +591,25 @@ public final class ScreenshotDirector {
         if (sharesInThisRun()) {
             return state.shared();
         }
-        return !renderer().equals("gl_compatibility") || !state.shared() && state.reason().startsWith("The game has no RenderingDevice");
+        if (renderer().equals("gl_compatibility")) {
+            return !state.shared() && state.reason().startsWith("The game has no RenderingDevice");
+        }
+        return !d3d12HeldBack() || !state.shared() && state.reason().endsWith("only D3D12 shares on Windows");
     }
 
     /**
-     * Whether the games must share their pictures: on Forward+ and Mobile the run's games draw with D3D12 on Windows and with Vulkan on
-     * Linux, the drivers that share there, unless the offer is held back.
+     * Whether the games must share their pictures: on Forward+ and Mobile the run's games draw with D3D12 on Windows, unless it is held
+     * back, and with Vulkan on Linux, the drivers that share there, unless the offer is held back.
      */
     private static boolean sharesInThisRun() {
         String system = System.getProperty("os.name");
         return (renderer().equals("forward_plus") || renderer().equals("mobile")) && (system.startsWith("Windows") || system.startsWith("Linux"))
-                && !"off".equals(System.getProperty("gdinmc.testShare"));
+                && !"off".equals(System.getProperty("gdinmc.testShare")) && !d3d12HeldBack();
+    }
+
+    /** -Pgdinmc.d3d12=off starts the games on Windows with the test project's own driver, Vulkan. */
+    private static boolean d3d12HeldBack() {
+        return System.getProperty("os.name").startsWith("Windows") && "off".equals(System.getProperty("gdinmc.testD3D12"));
     }
 
     private static void afterMeasuring(Minecraft minecraft) {
@@ -651,6 +661,7 @@ public final class ScreenshotDirector {
         return renderer.isEmpty() ? "gl_compatibility" : renderer;
     }
 
+    /** Whether the Origin marker stands at the panel's centre at Play in game 0, and GAME_1_EAST east of it in game 1. */
     private static boolean originsAtThePanel() {
         for (int slot = 0; slot < GAMES; slot++) {
             double[] place = markerPlace(slot, ORIGIN_SCALE);

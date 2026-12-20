@@ -203,7 +203,8 @@ public final class EditorSessions {
             minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.bridge_newer", newerBridge, modVersion));
         }
         try {
-            current = EditorSession.start(godot, project, minecraft.gameDirectory.toPath().resolve("gdinmc").resolve("godot.log"), TEST_RUN);
+            current = EditorSession.start(godot, project, minecraft.gameDirectory.toPath().resolve("gdinmc").resolve("godot.log"), TEST_RUN,
+                    SharedPictures.gamesDrawWithD3D12());
         } catch (IOException e) {
             LOGGER.error("Godot could not start", e);
             minecraft.setScreen(null);

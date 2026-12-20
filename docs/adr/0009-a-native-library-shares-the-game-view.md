@@ -22,3 +22,7 @@ The library loads from `share.cfg`, not from a `.gdextension` file, so the edito
 - On Linux `pidfd_getfd` needs Linux 5.6 or newer, and Yama's `ptrace_scope` at 0 or 1 lets Minecraft pull from the game only because the game is its descendant. At 2 or 3 the pictures use the socket.
 - Godot leaves a copied image in Vulkan's transfer layout, and OpenGL reads it without a layout hand-over. Mesa's software drivers do not care. A GPU driver that does fails the first picture's check, and its pictures use the socket.
 - The socket path stays whole, so a game that cannot share looks the same as before, only slower.
+
+## Amended
+
+Milestone 9 (#174): Godot draws with Vulkan on Windows unless a project sets its driver, and Godot's Vulkan device cannot share there, so most Forward+ and Mobile projects did not share on Windows. Now, when Minecraft's GL imports D3D12 images, sharing is on and the client config `drawGamesWithD3D12` is on, the mod sets `GDINMC_SHARE_DRIVER=d3d12` in the editor's environment. The Bridge then starts each game that draws with a RenderingDevice with `--rendering-driver d3d12`, whatever the project's driver. A game may look different on D3D12, and a GPU may lack it, so the option turns this off. On a laptop with two GPUs the game may still pick the other GPU, and its pictures then come over the socket.

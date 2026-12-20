@@ -26,8 +26,8 @@ public final class GodotLauncher {
         return command;
     }
 
-    static Process launch(Path godotExecutable, Path project, int port, int gamePort, String token, Path logFile, boolean testRun)
-            throws IOException {
+    static Process launch(Path godotExecutable, Path project, int port, int gamePort, String token, Path logFile, boolean testRun,
+            boolean gamesDrawWithD3D12) throws IOException {
         Files.createDirectories(logFile.getParent());
         List<String> command = command(godotExecutable, project, System.getProperty("os.name"));
         String renderer = System.getProperty("gdinmc.testRenderer", "");
@@ -39,17 +39,24 @@ public final class GodotLauncher {
                 .directory(project.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile());
-        putConnection(builder.environment(), port, gamePort, token, testRun);
+        putConnection(builder.environment(), port, gamePort, token, testRun, gamesDrawWithD3D12);
         return builder.start();
     }
 
-    /** The Game Processes the editor starts inherit its environment, so they find the game link's port and the token here too. */
-    static void putConnection(Map<String, String> environment, int port, int gamePort, String token, boolean testRun) {
+    /**
+     * The Game Processes the editor starts inherit its environment, so they find the game link's port and the token here too, and
+     * the Bridge reads [P] GDINMC_SHARE_DRIVER when it starts a game.
+     */
+    static void putConnection(Map<String, String> environment, int port, int gamePort, String token, boolean testRun,
+            boolean gamesDrawWithD3D12) {
         environment.put("GDINMC_PORT", Integer.toString(port));
         environment.put("GDINMC_GAME_PORT", Integer.toString(gamePort));
         environment.put("GDINMC_TOKEN", token);
         if (testRun) {
             environment.put("GDINMC_TEST", "1");
+        }
+        if (gamesDrawWithD3D12) {
+            environment.put("GDINMC_SHARE_DRIVER", "d3d12");
         }
     }
 }

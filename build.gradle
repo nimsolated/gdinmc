@@ -55,6 +55,8 @@ neoForge {
             systemProperty 'gdinmc.testRenderer', findProperty('gdinmc.renderer') ?: ''
             // -Pgdinmc.share=off holds back the offer to share the pictures on the GPU, to measure the view link beside it.
             systemProperty 'gdinmc.testShare', findProperty('gdinmc.share') ?: ''
+            // [P] -Pgdinmc.d3d12=off starts the games with the test project's own driver, as drawGamesWithD3D12 off does.
+            systemProperty 'gdinmc.testD3D12', findProperty('gdinmc.d3d12') ?: ''
             programArgument '--width'
             programArgument '1280'
             programArgument '--height'

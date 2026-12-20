@@ -16,6 +16,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ALLOWED_VIEWERS;
     public static final ModConfigSpec.BooleanValue ALLOW_TEAM_VIEWERS;
     public static final ModConfigSpec.BooleanValue SHARE_PICTURES;
+    public static final ModConfigSpec.BooleanValue DRAW_GAMES_WITH_D3D12;
     public static final ModConfigSpec.BooleanValue GAME_WRITES;
 
     static {
@@ -43,6 +44,11 @@ public final class ClientConfig {
         SHARE_PICTURES = builder.comment("Whether a running game shares its pictures with Minecraft on the GPU when it can. Off, every "
                 + "picture comes over the game's connection, which is slower.")
                 .define("sharePictures", true);
+        // [P]
+        DRAW_GAMES_WITH_D3D12 = builder.comment("Whether your games draw with D3D12 on Windows when they share their pictures, as D3D12 is "
+                + "the one driver whose pictures Minecraft can share there. Off, a game draws with its project's driver, and its pictures "
+                + "come over its connection unless that is D3D12.")
+                .define("drawGamesWithD3D12", true);
         // [P]
         GAME_WRITES = builder.comment("Whether your games may change Minecraft: the time, the weather and more, where the server lets "
                 + "them, and use any value of your own client. Off, nothing a game asks for changes anything, and games read only what "

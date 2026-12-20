@@ -222,7 +222,7 @@ final class SharedPictures {
         int width = GameViewRenderer.fullPictureSize(target.width);
         int height = GameViewRenderer.fullPictureSize(target.height);
         if (generation == 0) {
-            if (!ClientConfig.SHARE_PICTURES.get() || "off".equals(System.getProperty("gdinmc.testShare"))) {
+            if (!sharingOn()) {
                 LOGGER.info("Sharing pictures on the GPU is off, so game {} sends them over its view link", slot);
                 neverOffered = true;
                 return;
@@ -253,6 +253,22 @@ final class SharedPictures {
         offeredHeight = height;
         wantedWidth = 0;
         view.send(Messages.encodeShareOffer(generation & 0xFF, offerKinds, offerAdapter, width, height));
+    }
+
+    /**
+     * Whether the games should draw with D3D12, so they share their pictures: sharing and {@link ClientConfig#DRAW_GAMES_WITH_D3D12}
+     * are on and Minecraft's GL imports D3D12 images, which it does only on Windows. On the render thread.
+     */
+    static boolean gamesDrawWithD3D12() {
+        if (!sharingOn() || !ClientConfig.DRAW_GAMES_WITH_D3D12.get() || "off".equals(System.getProperty("gdinmc.testD3D12"))) {
+            return false;
+        }
+        findOffer();
+        return offerKinds == Messages.SHARE_D3D12;
+    }
+
+    private static boolean sharingOn() {
+        return ClientConfig.SHARE_PICTURES.get() && !"off".equals(System.getProperty("gdinmc.testShare"));
     }
 
     private static void findOffer() {
