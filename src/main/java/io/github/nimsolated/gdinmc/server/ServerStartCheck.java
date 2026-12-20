@@ -19,32 +19,41 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import org.slf4j.Logger;
 
 /**
  * Dev tool for {@code ./gradlew runServerCheck}: once a dedicated server with GDinMC has started, it sends a pig's server values
  * through the relay's own reader and the payload's codec, and the pig's saved data through the relay's own capped writer and its
- * payload's codec, and a game's time and weather through both write payloads' codecs and the relay's applier. It logs a line for each that
+ * payload's codec, and a game's time and weather through both write payloads' codecs and the relay's applier, which then must find
+ * neither an unloaded chunk nor an entity the server does not pair the player with. It logs a line for each that
  * worked, and stops the server. The task fails without all four lines, as when the mod loads a client-only class on the server: mod
  * loading then fails and the server still exits with code 0. Nothing happens unless the server is started with {@code -Dgdinmc.serverCheck=true}, which only that task sets.
  */
@@ -178,7 +187,52 @@ public final class ServerStartCheck {
             return "day time %d, thundering %b for %d".formatted(server.overworld().getDayTime(), weather.isThundering(),
                     weather.getThunderTime());
         }
-        return null;
+        return notFound(server.overworld());
+    }
+
+    /**
+     * Applies blocks and an entity change for a fake player, whom the chunk map pairs with no entity: the block at the spawn is set, one
+     * far past the loaded chunks and every entity change are not found, and a block Minecraft does not know throws. Gives what went
+     * wrong, or null, and leaves the spawn's block and no pig behind.
+     */
+    private static String notFound(ServerLevel level) {
+        ServerPlayer player = FakePlayerFactory.getMinecraft(level);
+        BlockPos spawn = level.getSharedSpawnPos();
+        BlockState before = level.getBlockState(spawn);
+        Pig pig = EntityType.PIG.create(level);
+        if (pig == null) {
+            return "no pig";
+        }
+        pig.moveTo(spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5);
+        level.addFreshEntity(pig);
+        try {
+            List<Integer> codes = List.of(WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn, "minecraft:gold_block")),
+                    WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn.offset(1 << 20, 0, 0), "minecraft:gold_block")),
+                    WriteRelay.apply(player, false, Actions.FLAG, glow(pig.getId())), WriteRelay.apply(player, false, Actions.FLAG, glow(-5)));
+            boolean gold = level.getBlockState(spawn).is(Blocks.GOLD_BLOCK);
+            if (!codes.equals(List.of(Actions.OK, Actions.NOT_FOUND, Actions.NOT_FOUND, Actions.NOT_FOUND)) || !gold || pig.hasGlowingTag()) {
+                return "codes %s, gold at the spawn %b, the pig glowing %b".formatted(codes, gold, pig.hasGlowingTag());
+            }
+            try {
+                WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn, "minecraft:no_such_block"));
+                return "an unknown block parsed";
+            } catch (IllegalArgumentException expected) {
+                return null;
+            }
+        } finally {
+            pig.discard();
+            level.setBlock(spawn, before, Block.UPDATE_CLIENTS);
+        }
+    }
+
+    private static ByteBuffer block(BlockPos pos, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        return ByteBuffer.allocate(12 + bytes.length).order(ByteOrder.LITTLE_ENDIAN).putInt(pos.getX()).putInt(pos.getY()).putInt(pos.getZ())
+                .put(bytes).flip();
+    }
+
+    private static ByteBuffer glow(int id) {
+        return ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN).putInt(id).put((byte) Actions.GLOWING).put((byte) 1).flip();
     }
 
     /**

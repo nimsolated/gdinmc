@@ -208,6 +208,92 @@ func get_saved_data() -> Variant:
 	return await Minecraft._world.ask_saved_data(_id)
 
 
+## [P] Moves the entity to [param to], a point in the game's space, as [code]/tp[/code] does. Each change to an entity
+## gives true once Minecraft made it, so call it with [code]await[/code]. It gives false when Minecraft did not, and
+## [member Minecraft.write_failed] says why. A change gives false at once outside Minecraft and while the entity is not
+## present. Your game may change another player only where the server's [code]writeOtherPlayers[/code] is on, or as the
+## host of a singleplayer or LAN world. The entity's properties show the change a tick or two later.
+## [codeblock]
+## if await pig.set_position(Vector3(0, 0, -3)):
+## 	print("The pig stands in front of the monitor.")
+## [/codeblock]
+func set_position(to: Vector3) -> bool:
+	return await set_minecraft_position(_to_minecraft(to))
+
+
+## [P] Moves the entity to [param to] in Minecraft's own coordinates, the ones the F3 screen shows.
+func set_minecraft_position(to: Vector3) -> bool:
+	return await _act(_GameProtocol.ActionOp.TELEPORT, _GameProtocol.vector_action(_id, to))
+
+
+## [P] Turns the entity to face [param direction] in the game's space, tilting it up or down.
+func set_look_direction(direction: Vector3) -> bool:
+	var angles := _yaw_pitch(direction)
+	return await _act(_GameProtocol.ActionOp.LOOK, _GameProtocol.look_action(_id, angles.x, angles.y))
+
+
+## [P] Pushes the entity to move at [param to_velocity], in blocks per second in the game's space, as
+## [member velocity] reads it. A player's or a mob's own movement and friction change it again from the next tick.
+func set_velocity(to_velocity: Vector3) -> bool:
+	var along := _turn_to_minecraft(to_velocity) * _TICK_SECONDS
+	return await _act(_GameProtocol.ActionOp.VELOCITY, _GameProtocol.vector_action(_id, along))
+
+
+## [P] Names the entity [param new_name], as a name tag does, or takes its name away with null. A player keeps their own
+## name, so this gives false for a player.
+func set_custom_name(new_name: Variant) -> bool:
+	return await _act(_GameProtocol.ActionOp.CUSTOM_NAME, _GameProtocol.name_action(_id, new_name))
+
+
+## [P] Makes the entity glow through walls, as a spectral arrow does, or stop.
+func set_glowing(on: bool) -> bool:
+	return await _act(_GameProtocol.ActionOp.FLAG,
+			_GameProtocol.switch_action(_id, _GameProtocol.EntitySwitch.GLOWING, on))
+
+
+## [P] Makes the entity invisible, or visible again.
+func set_invisible(on: bool) -> bool:
+	return await _act(_GameProtocol.ActionOp.FLAG,
+			_GameProtocol.switch_action(_id, _GameProtocol.EntitySwitch.INVISIBLE, on))
+
+
+## [P] Sets the entity on fire for [param ticks] ticks, 20 a second, or puts it out with 0.
+func set_burning(ticks: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.TICKS, _GameProtocol.ticks_action(_id, _GameProtocol.EntityTicks.FIRE, ticks))
+
+
+## [P] Sets how many ticks the entity has frozen, as powder snow counts them. From 140 it freezes and takes damage.
+func set_freezing(ticks: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.TICKS, _GameProtocol.ticks_action(_id, _GameProtocol.EntityTicks.FROZEN, ticks))
+
+
+## [P] Sets the entity's air in ticks, up to its most, which is 300 for most entities.
+func set_air(ticks: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.TICKS, _GameProtocol.ticks_action(_id, _GameProtocol.EntityTicks.AIR, ticks))
+
+
+## [P] Puts the entity on [param new_vehicle], such as a boat, a minecart or a pig with no saddle needed, or gets it
+## off with null. It gives false at once when [param new_vehicle] is not present.
+func set_vehicle(new_vehicle: MinecraftEntity) -> bool:
+	if new_vehicle != null and not new_vehicle._present:
+		return false
+	return await _act(_GameProtocol.ActionOp.VEHICLE, _GameProtocol.link_action(_id, new_vehicle._id if new_vehicle != null else -1))
+
+
+## [P] Ties the entity's lead to [param holder], or drops the lead with null. Only mobs and boats take a lead. It gives
+## false at once when [param holder] is not present.
+func set_leash_holder(holder: MinecraftEntity) -> bool:
+	if holder != null and not holder._present:
+		return false
+	return await _act(_GameProtocol.ActionOp.LEASH, _GameProtocol.link_action(_id, holder._id if holder != null else -1))
+
+
+func _act(op: _GameProtocol.ActionOp, payload: PackedByteArray) -> bool:
+	if Minecraft._world == null or not _present:
+		return false
+	return await Minecraft._world.act(op, payload)
+
+
 # Comes into the world under [param id], new or back. Its first MOVE snaps, and its first health starts afresh.
 func _enter(id: int, entity_uuid: String, entity_type: StringName) -> void:
 	_id = id
@@ -301,6 +387,21 @@ static func _direction(yaw: float, pitch: float) -> Vector3:
 	var c: int = _COS[turns]
 	var s: int = _SIN[turns]
 	return Vector3(c * x - s * z, -sin(p), s * x + c * z)
+
+
+# Minecraft's yaw and pitch in degrees for [param direction] in the game's space: _direction's inverse.
+static func _yaw_pitch(direction: Vector3) -> Vector2:
+	var along := _turn_to_minecraft(direction.normalized())
+	return Vector2(rad_to_deg(atan2(-along.x, along.z)), rad_to_deg(-asin(clampf(along.y, -1.0, 1.0))))
+
+
+# [param vector] in the game's space turned onto Minecraft's axes, as _to_minecraft turns a point.
+static func _turn_to_minecraft(vector: Vector3) -> Vector3:
+	var world := Minecraft._world
+	var turns := world.turns & 3 if world != null else 2
+	var c: int = _COS[turns]
+	var s: int = _SIN[turns]
+	return Vector3(c * vector.x + s * vector.z, vector.y, -s * vector.x + c * vector.z)
 
 
 # Minecraft's own coordinates of [param point] in the game's space, through the placement Minecraft sent.

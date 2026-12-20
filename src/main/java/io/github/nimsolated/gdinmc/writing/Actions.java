@@ -20,6 +20,25 @@ public final class Actions {
     public static final int SET_TIME = 1;
     /** The overworld's weather: a u8 of {@link #CLEAR}, {@link #RAIN} or {@link #THUNDER}, then an i32 of ticks, -1 for the default. */
     public static final int SET_WEATHER = 2;
+    /** A block in the sender's level: an i32 each of x, y and z, then the block's text, as {@code /setblock} takes it, in UTF-8. */
+    public static final int SET_BLOCK = 3;
+    // The entity ops start with the entity's i32 network id, which the server finds in the sender's level.
+    /** Then an f64 each of x, y and z in Minecraft's coordinates, as {@code /tp} moves it. */
+    public static final int TELEPORT = 10;
+    /** Then an f32 of yaw and one of pitch, in degrees. */
+    public static final int LOOK = 11;
+    /** Then an f64 each of x, y and z, in blocks a tick. */
+    public static final int VELOCITY = 12;
+    /** Then a u8, 1 for a name and 0 for none, then the name's text in UTF-8. */
+    public static final int CUSTOM_NAME = 13;
+    /** Then a u8 of {@link #GLOWING} or {@link #INVISIBLE}, then a u8, 1 for on. */
+    public static final int FLAG = 14;
+    /** Then a u8 of {@link #FIRE}, {@link #FROZEN} or {@link #AIR}, then an i32 of ticks. */
+    public static final int TICKS = 15;
+    /** Then the i32 network id of the vehicle to ride, or -1 to get off. */
+    public static final int VEHICLE = 16;
+    /** Then the i32 network id of the entity to hold the lead, or -1 to drop it. */
+    public static final int LEASH = 17;
 
     // [P] The result codes.
     public static final int OK = 0;
@@ -45,6 +64,13 @@ public final class Actions {
     public static final int RAIN = 1;
     public static final int THUNDER = 2;
 
+    // FLAG's flags and TICKS' counts.
+    public static final int GLOWING = 0;
+    public static final int INVISIBLE = 1;
+    public static final int FIRE = 0;
+    public static final int FROZEN = 1;
+    public static final int AIR = 2;
+
     /** An action's request, op and byte count. */
     public static final int ACTION_HEADER_BYTES = 4 + 1 + 2;
     /** A result's request, code and byte count. */
@@ -53,6 +79,8 @@ public final class Actions {
     public static final int MAX_BODY_BYTES = 32_000;
     /** [P] A detail is cut to this many UTF-8 bytes. */
     public static final int MAX_DETAIL_BYTES = 4096;
+    /** [P] The most UTF-8 bytes of a text in an action, such as a block's or a name. */
+    public static final int MAX_TEXT_BYTES = 16_384;
 
     private static final int SET_TIME_BYTES = Long.BYTES;
     private static final int SET_WEATHER_BYTES = 1 + Integer.BYTES;
@@ -112,8 +140,20 @@ public final class Actions {
         return switch (op) {
             case SET_TIME -> bytes == SET_TIME_BYTES;
             case SET_WEATHER -> bytes == SET_WEATHER_BYTES;
+            case SET_BLOCK -> bytes > 3 * Integer.BYTES && bytes <= 3 * Integer.BYTES + MAX_TEXT_BYTES;
+            case TELEPORT, VELOCITY -> bytes == Integer.BYTES + 3 * Double.BYTES;
+            case LOOK -> bytes == Integer.BYTES + 2 * Float.BYTES;
+            case CUSTOM_NAME -> bytes > Integer.BYTES && bytes <= Integer.BYTES + 1 + MAX_TEXT_BYTES;
+            case FLAG -> bytes == Integer.BYTES + 2;
+            case TICKS -> bytes == Integer.BYTES + 1 + Integer.BYTES;
+            case VEHICLE, LEASH -> bytes == 2 * Integer.BYTES;
             default -> false;
         };
+    }
+
+    /** Whether {@code op} names an entity first, as every op from {@link #TELEPORT} on does. */
+    public static boolean targetsEntity(int op) {
+        return op >= TELEPORT;
     }
 
     /**

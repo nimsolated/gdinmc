@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.game.GameMessages.Body;
 import io.github.nimsolated.gdinmc.game.GameMessages.Free;
@@ -18,8 +19,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -272,6 +275,45 @@ class GameMessagesTest {
         results = GameMessages.appendActionResult(results, 9, Actions.INVALID, ByteBuffer.wrap("xbad".getBytes()).position(1), 3);
         ByteBuffer expected = ByteBuffer.allocate(64).put(examples.get("action_result_ok")).put(examples.get("action_result_invalid"));
         assertArrayEquals(bytes(expected.flip()), bytes(results.flip()));
+    }
+
+    @Test
+    void theBlockAndEntityActionsExampleFitsEachOpAndHoldsItsValues() throws ProtocolException {
+        ByteBuffer actions = payload("block_and_entity_actions");
+        assertEquals(9, Actions.check(actions));
+        List<List<Object>> seen = new ArrayList<>();
+        int at = actions.position();
+        for (int i = 0; i < 9; i++) {
+            int op = Actions.op(actions, at);
+            int bytes = Actions.payloadBytes(actions, at);
+            assertTrue(Actions.fits(op, bytes), "op " + op + " with " + bytes + " bytes");
+            ByteBuffer payload = actions.slice(at + Actions.ACTION_HEADER_BYTES, bytes).order(ByteOrder.LITTLE_ENDIAN);
+            List<Object> values = new ArrayList<>(List.of(Actions.request(actions, at), op));
+            switch (op) {
+                case Actions.SET_BLOCK -> values.addAll(List.of(payload.getInt(0), payload.getInt(4), payload.getInt(8),
+                        StandardCharsets.UTF_8.decode(payload.slice(12, bytes - 12)).toString()));
+                case Actions.TELEPORT, Actions.VELOCITY -> values.addAll(List.of(payload.getInt(0), payload.getDouble(4),
+                        payload.getDouble(12), payload.getDouble(20)));
+                case Actions.LOOK -> values.addAll(List.of(payload.getInt(0), payload.getFloat(4), payload.getFloat(8)));
+                case Actions.CUSTOM_NAME -> values.addAll(List.of(payload.getInt(0), payload.get(4),
+                        StandardCharsets.UTF_8.decode(payload.slice(5, bytes - 5)).toString()));
+                case Actions.FLAG -> values.addAll(List.of(payload.getInt(0), payload.get(4), payload.get(5)));
+                case Actions.TICKS -> values.addAll(List.of(payload.getInt(0), payload.get(4), payload.getInt(5)));
+                default -> values.addAll(List.of(payload.getInt(0), payload.getInt(4)));
+            }
+            seen.add(values);
+            at = Actions.next(actions, at);
+        }
+        assertEquals(List.of(
+                List.of(1, Actions.SET_BLOCK, 1, -60, 2, "minecraft:gold_block"),
+                List.of(2, Actions.TELEPORT, 42, 0.5, -60.0, 2.5),
+                List.of(3, Actions.LOOK, 42, 90f, -45f),
+                List.of(4, Actions.VELOCITY, 42, 0.0, 0.5, 0.0),
+                List.of(5, Actions.CUSTOM_NAME, 42, (byte) 1, "Pig"),
+                List.of(6, Actions.FLAG, 42, (byte) Actions.GLOWING, (byte) 1),
+                List.of(7, Actions.TICKS, 42, (byte) Actions.FIRE, 100),
+                List.of(8, Actions.VEHICLE, 42, 7),
+                List.of(9, Actions.LEASH, 42, -1)), seen);
     }
 
     /** NBT of every type, written as CompoundTag.write writes it, makes the example's value tree. */

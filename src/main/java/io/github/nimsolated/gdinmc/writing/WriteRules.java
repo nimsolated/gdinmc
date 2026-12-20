@@ -8,7 +8,8 @@ import java.util.UUID;
 /**
  * Who may change Minecraft through their game, on the server (ADR 0010). The server config's {@code gameWrites} turns it all off.
  * Past that, the singleplayer world's or the LAN world's host may do everything, with cheats on or off, since the integrated server
- * runs in the host's own process. Everyone else needs the config's permission level. Each player has a limit of
+ * runs in the host's own process. Everyone else needs the config's permission level, and the config's {@code writeOtherPlayers} to
+ * change another player. Each player has a limit of
  * {@link #TYPED_OPS_PER_TICK} typed writes a tick, also counting the refused ones. Server thread only. Plain Java, so the unit tests
  * run it without the game.
  */
@@ -34,7 +35,7 @@ public final class WriteRules {
     }
 
     /** The server's write settings, read once per payload or tick. */
-    public record Settings(boolean gameWrites, int writePermissionLevel) {
+    public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers) {
     }
 
     /** WORLD's write flags for a player of permission level {@code level}, the host when {@code host}. */
@@ -61,11 +62,17 @@ public final class WriteRules {
         }
     }
 
+    /** Whether a player who may write may also change another player: the host may, others as the settings say. */
+    public static boolean mayChangeOtherPlayers(Settings settings, boolean host) {
+        return host || settings.writeOtherPlayers();
+    }
+
     /**
-     * The result of {@code player}'s typed write to the world as a whole, such as the time or the weather, at server tick {@code tick}:
-     * {@link Actions#OK} when the server applies it, else why not. Every write counts against the limit, also one that is refused.
+     * The result of {@code player}'s typed write at server tick {@code tick}: {@link Actions#OK} when the server goes on to apply it,
+     * else why not. Every write counts against the limit, also one that is refused. Whom an entity write may target is
+     * {@link #mayChangeOtherPlayers}'s to say.
      */
-    public int worldWrite(UUID player, int level, boolean host, long tick, Settings settings) {
+    public int typedWrite(UUID player, int level, boolean host, long tick, Settings settings) {
         Writer writer = writers.computeIfAbsent(player, ignored -> new Writer());
         if (writer.tick != tick) {
             writer.tick = tick;

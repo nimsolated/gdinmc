@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -32,10 +33,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
@@ -65,6 +68,10 @@ import org.slf4j.Logger;
  * it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back 25 ticks, as a slow
  * Minecraft does, and the sample's FrontBall and Character must still come to rest on the floor in both games.
  *
+ * <p>Both games then change Minecraft through the server. Each sets midnight and reads it back, and each sets a gold block at the same
+ * point of its own space, which lands 16 blocks apart in the world and must show in the client's world. Both move the run's pig beside
+ * the Owner, make it glow and name it. At noon again the run takes {@code write_block.png}.
+ *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
  * check stays while #165 is open. The checks of milestones 1 to 6 and of the work merged between them, and the questions to the
@@ -84,7 +91,10 @@ public final class ScreenshotDirector {
     private static final int TICKS_BEFORE_OPENING_THE_WORLD = 40;
     private static final int TICKS_TO_SETTLE_IN_THE_WORLD = 60;
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
-            "gamerule doMobSpawning false", "time set noon", "weather clear");
+            "gamerule doMobSpawning false", "time set noon", "weather clear",
+            // The floor's layer around the spawn clear of earlier runs' gold, and the one pig the games change, which stays put.
+            "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~ ~4 minecraft:air",
+            "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
     private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
@@ -104,6 +114,16 @@ public final class ScreenshotDirector {
     /** The height of the sample's MinecraftProbe, where its markers stand before they rise. */
     private static final double PROBE_Y = 2;
     private static final long MIDNIGHT = 18000;
+    private static final long NOON = 6000;
+    /** The scale of the sample's WroteBlock marker, which rises by 1 once its game set its gold block and read it back. */
+    private static final float WROTE_BLOCK_SCALE = 0.56f;
+    /** The sample's GOLD_SPOT: x and z in the game's space of the gold block each game sets, level with the Owner's feet. */
+    private static final double[] GOLD_SPOT = {-3.5, -2.5};
+    /** The pig the setup summons, as the sample's PIG_UUID, and where the sample moves it from the Owner's feet, and its name. */
+    private static final UUID PIG_UUID = new UUID(0x0000000100000002L, 0x0000000300000004L);
+    private static final Vec3 PIG_FROM_OWNER = new Vec3(3, 0, -4);
+    private static final String PIG_NAME = "Named by the game";
+    private static final double PIG_TOLERANCE = 0.05;
     /** How near the panel's centre the game's origin must be. */
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
@@ -117,7 +137,7 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
-        CHECKING_THE_WRITE, FOCUS_TO_STOP,
+        CHECKING_THE_WRITE, SHOOTING_THE_WRITE, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -125,6 +145,7 @@ public final class ScreenshotDirector {
     private static long startedAt;
     private static int ticksInPhase;
     private static String pendingShot;
+    private static boolean writeShot;
     /** Why the run fails, kept while it takes the picture of the failure. */
     private static String failure;
     private static CameraType camera = CameraType.FIRST_PERSON;
@@ -269,14 +290,28 @@ public final class ScreenshotDirector {
             }
             case CHECKING_THE_WRITE -> {
                 long time = minecraft.level.getDayTime() % 24000;
-                if (waitUntil(time == MIDNIGHT && wroteTheTime(0) && wroteTheTime(1), "both games to set midnight through the server and"
-                        + " read it back, with the client's time at %d and WroteTime at %s and %s".formatted(time, wroteTimeHeight(0),
-                        wroteTimeHeight(1)))) {
-                    LOGGER.info("[screenshots] Both games set midnight through the server and read it back");
+                boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
+                        && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft);
+                if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
+                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, and the pig %s").formatted(time,
+                        height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE), height(1, WROTE_BLOCK_SCALE),
+                        goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft)))) {
+                    LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back, and"
+                            + " moved, lit and named the pig");
                     runCommands(minecraft, List.of("time set noon"));
+                    enter(Phase.SHOOTING_THE_WRITE);
+                }
+            }
+            case SHOOTING_THE_WRITE -> {
+                long time = minecraft.level.getDayTime() % 24000;
+                if (writeShot && pendingShot == null) {
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
+                } else if (!writeShot && waitUntil(time == NOON, "noon for the picture of the writes, with the client's time at %d"
+                        .formatted(time))) {
+                    pendingShot = "write_block.png";
+                    writeShot = true;
                 }
             }
             case FOCUS_TO_STOP -> {
@@ -432,16 +467,46 @@ public final class ScreenshotDirector {
         return games;
     }
 
-    /** Whether the sample's WroteTime marker rose in the game in {@code slot}. */
-    private static boolean wroteTheTime(int slot) {
-        double[] place = markerPlace(slot, WROTE_TIME_SCALE);
+    /** Whether the sample's marker with {@code scale} rose in the game in {@code slot}. */
+    private static boolean rose(int slot, float scale) {
+        double[] place = markerPlace(slot, scale);
         return place != null && place[1] - PROBE_Y > 0.5;
     }
 
-    /** How high the sample's WroteTime marker stands over the probe in the game in {@code slot}, or "none" without it. */
-    private static String wroteTimeHeight(int slot) {
-        double[] place = markerPlace(slot, WROTE_TIME_SCALE);
+    /** How high the sample's marker with {@code scale} stands over the probe in the game in {@code slot}, or "none" without it. */
+    private static String height(int slot, float scale) {
+        double[] place = markerPlace(slot, scale);
         return place == null ? "none" : "%.2f".formatted(place[1] - PROBE_Y);
+    }
+
+    /** Whether the client's world has gold where the game in {@code slot} set it: GOLD_SPOT through its placement, at the Owner's feet. */
+    private static boolean goldAt(Minecraft minecraft, int slot) {
+        double[] spot = {GOLD_SPOT[0], 0, GOLD_SPOT[1]};
+        GamePlay.placement(slot).toWorld(spot);
+        return minecraft.level.getBlockState(BlockPos.containing(spot[0], minecraft.player.getY() + 0.5, spot[2])).is(Blocks.GOLD_BLOCK);
+    }
+
+    /** The run's pig in the client's world, or null. */
+    private static Entity runPig(Minecraft minecraft) {
+        for (Entity entity : minecraft.level.entitiesForRendering()) {
+            if (entity.getUUID().equals(PIG_UUID)) {
+                return entity;
+            }
+        }
+        return null;
+    }
+
+    /** Whether the run's pig glows, has the sample's name and stands PIG_FROM_OWNER from the Owner's feet, as the games set it. */
+    private static boolean pigWritten(Minecraft minecraft) {
+        Entity pig = runPig(minecraft);
+        return pig != null && pig.isCurrentlyGlowing() && pig.getCustomName() != null && PIG_NAME.equals(pig.getCustomName().getString())
+                && pig.position().distanceTo(minecraft.player.position().add(PIG_FROM_OWNER)) < PIG_TOLERANCE;
+    }
+
+    private static String pigState(Minecraft minecraft) {
+        Entity pig = runPig(minecraft);
+        return pig == null ? "missing" : "glowing %b, named %s, %s from the Owner".formatted(pig.isCurrentlyGlowing(), pig.getCustomName()
+                == null ? "nothing" : "\"" + pig.getCustomName().getString() + "\"", pig.position().subtract(minecraft.player.position()));
     }
 
     /** Where the marker with {@code scale} stands in the game in {@code slot}, or null without it. */

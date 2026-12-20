@@ -5,14 +5,14 @@ class_name Minecraft
 extends Object
 
 ## Reads the Minecraft world your game runs in: its players, mobs and other entities, the time, the weather and the
-## blocks. It also changes the time and the weather.
+## blocks. It also changes the time, the weather and the blocks, and the entities change through their handles.
 ##
 ## [Minecraft] works while GDinMC runs your game inside Minecraft, after you press Play in the Godot editor that GDinMC
 ## shows there. Check with [method is_in_minecraft]. Anywhere else, such as in plain Godot, in the editor or in an
 ## exported game, the functions give false, null, 0 or an empty value, and the signals never fire. Nothing logs an
 ## error, so the same script runs in both places.
 ##
-## [b]Changes.[/b] Your game can also change the time and the weather, where the server lets it: see
+## [b]Changes.[/b] Your game can also change the time, the weather, blocks and entities, where the server lets it: see
 ## [method can_write]. Each change answers a tick or more later, so call it with [code]await[/code] when you need to know
 ## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed].
 ##
@@ -127,6 +127,24 @@ static func set_weather(kind: StringName, ticks: int = -1) -> bool:
 	if _world == null:
 		return false
 	return await _world.act(_GameProtocol.ActionOp.SET_WEATHER, _GameProtocol.weather_action(kind, ticks))
+
+
+## [P] Sets the block at [param point], a point in the game's space, to the block [param id], such as
+## [code]&"minecraft:gold_block"[/code], with the state [param state], such as [code]{&"facing": &"east"}[/code], as
+## [code]/setblock[/code] does in your dimension. Call it with [code]await[/code] to know whether Minecraft did it: it
+## gives false where Minecraft has no chunk loaded, above or below the world, for a block or state Minecraft does not
+## know, and outside Minecraft. [method get_block] reads the new block a tick later.
+static func set_block(point: Vector3, id: StringName, state: Dictionary = {}) -> bool:
+	if _world == null:
+		return false
+	var text := String(id)
+	if not state.is_empty():
+		var pairs := PackedStringArray()
+		for key: Variant in state:
+			pairs.append("%s=%s" % [key, state[key]])
+		text += "[%s]" % ",".join(pairs)
+	var cell := Vector3i(MinecraftEntity._to_minecraft(point).floor())
+	return await _world.act(_GameProtocol.ActionOp.SET_BLOCK, _GameProtocol.block_action(cell, text))
 
 
 ## The Owner: the player whose Minecraft runs this game, usually you. Null outside Minecraft.

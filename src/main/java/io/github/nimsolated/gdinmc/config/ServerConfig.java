@@ -21,6 +21,7 @@ public final class ServerConfig {
     public static final ModConfigSpec.BooleanValue READ_OTHER_PLAYERS;
     public static final ModConfigSpec.BooleanValue GAME_WRITES;
     public static final ModConfigSpec.IntValue WRITE_PERMISSION_LEVEL;
+    public static final ModConfigSpec.BooleanValue WRITE_OTHER_PLAYERS;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -55,6 +56,11 @@ public final class ServerConfig {
         WRITE_PERMISSION_LEVEL = builder.comment("The permission level a player needs before their game may change Minecraft. 2 is what",
                         "/time, /tp and /setblock need. The host of a singleplayer or LAN world needs none.")
                 .defineInRange("writePermissionLevel", 2, 0, 4);
+        // [P]
+        WRITE_OTHER_PLAYERS = builder.comment("Whether a player's game may change other players: move them, name them, set them on fire",
+                        "and more. Off, a game changes only its own player and other entities, also an operator's game. The host of a",
+                        "singleplayer or LAN world may always.")
+                .define("writeOtherPlayers", false);
         SPEC = builder.build();
     }
 

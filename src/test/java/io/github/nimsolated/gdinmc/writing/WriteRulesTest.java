@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 /** Who may write by setting, level and host, the limit of typed writes a tick, and when a subscriber hears their flags. */
 class WriteRulesTest {
 
-    private static final WriteRules.Settings ON = new WriteRules.Settings(true, 2);
-    private static final WriteRules.Settings OFF = new WriteRules.Settings(false, 2);
+    private static final WriteRules.Settings ON = new WriteRules.Settings(true, 2, false);
+    private static final WriteRules.Settings OFF = new WriteRules.Settings(false, 2, false);
     private static final UUID PLAYER = new UUID(0, 1);
 
     @Test
@@ -22,10 +22,17 @@ class WriteRulesTest {
         assertEquals(0, WriteRules.flags(ON, 1, false));
         assertEquals(GameMessages.WORLD_WRITES, WriteRules.flags(ON, 2, false));
         assertEquals(0, WriteRules.flags(OFF, 4, true));
-        assertEquals(Actions.OK, rules.worldWrite(PLAYER, 0, true, 0, ON));
-        assertEquals(Actions.PERMISSION, rules.worldWrite(PLAYER, 1, false, 0, ON));
-        assertEquals(Actions.OK, rules.worldWrite(PLAYER, 2, false, 0, ON));
-        assertEquals(Actions.OFF, rules.worldWrite(PLAYER, 4, true, 0, OFF));
+        assertEquals(Actions.OK, rules.typedWrite(PLAYER, 0, true, 0, ON));
+        assertEquals(Actions.PERMISSION, rules.typedWrite(PLAYER, 1, false, 0, ON));
+        assertEquals(Actions.OK, rules.typedWrite(PLAYER, 2, false, 0, ON));
+        assertEquals(Actions.OFF, rules.typedWrite(PLAYER, 4, true, 0, OFF));
+    }
+
+    @Test
+    void onlyTheHostOrASettingLetsAWriteChangeAnotherPlayer() {
+        assertEquals(true, WriteRules.mayChangeOtherPlayers(ON, true));
+        assertEquals(false, WriteRules.mayChangeOtherPlayers(ON, false));
+        assertEquals(true, WriteRules.mayChangeOtherPlayers(new WriteRules.Settings(true, 2, true), false));
     }
 
     @Test
@@ -33,11 +40,11 @@ class WriteRulesTest {
         WriteRules rules = new WriteRules();
         for (int i = 0; i < WriteRules.TYPED_OPS_PER_TICK; i++) {
             // Refused writes count too, so a player without the level cannot flood the server either.
-            assertEquals(Actions.PERMISSION, rules.worldWrite(PLAYER, 0, false, 7, ON));
+            assertEquals(Actions.PERMISSION, rules.typedWrite(PLAYER, 0, false, 7, ON));
         }
-        assertEquals(Actions.RATE, rules.worldWrite(PLAYER, 4, true, 7, ON));
-        assertEquals(Actions.OK, rules.worldWrite(PLAYER, 4, true, 8, ON));
-        assertEquals(Actions.OK, rules.worldWrite(new UUID(0, 2), 4, true, 7, ON), "each player has their own limit");
+        assertEquals(Actions.RATE, rules.typedWrite(PLAYER, 4, true, 7, ON));
+        assertEquals(Actions.OK, rules.typedWrite(PLAYER, 4, true, 8, ON));
+        assertEquals(Actions.OK, rules.typedWrite(new UUID(0, 2), 4, true, 7, ON), "each player has their own limit");
     }
 
     @Test

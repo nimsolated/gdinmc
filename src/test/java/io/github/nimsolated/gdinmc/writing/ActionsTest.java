@@ -35,6 +35,12 @@ class ActionsTest {
         assertTrue(Actions.fits(Actions.SET_WEATHER, 5));
         assertFalse(Actions.fits(Actions.SET_WEATHER, 8));
         assertFalse(Actions.fits(99, 0));
+        // A text needs at least one byte where it names a block, and may be empty as a name, but stays within the cap.
+        assertFalse(Actions.fits(Actions.SET_BLOCK, 12));
+        assertTrue(Actions.fits(Actions.SET_BLOCK, 12 + Actions.MAX_TEXT_BYTES));
+        assertFalse(Actions.fits(Actions.SET_BLOCK, 13 + Actions.MAX_TEXT_BYTES));
+        assertTrue(Actions.fits(Actions.CUSTOM_NAME, 5));
+        assertFalse(Actions.fits(Actions.CUSTOM_NAME, 6 + Actions.MAX_TEXT_BYTES));
     }
 
     @Test

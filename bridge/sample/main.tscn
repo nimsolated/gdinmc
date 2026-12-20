@@ -608,6 +608,12 @@ transform = Transform3D(0.55, 0, 0, 0, 0.55, 0, 0, 0, 0.55, 12.5, 0, 0)
 [node name="Mesh" type="MeshInstance3D" parent="MinecraftProbe/WroteTime"]
 mesh = SubResource("BoxMesh_box")
 
+[node name="WroteBlock" type="StaticBody3D" parent="MinecraftProbe"]
+transform = Transform3D(0.56, 0, 0, 0, 0.56, 0, 0, 0, 0.56, 13, 0, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="MinecraftProbe/WroteBlock"]
+mesh = SubResource("BoxMesh_box")
+
 [node name="PigBall" type="RigidBody3D" parent="MinecraftProbe"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
 freeze = true
