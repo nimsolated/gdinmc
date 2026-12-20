@@ -41,6 +41,8 @@ final class SharedPictures {
     private static final int UUID_BYTES = 16;
     /** [P] How long a new window size holds before Minecraft offers a pool of that size, so a dragged edge makes one pool, not dozens. */
     private static final long RESIZE_SETTLE_NANOS = 300_000_000L;
+    /** The GL textures, memory objects and syncs every game's pool holds, for the client test run. */
+    private static int liveObjects;
     /** The kinds and adapter id every game's SHARE_OFFER carries, found once, as Minecraft's GL and GPU stay the same. */
     private static int offerKinds;
     private static byte @Nullable [] offerAdapter;
@@ -76,6 +78,9 @@ final class SharedPictures {
     private @Nullable ViewShared shown;
     /** The pool went while the screen showed one of its pictures. */
     private boolean shownFreed;
+    private long picturesShared;
+    /** The GL textures, memory objects and syncs this game's pool holds. */
+    private int objects;
 
     SharedPictures(int slot) {
         this.slot = slot;
@@ -129,6 +134,10 @@ final class SharedPictures {
         if (shown != null && shown != shared) {
             // Every draw from the slot is in GL's queue before the sync, so it signals once GL is done with the slot.
             view.sharedPictures().leave(shown, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            count(1);
+        }
+        if (shared != null && shared != shown) {
+            picturesShared++;
         }
         shown = shared;
     }
@@ -152,6 +161,31 @@ final class SharedPictures {
         return proof;
     }
 
+    /** Shared pictures shown so far, for the client test run. */
+    long picturesShared() {
+        return picturesShared;
+    }
+
+    /** The width of the pool's images, or 0 without one, for the client test run. */
+    int poolWidth() {
+        return imported == null || textures.length == 0 ? 0 : imported.width();
+    }
+
+    /** Whether the screen shows a shared picture, for the client test run. */
+    boolean showsShared() {
+        return shown != null;
+    }
+
+    /** The GL objects this game's pool holds, for the client test run. */
+    int objects() {
+        return objects;
+    }
+
+    /** The GL objects every game's pool holds, which the client test run checks are gone once the games are. */
+    static int liveObjects() {
+        return liveObjects;
+    }
+
     /** Frees the pool's GL objects, when the game ends or a newer pool comes. Its slots go nowhere. */
     void free(@Nullable GameLink.View view) {
         if (view != null) {
@@ -160,11 +194,13 @@ final class SharedPictures {
         for (int texture : textures) {
             if (texture != 0) {
                 GlStateManager._deleteTexture(texture);
+                count(-1);
             }
         }
         for (int memory : memoryObjects) {
             if (memory != 0) {
                 EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+                count(-1);
             }
         }
         textures = new int[0];
@@ -264,6 +300,7 @@ final class SharedPictures {
             textures = new int[pulled.length];
             for (int image = 0; image < pulled.length; image++) {
                 memoryObjects[image] = EXTMemoryObject.glCreateMemoryObjectsEXT();
+                count(1);
                 EXTMemoryObject.glMemoryObjectParameteriEXT(memoryObjects[image], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
                 if (d3d12) {
                     EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
@@ -280,6 +317,7 @@ final class SharedPictures {
                     }
                 }
                 textures[image] = GlStateManager._genTexture();
+                count(1);
                 GlStateManager._bindTexture(textures[image]);
                 EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, pool.width(), pool.height(), memoryObjects[image], 0);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
@@ -351,6 +389,12 @@ final class SharedPictures {
 
     private void deleteSync(long sync) {
         GL32.glDeleteSync(sync);
+        count(-1);
+    }
+
+    private void count(int change) {
+        objects += change;
+        liveObjects += change;
     }
 
     private static boolean signalled(long sync) {

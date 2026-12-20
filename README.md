@@ -82,7 +82,9 @@ edge of Minecraft's window at the same pixel size, and sends back the picture wi
 their distance, so blocks and entities in front of them hide them and they hide what is behind them, and Minecraft's fog covers
 them as it covers blocks. Transparent pixels blend over the world after Minecraft's water and glass. A transparent pixel with no
 opaque pixel of the game behind it, such as a particle against the sky, draws over everything. The game is lit only by its own
-lights and environment, not by Minecraft's daylight or block light.
+lights and environment, not by Minecraft's daylight or block light. On Forward+ the game reads each pixel's distance from the
+depth it drew the picture with, once its own Compositor effects have run, and on Compatibility and Mobile a second camera draws
+the world again for it.
 
 The game draws only the part of the picture where its objects can show. Twenty times a second it sends Minecraft the boxes round
 the meshes, particle systems and fog volumes the picture's camera can draw, one box per 16-block cell of the game's space. Minecraft
@@ -497,7 +499,7 @@ handles' properties, the keys that `get_block` and `get_light` give, the limits 
 `set_value`, `can_use_values`, `ValueSide`, `write_failed` and its reasons, the limits of changes, commands and paths, the server
 configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`,
 `serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, the client config `allowGameWrites`,
-`get_brightness` and `light_environment`.
+`get_brightness`, `light_environment`, the Bridge's `depth_effect.gd` and the sample's `noop_effect.gd`.
 
 ## Watching
 
@@ -612,13 +614,16 @@ instances, as the test project's Run Instances asks. The editor drops an `F5` du
 it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. For the next 5 seconds the run logs game
-0's 2D in bytes a second and its world in pictures a second. Then the sample's `HudLabel` must show its orange over the screen
-with the sky round it, though the game sends only the box round its Controls. With every other
-sound source at 0, so nothing is heard, Minecraft's master volume goes to 1, where the sample's `Quiet` marker must stay down in
-both games, then back to 0, where it must rise. At noon the sample's `Dimmed` marker must be down in both games, as the
-Environment the probe lit has its whole energy, and at midnight, as the sample's probe set it at the start, the marker must rise.
-Then `G` brings Focus back, which does not pause the games. `F8` stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Each game must answer Minecraft's offer to
+share its pictures, and on Compatibility, which has no RenderingDevice, it must say so. Both games' pictures must then show. On
+Forward+ on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read back right.
+Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then logs the
+pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ a shared
+picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer
+measures again at 1920x1080. On Forward+ both games must share again at that size, and again once the window is back at 1280x720.
+Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep sharing, and
+only game 1's shared GL objects may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
+leaves no body, picture or shared GL object behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8, of milestone 9's merged work and of the work merged between them are in the file's git history and come back when that
@@ -643,19 +648,21 @@ pictures in the world, with a ShaderMaterial's green, the light on a face no lig
 a pig; a held picture moved to a new camera within 2 pixels; a tone heard louder on the right, then on the left; the pictures a
 second and their delay; from 48 blocks back no picture asked for while looking away and less than a quarter of the screen while
 facing the games; the game's 2D over the screen with the sky round it; and keys and a click handed to the games and given back.
-Milestone 7's: the games' pictures shared on the GPU and read back right, pools of each window size after two resizes, drawing on
-with one game's process killed, no shared GL object after Stop, and sharing again at the next Play. Milestone 8's: the games'
+Milestone 7's: sharing again at the next Play. Milestone 8's: the games'
 changes through the server, which were midnight, a gold block each, the pig moved, lit, named and hurt, and apples and night vision
 for the player; three commands' result, emerald block and failure text; the player's health, the field of view and advanced
 tooltips through paths on the client; and keepInventory through a path on the server. Milestone 9's: the games' bodies at rest
 with every answer to their regions 20 ticks late, and a ball dropped from 5 blocks among them; the Owner stopping at the edge of a
 game's step while sneaking and walking off it otherwise; and a game's blocks gone with their chunks 600 blocks away and back with
-them, then the server's chunk count held still. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+them, then the server's chunk count held still; the editor's pictures a second at 1920x1080 with 8 in flight; the 2D's bytes
+a second and the HUD's orange over the screen with the sky round it; both games quiet at Minecraft's master volume 0 and aloud at
+1; and the Environment a game lit, full at noon and dimmed at midnight. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
 Forward+ run draws the games with Mesa's software Vulkan, whose images Mesa's software OpenGL imports.
-`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run sends the pictures over the connection.
+`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
+`-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 

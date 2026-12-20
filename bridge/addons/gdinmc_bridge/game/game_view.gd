@@ -2,8 +2,8 @@ extends Node
 
 ## The game's picture of its world, which Minecraft lays over its own frame. A camera in a SubViewport stands where each VIEW from
 ## the mod puts it, at Minecraft's camera with its bobbing, and draws the world the game's scene lives in on a clear background.
-## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader. Both go back on the view link, the
-## game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
+## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader, and on Forward+ depth_effect.gd
+## packs it from the picture's own draw instead. Both go back on the view link, the game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
 ## 3D, and the mod keeps it behind Minecraft's window. A VIEW_BOUNDS tells the mod what the world draws, so a VIEW asks only for
 ## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
 ## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
@@ -14,6 +14,7 @@ signal connection_lost
 
 const BridgeConnection := preload("../bridge_connection.gd")
 const BridgeProtocol := preload("../bridge_protocol.gd")
+const DepthEffect := preload("depth_effect.gd")
 const FrameCapture := preload("../frame_capture.gd")
 const GameProtocol := preload("game_protocol.gd")
 const InputInjector := preload("../input_injector.gd")
@@ -40,10 +41,22 @@ const QUALITY_SETTINGS: Array[StringName] = [&"msaa_3d", &"screen_space_aa", &"u
 
 var _link := BridgeConnection.new()
 var _picture := SubViewport.new()
-var _depth := SubViewport.new()
 var _picture_camera := Camera3D.new()
-var _depth_camera := Camera3D.new()
-var _depth_material := ShaderMaterial.new()
+## The second camera's viewport, its camera and its quad's material, made only where the picture's draw cannot pack its own depth.
+var _depth: SubViewport
+var _depth_camera: Camera3D
+var _depth_material: ShaderMaterial
+## On Forward+: the pass that packs the depth, the picture camera's Compositor that runs it after the game's effects, and the
+## game's effects it last took.
+var _depth_effect: DepthEffect
+var _compositor := Compositor.new()
+var _game_effects: Array[CompositorEffect] = []
+## Every WorldEnvironment in the tree, as a set: a camera's Compositor replaces the world's, so the picture camera's takes its effects.
+var _world_environments: Dictionary[WorldEnvironment, bool] = {}
+## On Forward+: the texture the pass writes, on the RenderingDevice and as the RenderingServer's, and its size.
+var _depth_texture := RID()
+var _depth_picture := RID()
+var _depth_size := Vector2i.ZERO
 ## The picture's Environment when neither the game's camera nor its world has one. Plain Godot lights such a world with the
 ## project's clear colour on Forward+ and Mobile, and with no ambient light on Compatibility. The picture's clear colour is
 ## see-through, and Compatibility would light it as the depth viewport drew last, so the picture asks for the plain light.
@@ -114,6 +127,34 @@ func _ready() -> void:
 		plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		plain_environment.ambient_light_color = ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color")
 	_picture_camera.cull_mask &= ~DEPTH_LAYER
+	var pairs: Array[Array] = [[_picture, _picture_camera]]
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		_depth_effect = DepthEffect.new()
+		_compositor.compositor_effects = [_depth_effect]
+		_picture_camera.compositor = _compositor
+	else:
+		_make_depth_viewport()
+		pairs.append([_depth, _depth_camera])
+	for pair: Array in pairs:
+		var viewport: SubViewport = pair[0]
+		var camera: Camera3D = pair[1]
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		# The frustum's height is set and its width follows the picture's aspect, which Minecraft makes the window's own.
+		camera.keep_aspect = Camera3D.KEEP_HEIGHT
+		viewport.add_child(camera)
+		camera.current = true
+		add_child(viewport)
+	var tree := get_tree()
+	for node in tree.root.find_children("*", "", true, false):
+		_on_node_added(node)
+	tree.node_added.connect(_on_node_added)
+	tree.node_removed.connect(_on_node_removed)
+
+
+func _make_depth_viewport() -> void:
+	_depth = SubViewport.new()
+	_depth_camera = Camera3D.new()
+	_depth_material = ShaderMaterial.new()
 	_depth.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
 	_depth.positional_shadow_atlas_size = 0
 	# Godot's own environment would tone map and fog the packed distances. Plain clear colour and linear keep the bytes whole.
@@ -131,20 +172,6 @@ func _ready() -> void:
 	# It fills the screen from the camera's own place, which culling would take as out of view.
 	quad.extra_cull_margin = 16384
 	_depth_camera.add_child(quad)
-	for pair: Array in [[_picture, _picture_camera], [_depth, _depth_camera]]:
-		var viewport: SubViewport = pair[0]
-		var camera: Camera3D = pair[1]
-		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		# The frustum's height is set and its width follows the picture's aspect, which Minecraft makes the window's own.
-		camera.keep_aspect = Camera3D.KEEP_HEIGHT
-		viewport.add_child(camera)
-		camera.current = true
-		add_child(viewport)
-	var tree := get_tree()
-	for node in tree.root.find_children("*", "", true, false):
-		_on_node_added(node)
-	tree.node_added.connect(_on_node_added)
-	tree.node_removed.connect(_on_node_removed)
 
 
 func _exit_tree() -> void:
@@ -153,6 +180,7 @@ func _exit_tree() -> void:
 	if _canvas_capture:
 		_canvas_capture.stop()
 	_picture_share.close()
+	_free_depth_texture()
 	_link.close()
 
 
@@ -215,8 +243,9 @@ func _on_process_frame() -> void:
 		return
 	var view := _next_view
 	_next_view = {}
-	for camera: Camera3D in [_picture_camera, _depth_camera]:
-		camera.transform = view[&"transform"]
+	_picture_camera.transform = view[&"transform"]
+	if _depth_camera:
+		_depth_camera.transform = view[&"transform"]
 	# A VIEW with no picture still moves the cameras, as the game's sound is heard from the picture's.
 	var size: Vector2i = view[&"size"]
 	if size.x == 0 or size.y == 0:
@@ -225,26 +254,80 @@ func _on_process_frame() -> void:
 	var near: float = view[&"near"]
 	var far: float = view[&"far"]
 	_picture.size = size
-	_depth.size = size
-	for camera: Camera3D in [_picture_camera, _depth_camera]:
-		camera.set_frustum(window.size.y * near, window.get_center() * near, near, far)
+	_picture_camera.set_frustum(window.size.y * near, window.get_center() * near, near, far)
+	if _depth:
+		_depth.size = size
+		_depth_camera.set_frustum(window.size.y * near, window.get_center() * near, near, far)
 	# The game's own camera says what its world looks like. It no longer says where it is seen from.
 	var game_camera := get_tree().root.get_camera_3d()
 	var environment: Environment = null
 	if game_camera:
 		_picture_camera.cull_mask = game_camera.cull_mask & ~DEPTH_LAYER
-		_depth_camera.cull_mask = game_camera.cull_mask | DEPTH_LAYER
+		if _depth_camera:
+			_depth_camera.cull_mask = game_camera.cull_mask | DEPTH_LAYER
 		environment = game_camera.environment
 		_picture_camera.attributes = game_camera.attributes
-		_picture_camera.compositor = game_camera.compositor
+		if not _depth_effect:
+			_picture_camera.compositor = game_camera.compositor
 	var world := _picture.find_world_3d()
 	_picture_camera.environment = environment if environment or world.environment or world.fallback_environment \
 			else plain_environment
-	_depth_material.set_shader_parameter(&"near_plane", near)
-	_depth_material.set_shader_parameter(&"far_plane", far)
+	if _depth_effect:
+		_follow_game_effects(game_camera.compositor if game_camera else null, world)
+		_make_depth_texture(size)
+		_depth_effect.aim(_depth_texture, near, far)
+	else:
+		_depth_material.set_shader_parameter(&"near_plane", near)
+		_depth_material.set_shader_parameter(&"far_plane", far)
+		_depth.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_picture.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_depth.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_drawn_view = view[&"view"]
+
+
+## Gives the picture camera's Compositor the game's own effects, from [param camera_compositor] or else from a WorldEnvironment of
+## [param world], then the depth pass, so the pass sees the depth as the game's effects leave it.
+func _follow_game_effects(camera_compositor: Compositor, world: World3D) -> void:
+	var game_compositor := camera_compositor
+	if game_compositor == null:
+		for node: WorldEnvironment in _world_environments:
+			if node.compositor and node.is_inside_tree() and node.get_viewport().find_world_3d() == world:
+				game_compositor = node.compositor
+				break
+	var effects: Array[CompositorEffect] = []
+	if game_compositor:
+		effects = game_compositor.compositor_effects
+	if effects == _game_effects:
+		return
+	_game_effects = effects.duplicate()
+	# A copy, so the game's own Compositor never gets the pass.
+	var with_depth := effects.duplicate()
+	with_depth.append(_depth_effect)
+	_compositor.compositor_effects = with_depth
+
+
+func _make_depth_texture(size: Vector2i) -> void:
+	if size == _depth_size:
+		return
+	_free_depth_texture()
+	var format := RDTextureFormat.new()
+	format.width = size.x
+	format.height = size.y
+	format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT \
+			| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	_depth_texture = RenderingServer.get_rendering_device().texture_create(format, RDTextureView.new())
+	_depth_picture = RenderingServer.texture_rd_create(_depth_texture)
+	_depth_size = size
+
+
+func _free_depth_texture() -> void:
+	if _depth_picture.is_valid():
+		RenderingServer.free_rid(_depth_picture)
+	if _depth_texture.is_valid():
+		RenderingServer.get_rendering_device().free_rid(_depth_texture)
+	_depth_picture = RID()
+	_depth_texture = RID()
+	_depth_size = Vector2i.ZERO
 
 
 ## The VIEW_BOUNDS of what the picture would draw now, in the world's global space.
@@ -334,6 +417,8 @@ func _mouse_captured() -> bool:
 func _on_node_added(node: Node) -> void:
 	if (node is GeometryInstance3D or node is FogVolume) and not is_ancestor_of(node):
 		_drawables[node as VisualInstance3D] = true
+	elif node is WorldEnvironment:
+		_world_environments[node as WorldEnvironment] = true
 	elif node is CanvasItem and not is_ancestor_of(node):
 		_canvas_items[node as CanvasItem] = true
 
@@ -342,6 +427,8 @@ func _on_node_removed(node: Node) -> void:
 	# A typed Dictionary refuses a key of another type, even to erase it.
 	if node is VisualInstance3D:
 		_drawables.erase(node)
+	elif node is WorldEnvironment:
+		_world_environments.erase(node)
 	elif node is CanvasItem:
 		_canvas_items.erase(node)
 
@@ -354,11 +441,12 @@ func _on_frame_post_draw() -> void:
 		return
 	var view := _drawn_view
 	_drawn_view = -1
-	var route := _picture_share.copy(view, _picture.get_texture().get_rid(), _depth.get_texture().get_rid(), _picture.size)
+	var depth_picture := _depth_picture if _depth_effect else _depth.get_texture().get_rid()
+	var route := _picture_share.copy(view, _picture.get_texture().get_rid(), depth_picture, _picture.size)
 	if route == PictureShare.Route.SHARED:
 		return
 	var colour := _picture.get_texture().get_image()
-	var depth := _depth.get_texture().get_image()
+	var depth := RenderingServer.texture_2d_get(depth_picture)
 	if colour == null or depth == null or colour.get_size() != depth.get_size():
 		return
 	if colour.get_format() == Image.FORMAT_RGBAH:
