@@ -469,15 +469,8 @@ until the editor's picture arrives in Focus at the window's size. Then `F5` in t
 instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Both games'
-pictures must then show. On Forward+ on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read
-back right. Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then
-logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ a
-shared picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer measures again at 1920x1080. On Forward+ both games
-must share again at that size, and again once the window is back at 1280x720. Then the run kills game 0's process while it shows a
-shared picture: Minecraft must keep drawing, game 1 must keep sharing, and only game 1's shared GL objects may be left. Then `G` brings Focus back, and `F8`
-stops both games and leaves no body, picture or shared GL object behind. On Forward+, `F5` then plays again, both games
-must share again, and `F8` stops them once more. `project.godot` holds no game autoload afterwards. Last,
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Then `G` brings Focus back, and `F8`
+stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 6 and of the work merged between them are in the file's git history and come back when that
@@ -506,7 +499,7 @@ facing the games; the game's 2D over the screen with the sky round it; and keys 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
 Forward+ run draws the games with Mesa's software Vulkan, whose images Mesa's software OpenGL imports.
-`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
+`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run sends the pictures over the connection.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 
