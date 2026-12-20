@@ -446,7 +446,8 @@ func _on_frame_post_draw() -> void:
 	if route == PictureShare.Route.SHARED:
 		return
 	var colour := _picture.get_texture().get_image()
-	var depth := RenderingServer.texture_2d_get(depth_picture)
+	# A ViewportTexture's RID is a proxy, which Compatibility reads as empty, so a viewport's picture is read through its texture.
+	var depth := RenderingServer.texture_2d_get(depth_picture) if _depth_effect else _depth.get_texture().get_image()
 	if colour == null or depth == null or colour.get_size() != depth.get_size():
 		return
 	if colour.get_format() == Image.FORMAT_RGBAH:
