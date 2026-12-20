@@ -31,6 +31,9 @@ const GOLD_SPOT := Vector2(-3.5, -2.5)
 ## north. Both games move it to the same place.
 const PIG_FROM_OWNER := Vector3(3, 0, -4)
 const PIG_NAME := "Named by the game"
+## The pig's health and the Owner's hotbar slot 8 and effect, as the probe sets them in the run's world.
+const PIG_HEALTH := 3.0
+const APPLES := 5
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -115,6 +118,7 @@ var _time_set := false
 var _in_the_run := false
 var _gold_started := false
 var _pig_started := false
+var _owner_started := false
 
 
 func _ready() -> void:
@@ -156,6 +160,9 @@ func _process(_delta: float) -> void:
 	if _in_the_run and owner != null and not _gold_started:
 		_gold_started = true
 		_set_gold(owner.position.y)
+	if _in_the_run and owner != null and not _owner_started:
+		_owner_started = true
+		_write_owner(owner)
 	if _in_the_run and owner != null and not _pig_started and _pig_handle != null and _pig_handle.is_present:
 		_pig_started = true
 		_write_pig(owner.minecraft_position)
@@ -302,6 +309,13 @@ func _write_pig(feet: Vector3) -> void:
 	await _pig_handle.set_minecraft_position(feet + PIG_FROM_OWNER)
 	await _pig_handle.set_glowing(true)
 	await _pig_handle.set_custom_name(PIG_NAME)
+	await (_pig_handle as MinecraftLivingEntity).set_health(PIG_HEALTH)
+
+
+## Puts APPLES golden apples in [param owner]'s hotbar slot 8 and gives them endless night vision.
+func _write_owner(owner: MinecraftPlayer) -> void:
+	await owner.set_inventory_slot(8, "minecraft:golden_apple", APPLES)
+	await owner.add_effect(&"minecraft:night_vision", -1)
 
 
 func _rise(marker: Node3D, height: float) -> void:

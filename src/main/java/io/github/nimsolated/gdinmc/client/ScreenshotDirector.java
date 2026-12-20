@@ -33,7 +33,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -70,7 +74,8 @@ import org.slf4j.Logger;
  *
  * <p>Both games then change Minecraft through the server. Each sets midnight and reads it back, and each sets a gold block at the same
  * point of its own space, which lands 16 blocks apart in the world and must show in the client's world. Both move the run's pig beside
- * the Owner, make it glow and name it. At noon again the run takes {@code write_block.png}.
+ * the Owner, make it glow, name it and set its health to 3, and put 5 golden apples in the Owner's hotbar slot 8 and night vision on
+ * them. At noon again the run takes {@code write_block.png}.
  *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
@@ -94,6 +99,7 @@ public final class ScreenshotDirector {
             "gamerule doMobSpawning false", "time set noon", "weather clear",
             // The floor's layer around the spawn clear of earlier runs' gold, and the one pig the games change, which stays put.
             "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~ ~4 minecraft:air",
+            "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air",
             "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
@@ -124,6 +130,9 @@ public final class ScreenshotDirector {
     private static final Vec3 PIG_FROM_OWNER = new Vec3(3, 0, -4);
     private static final String PIG_NAME = "Named by the game";
     private static final double PIG_TOLERANCE = 0.05;
+    /** The sample's PIG_HEALTH and APPLES. */
+    private static final float PIG_HEALTH = 3;
+    private static final int APPLES = 5;
     /** How near the panel's centre the game's origin must be. */
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
@@ -291,13 +300,14 @@ public final class ScreenshotDirector {
             case CHECKING_THE_WRITE -> {
                 long time = minecraft.level.getDayTime() % 24000;
                 boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
-                        && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft);
+                        && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft)
+                        && ownerWritten(minecraft);
                 if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
-                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, and the pig %s").formatted(time,
-                        height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE), height(1, WROTE_BLOCK_SCALE),
-                        goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft)))) {
+                        + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, and the Owner %s")
+                        .formatted(time, height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE),
+                        height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft)))) {
                     LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back, and"
-                            + " moved, lit and named the pig");
+                            + " moved, lit, named and hurt the pig, and gave the Owner apples and night vision");
                     runCommands(minecraft, List.of("time set noon"));
                     enter(Phase.SHOOTING_THE_WRITE);
                 }
@@ -499,14 +509,27 @@ public final class ScreenshotDirector {
     /** Whether the run's pig glows, has the sample's name and stands PIG_FROM_OWNER from the Owner's feet, as the games set it. */
     private static boolean pigWritten(Minecraft minecraft) {
         Entity pig = runPig(minecraft);
-        return pig != null && pig.isCurrentlyGlowing() && pig.getCustomName() != null && PIG_NAME.equals(pig.getCustomName().getString())
+        return pig instanceof LivingEntity living && living.isCurrentlyGlowing() && pig.getCustomName() != null
+                && PIG_NAME.equals(pig.getCustomName().getString()) && living.getHealth() == PIG_HEALTH
                 && pig.position().distanceTo(minecraft.player.position().add(PIG_FROM_OWNER)) < PIG_TOLERANCE;
+    }
+
+    /** Whether the Owner holds APPLES golden apples in hotbar slot 8 and has night vision, as the games set them. */
+    private static boolean ownerWritten(Minecraft minecraft) {
+        ItemStack apples = minecraft.player.getInventory().getItem(8);
+        return apples.is(Items.GOLDEN_APPLE) && apples.getCount() == APPLES && minecraft.player.hasEffect(MobEffects.NIGHT_VISION);
+    }
+
+    private static String ownerState(Minecraft minecraft) {
+        return "with %s in slot 8 and night vision %b".formatted(minecraft.player.getInventory().getItem(8),
+                minecraft.player.hasEffect(MobEffects.NIGHT_VISION));
     }
 
     private static String pigState(Minecraft minecraft) {
         Entity pig = runPig(minecraft);
-        return pig == null ? "missing" : "glowing %b, named %s, %s from the Owner".formatted(pig.isCurrentlyGlowing(), pig.getCustomName()
-                == null ? "nothing" : "\"" + pig.getCustomName().getString() + "\"", pig.position().subtract(minecraft.player.position()));
+        return pig == null ? "missing" : "glowing %b, named %s, with %s health, %s from the Owner".formatted(pig.isCurrentlyGlowing(),
+                pig.getCustomName() == null ? "nothing" : "\"" + pig.getCustomName().getString() + "\"",
+                pig instanceof LivingEntity living ? living.getHealth() : "no", pig.position().subtract(minecraft.player.position()));
     }
 
     /** Where the marker with {@code scale} stands in the game in {@code slot}, or null without it. */
@@ -635,6 +658,16 @@ public final class ScreenshotDirector {
     }
 
     private static void setUpTheScene(Minecraft minecraft) {
+        // The world keeps the last run's pig, and kill would leave it dying for 20 ticks with the UUID the summon needs.
+        IntegratedServer host = minecraft.getSingleplayerServer();
+        if (host != null) {
+            host.execute(() -> {
+                Entity lastPig = host.overworld().getEntity(PIG_UUID);
+                if (lastPig != null) {
+                    lastPig.discard();
+                }
+            });
+        }
         runCommands(minecraft, SETUP_COMMANDS);
         // A run that failed after moving the Owner saved them there, so every run puts them back at the world's spawn.
         IntegratedServer server = minecraft.getSingleplayerServer();

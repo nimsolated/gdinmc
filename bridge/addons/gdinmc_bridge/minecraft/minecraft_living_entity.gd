@@ -15,6 +15,10 @@ extends MinecraftEntity
 ## [member effects], the other attributes and [member target] come only from a server that runs GDinMC, as
 ## [method Minecraft.has_server_values] explains.
 
+const _ARMOR_SLOTS := {&"head": _GameProtocol.EquipmentSlot.HEAD, &"chest": _GameProtocol.EquipmentSlot.CHEST,
+		&"legs": _GameProtocol.EquipmentSlot.LEGS, &"feet": _GameProtocol.EquipmentSlot.FEET,
+		&"body": _GameProtocol.EquipmentSlot.BODY}
+
 ## The entity's health in half hearts, so 20 is ten full hearts.
 var health: float:
 	get: return _health
@@ -77,6 +81,85 @@ var _has_health := false
 var _effects: Variant = null
 # The target's network id from TARGET, -1 for none.
 var _target := -1
+
+
+## [P] Sets the entity's health in half hearts, up to [member max_health]. 0 kills it, so it dies and drops what it
+## carries. It gives false for an entity that is already dying. Like every change to an entity, it gives true once
+## Minecraft made it, so call it with [code]await[/code].
+func set_health(to_health: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.HEALTH, _GameProtocol.float_action(_id, to_health))
+
+
+## [P] Sets the golden hearts above [member health], in half hearts. It gives false past the entity's
+## [code]minecraft:generic.max_absorption[/code] attribute, which is 0 unless an effect such as Absorption or
+## [method set_attribute_base] raises it.
+func set_absorption(to_absorption: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.ABSORPTION, _GameProtocol.float_action(_id, to_absorption))
+
+
+## [P] Deals [param amount] of damage, in half hearts, as Minecraft's generic damage, so armour and effects lower it. It
+## gives false where Minecraft ignores the damage, such as on a player in creative mode.
+func damage(amount: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.DAMAGE, _GameProtocol.float_action(_id, amount))
+
+
+## [P] Sets the base value of the attribute [param id], such as [code]&"minecraft:generic.max_health"[/code].
+## [member attributes] reads the value with its modifiers.
+func set_attribute_base(id: StringName, value: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.ATTRIBUTE_BASE, _GameProtocol.attribute_action(_id, value, id))
+
+
+## [P] Gives the entity the effect [param id], such as [code]&"minecraft:night_vision"[/code], for [param ticks]
+## ticks, 20 a second, or -1 for endless, at [param level], 1 for the effect with no number. It gives false, as
+## [code]/effect[/code] fails, where the entity cannot take the effect or already has it stronger.
+func add_effect(id: StringName, ticks: int, level := 1) -> bool:
+	return await _act(_GameProtocol.ActionOp.ADD_EFFECT, _GameProtocol.effect_action(_id, ticks, level, id))
+
+
+## [P] Takes the effect [param id] away. It gives true also when the entity did not have it.
+func remove_effect(id: StringName) -> bool:
+	return await _act(_GameProtocol.ActionOp.REMOVE_EFFECT, _GameProtocol.text_action(_id, id))
+
+
+## [P] Makes a mob attack [param new_target], or stop with null. The mob's own mind may pick another target later. It
+## gives false for an entity that is not a mob, and at once when [param new_target] is not present.
+func set_target(new_target: MinecraftEntity) -> bool:
+	if new_target != null and not new_target._present:
+		return false
+	var other := new_target._id if new_target != null else -1
+	return await _act(_GameProtocol.ActionOp.TARGET, _GameProtocol.int_action(_id, other))
+
+
+## [P] Puts [param count] of [param item] in the entity's main hand. [param item] is Minecraft's item text, as
+## [code]/give[/code] takes it, such as [code]"minecraft:diamond_sword[minecraft:damage=5]"[/code]. A count of 0
+## empties the hand, and a count past the item's stack gives false.
+func set_held_item(item: String, count := 1) -> bool:
+	return await _set_equipment(_GameProtocol.EquipmentSlot.MAINHAND, item, count)
+
+
+## [P] Puts [param count] of [param item] in the entity's off hand, as [method set_held_item] does.
+func set_offhand_item(item: String, count := 1) -> bool:
+	return await _set_equipment(_GameProtocol.EquipmentSlot.OFFHAND, item, count)
+
+
+## [P] Puts [param count] of [param item] in the armour [param slot]: [code]&"head"[/code], [code]&"chest"[/code],
+## [code]&"legs"[/code], [code]&"feet"[/code], or [code]&"body"[/code] for a horse's or a wolf's armour.
+func set_armor_item(slot: StringName, item: String, count := 1) -> bool:
+	return await _set_equipment(_ARMOR_SLOTS.get(slot, 255), item, count)
+
+
+## [P] Makes the entity a baby, or grown up. It gives false for an entity that has no baby.
+func set_baby(on: bool) -> bool:
+	return await _act(_GameProtocol.ActionOp.BABY, _GameProtocol.byte_action(_id, 1 if on else 0))
+
+
+## [P] Sets how many arrows stick out of the entity.
+func set_arrows_stuck(count: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.ARROWS, _GameProtocol.int_action(_id, count))
+
+
+func _set_equipment(slot: int, item: String, count: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.EQUIPMENT, _GameProtocol.slot_item_action(_id, slot, count, item))
 
 
 func _enter(id: int, entity_uuid: String, entity_type: StringName) -> void:

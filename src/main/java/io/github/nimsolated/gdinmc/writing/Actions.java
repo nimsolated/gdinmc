@@ -39,6 +39,42 @@ public final class Actions {
     public static final int VEHICLE = 16;
     /** Then the i32 network id of the entity to hold the lead, or -1 to drop it. */
     public static final int LEASH = 17;
+    /** Then SNBT text to merge into the entity's saved data, as {@code /data merge entity} does. Not for players. */
+    public static final int MERGE_DATA = 18;
+    // The living entity ops, after the entity's id.
+    /** Then an f32 of health. 0 kills the entity. */
+    public static final int HEALTH = 20;
+    /** Then an f32 of absorption. */
+    public static final int ABSORPTION = 21;
+    /** Then an f32 of damage, dealt as generic damage. */
+    public static final int DAMAGE = 22;
+    /** Then an f64 of the base value, then the attribute's id as text. */
+    public static final int ATTRIBUTE_BASE = 23;
+    /** Then an i32 of ticks, -1 for endless, a u8 of the amplifier, one below the level, then the effect's id as text. */
+    public static final int ADD_EFFECT = 24;
+    /** Then the effect's id as text. */
+    public static final int REMOVE_EFFECT = 25;
+    /** Then the i32 network id of the mob's target, or -1 for none. */
+    public static final int TARGET = 26;
+    /** Then a u8 of {@link #MAINHAND} to {@link #BODY}, an i32 count, then the item as {@code /give} takes it. */
+    public static final int EQUIPMENT = 27;
+    /** Then a u8, 1 for a baby. */
+    public static final int BABY = 28;
+    /** Then an i32 of arrows stuck. */
+    public static final int ARROWS = 29;
+    // The player ops, after the player's id.
+    /** Then a u8 of the game mode's id, 0 survival to 3 spectator. */
+    public static final int GAME_MODE = 30;
+    /** Then a u8 of {@link #HUNGER} or {@link #SATURATION}, then an f32. */
+    public static final int FOOD = 31;
+    /** Then a u8 of {@link #XP_LEVEL} or {@link #XP_PROGRESS}, then an f32. */
+    public static final int XP = 32;
+    /** Then a u8 of the hotbar slot, 0 to 8. */
+    public static final int SELECTED_SLOT = 33;
+    /** Then a u8 of the inventory slot, an i32 count, then the item as {@code /give} takes it. */
+    public static final int INVENTORY_SLOT = 34;
+    /** An item entity's: then an i32 count, then the item as {@code /give} takes it. */
+    public static final int ITEM = 35;
 
     // [P] The result codes.
     public static final int OK = 0;
@@ -71,6 +107,21 @@ public final class Actions {
     public static final int FROZEN = 1;
     public static final int AIR = 2;
 
+    // EQUIPMENT's slots, in Minecraft's EquipmentSlot order.
+    public static final int MAINHAND = 0;
+    public static final int OFFHAND = 1;
+    public static final int FEET = 2;
+    public static final int LEGS = 3;
+    public static final int CHEST = 4;
+    public static final int HEAD = 5;
+    public static final int BODY = 6;
+
+    // FOOD's and XP's values.
+    public static final int HUNGER = 0;
+    public static final int SATURATION = 1;
+    public static final int XP_LEVEL = 0;
+    public static final int XP_PROGRESS = 1;
+
     /** An action's request, op and byte count. */
     public static final int ACTION_HEADER_BYTES = 4 + 1 + 2;
     /** A result's request, code and byte count. */
@@ -81,6 +132,8 @@ public final class Actions {
     public static final int MAX_DETAIL_BYTES = 4096;
     /** [P] The most UTF-8 bytes of a text in an action, such as a block's or a name. */
     public static final int MAX_TEXT_BYTES = 16_384;
+    /** [P] The deepest SNBT or item text may nest its brackets, as Minecraft's parsers recurse on them. */
+    public static final int MAX_NESTING = 64;
 
     private static final int SET_TIME_BYTES = Long.BYTES;
     private static final int SET_WEATHER_BYTES = 1 + Integer.BYTES;
@@ -140,20 +193,52 @@ public final class Actions {
         return switch (op) {
             case SET_TIME -> bytes == SET_TIME_BYTES;
             case SET_WEATHER -> bytes == SET_WEATHER_BYTES;
-            case SET_BLOCK -> bytes > 3 * Integer.BYTES && bytes <= 3 * Integer.BYTES + MAX_TEXT_BYTES;
+            case SET_BLOCK -> textAfter(bytes, 3 * Integer.BYTES);
             case TELEPORT, VELOCITY -> bytes == Integer.BYTES + 3 * Double.BYTES;
             case LOOK -> bytes == Integer.BYTES + 2 * Float.BYTES;
             case CUSTOM_NAME -> bytes > Integer.BYTES && bytes <= Integer.BYTES + 1 + MAX_TEXT_BYTES;
             case FLAG -> bytes == Integer.BYTES + 2;
             case TICKS -> bytes == Integer.BYTES + 1 + Integer.BYTES;
-            case VEHICLE, LEASH -> bytes == 2 * Integer.BYTES;
+            case VEHICLE, LEASH, TARGET, ARROWS -> bytes == 2 * Integer.BYTES;
+            case MERGE_DATA, REMOVE_EFFECT -> textAfter(bytes, Integer.BYTES);
+            case HEALTH, ABSORPTION, DAMAGE -> bytes == Integer.BYTES + Float.BYTES;
+            case ATTRIBUTE_BASE -> textAfter(bytes, Integer.BYTES + Double.BYTES);
+            case ADD_EFFECT, EQUIPMENT, INVENTORY_SLOT -> textAfter(bytes, Integer.BYTES + 1 + Integer.BYTES);
+            case BABY, GAME_MODE, SELECTED_SLOT -> bytes == Integer.BYTES + 1;
+            case FOOD, XP -> bytes == Integer.BYTES + 1 + Float.BYTES;
+            case ITEM -> textAfter(bytes, 2 * Integer.BYTES);
             default -> false;
         };
     }
 
-    /** Whether {@code op} names an entity first, as every op from {@link #TELEPORT} on does. */
+    /** Whether a payload of {@code bytes} holds {@code before} bytes, then a text of at least one byte within the cap. */
+    private static boolean textAfter(int bytes, int before) {
+        return bytes > before && bytes <= before + MAX_TEXT_BYTES;
+    }
+
+    /** Whether {@code op} names an entity first, as every op from {@link #TELEPORT} to {@link #ITEM} does. */
     public static boolean targetsEntity(int op) {
-        return op >= TELEPORT;
+        return op >= TELEPORT && op <= ITEM;
+    }
+
+    /**
+     * Whether {@code text} opens at most {@code max} brackets, {@code {} or {@code [}, before closing them, counting those in quotes
+     * too: a quoted text component is parsed again when the entity loads it.
+     */
+    public static boolean nestingWithin(String text, int max) {
+        int depth = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{' || c == '[') {
+                if (++depth > max) {
+                    return false;
+                }
+            } else if ((c == '}' || c == ']') && depth > 0) {
+                // Never below 0, so closes first cannot pay for opens later in a quoted text parsed again.
+                depth--;
+            }
+        }
+        return true;
     }
 
     /**

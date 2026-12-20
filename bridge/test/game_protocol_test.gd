@@ -240,9 +240,37 @@ func test_block_and_entity_actions_match_the_example() -> void:
 	GameProtocol.put_action(actions, 5, Op.CUSTOM_NAME, GameProtocol.name_action(42, "Pig"))
 	GameProtocol.put_action(actions, 6, Op.FLAG, GameProtocol.switch_action(42, GameProtocol.EntitySwitch.GLOWING, true))
 	GameProtocol.put_action(actions, 7, Op.TICKS, GameProtocol.ticks_action(42, GameProtocol.EntityTicks.FIRE, 100))
-	GameProtocol.put_action(actions, 8, Op.VEHICLE, GameProtocol.link_action(42, 7))
-	GameProtocol.put_action(actions, 9, Op.LEASH, GameProtocol.link_action(42, -1))
+	GameProtocol.put_action(actions, 8, Op.VEHICLE, GameProtocol.int_action(42, 7))
+	GameProtocol.put_action(actions, 9, Op.LEASH, GameProtocol.int_action(42, -1))
 	assert_array(GameProtocol.end_actions(actions, 9)).is_equal(_examples["block_and_entity_actions"])
+
+
+func test_living_and_player_actions_match_the_example() -> void:
+	const Op := GameProtocol.ActionOp
+	const Value := GameProtocol.PlayerValue
+	var payloads: Array[Array] = [
+		[Op.MERGE_DATA, GameProtocol.text_action(42, "{NoAI:1b}")],
+		[Op.HEALTH, GameProtocol.float_action(42, 3)],
+		[Op.ABSORPTION, GameProtocol.float_action(42, 4)],
+		[Op.DAMAGE, GameProtocol.float_action(42, 1.5)],
+		[Op.ATTRIBUTE_BASE, GameProtocol.attribute_action(42, 30, "minecraft:generic.max_health")],
+		[Op.ADD_EFFECT, GameProtocol.effect_action(42, -1, 1, "minecraft:night_vision")],
+		[Op.REMOVE_EFFECT, GameProtocol.text_action(42, "minecraft:slowness")],
+		[Op.TARGET, GameProtocol.int_action(42, 7)],
+		[Op.EQUIPMENT, GameProtocol.slot_item_action(42, GameProtocol.EquipmentSlot.HEAD, 1, "minecraft:diamond_helmet")],
+		[Op.BABY, GameProtocol.byte_action(42, 1)],
+		[Op.ARROWS, GameProtocol.int_action(42, 2)],
+		[Op.GAME_MODE, GameProtocol.byte_action(7, GameProtocol.GAME_MODES.find(&"creative"))],
+		[Op.FOOD, GameProtocol.player_value_action(7, Value.HUNGER, 7)],
+		[Op.XP, GameProtocol.player_value_action(7, Value.XP_PROGRESS, 0.5)],
+		[Op.SELECTED_SLOT, GameProtocol.byte_action(7, 3)],
+		[Op.INVENTORY_SLOT, GameProtocol.slot_item_action(7, 8, 5, "minecraft:golden_apple")],
+		[Op.ITEM, GameProtocol.item_action(9, 3, "minecraft:apple")],
+	]
+	var actions := GameProtocol.begin_actions()
+	for i in payloads.size():
+		GameProtocol.put_action(actions, i + 1, payloads[i][0], payloads[i][1])
+	assert_array(GameProtocol.end_actions(actions, payloads.size())).is_equal(_examples["living_and_player_actions"])
 
 
 func test_an_unknown_weather_and_ticks_below_minus_one_stay_for_minecraft_to_refuse() -> void:

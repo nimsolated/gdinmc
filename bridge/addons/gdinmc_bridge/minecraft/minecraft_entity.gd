@@ -277,7 +277,8 @@ func set_air(ticks: int) -> bool:
 func set_vehicle(new_vehicle: MinecraftEntity) -> bool:
 	if new_vehicle != null and not new_vehicle._present:
 		return false
-	return await _act(_GameProtocol.ActionOp.VEHICLE, _GameProtocol.link_action(_id, new_vehicle._id if new_vehicle != null else -1))
+	var other := new_vehicle._id if new_vehicle != null else -1
+	return await _act(_GameProtocol.ActionOp.VEHICLE, _GameProtocol.int_action(_id, other))
 
 
 ## [P] Ties the entity's lead to [param holder], or drops the lead with null. Only mobs and boats take a lead. It gives
@@ -285,7 +286,15 @@ func set_vehicle(new_vehicle: MinecraftEntity) -> bool:
 func set_leash_holder(holder: MinecraftEntity) -> bool:
 	if holder != null and not holder._present:
 		return false
-	return await _act(_GameProtocol.ActionOp.LEASH, _GameProtocol.link_action(_id, holder._id if holder != null else -1))
+	var other := holder._id if holder != null else -1
+	return await _act(_GameProtocol.ActionOp.LEASH, _GameProtocol.int_action(_id, other))
+
+
+## [P] Merges [param snbt], Minecraft's text for saved data such as [code]"{NoAI:1b,Silent:1b}"[/code], into the
+## entity's saved data, as [code]/data merge entity[/code] does. It gives false for a player, and for text Minecraft
+## cannot read or that nests more than 64 levels deep. [method get_saved_data] reads the result.
+func merge_saved_data(snbt: String) -> bool:
+	return await _act(_GameProtocol.ActionOp.MERGE_DATA, _GameProtocol.text_action(_id, snbt))
 
 
 func _act(op: _GameProtocol.ActionOp, payload: PackedByteArray) -> bool:

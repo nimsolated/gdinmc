@@ -316,6 +316,48 @@ class GameMessagesTest {
                 List.of(9, Actions.LEASH, 42, -1)), seen);
     }
 
+    /** Each action fits its op, and its text and values sit where WriteRelay reads them. */
+    @Test
+    void theLivingAndPlayerActionsExampleFitsEachOpAndHoldsItsValuesWhereTheRelayReadsThem() throws ProtocolException {
+        ByteBuffer actions = payload("living_and_player_actions");
+        assertEquals(17, Actions.check(actions));
+        Map<Integer, Integer> textAt = Map.of(Actions.MERGE_DATA, 4, Actions.ATTRIBUTE_BASE, 12, Actions.ADD_EFFECT, 9,
+                Actions.REMOVE_EFFECT, 4, Actions.EQUIPMENT, 9, Actions.INVENTORY_SLOT, 9, Actions.ITEM, 8);
+        List<Integer> ops = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        Map<Integer, ByteBuffer> payloads = new HashMap<>();
+        int at = actions.position();
+        for (int i = 0; i < 17; i++) {
+            int op = Actions.op(actions, at);
+            int bytes = Actions.payloadBytes(actions, at);
+            assertTrue(Actions.fits(op, bytes), "op " + op + " with " + bytes + " bytes");
+            assertEquals(i + 1, Actions.request(actions, at));
+            ByteBuffer payload = actions.slice(at + Actions.ACTION_HEADER_BYTES, bytes).order(ByteOrder.LITTLE_ENDIAN);
+            ops.add(op);
+            payloads.put(op, payload);
+            if (textAt.containsKey(op)) {
+                texts.add(StandardCharsets.UTF_8.decode(payload.slice(textAt.get(op), bytes - textAt.get(op))).toString());
+            }
+            at = Actions.next(actions, at);
+        }
+        assertEquals(List.of(Actions.MERGE_DATA, Actions.HEALTH, Actions.ABSORPTION, Actions.DAMAGE, Actions.ATTRIBUTE_BASE, Actions.ADD_EFFECT,
+                Actions.REMOVE_EFFECT, Actions.TARGET, Actions.EQUIPMENT, Actions.BABY, Actions.ARROWS, Actions.GAME_MODE, Actions.FOOD,
+                Actions.XP, Actions.SELECTED_SLOT, Actions.INVENTORY_SLOT, Actions.ITEM), ops);
+        assertEquals(List.of("{NoAI:1b}", "minecraft:generic.max_health", "minecraft:night_vision", "minecraft:slowness",
+                "minecraft:diamond_helmet", "minecraft:golden_apple", "minecraft:apple"), texts);
+        assertEquals(List.of(42, 3f, 4f, 1.5f, 30.0, -1, (byte) 0, 7, (byte) Actions.HEAD, 1, (byte) 1, 2),
+                List.of(payloads.get(Actions.MERGE_DATA).getInt(0), payloads.get(Actions.HEALTH).getFloat(4),
+                        payloads.get(Actions.ABSORPTION).getFloat(4), payloads.get(Actions.DAMAGE).getFloat(4),
+                        payloads.get(Actions.ATTRIBUTE_BASE).getDouble(4), payloads.get(Actions.ADD_EFFECT).getInt(4),
+                        payloads.get(Actions.ADD_EFFECT).get(8), payloads.get(Actions.TARGET).getInt(4), payloads.get(Actions.EQUIPMENT).get(4),
+                        payloads.get(Actions.EQUIPMENT).getInt(5), payloads.get(Actions.BABY).get(4), payloads.get(Actions.ARROWS).getInt(4)));
+        assertEquals(List.of(7, (byte) 1, (byte) Actions.HUNGER, 7f, (byte) Actions.XP_PROGRESS, 0.5f, (byte) 3, (byte) 8, 5, 9, 3),
+                List.of(payloads.get(Actions.GAME_MODE).getInt(0), payloads.get(Actions.GAME_MODE).get(4), payloads.get(Actions.FOOD).get(4),
+                        payloads.get(Actions.FOOD).getFloat(5), payloads.get(Actions.XP).get(4), payloads.get(Actions.XP).getFloat(5),
+                        payloads.get(Actions.SELECTED_SLOT).get(4), payloads.get(Actions.INVENTORY_SLOT).get(4),
+                        payloads.get(Actions.INVENTORY_SLOT).getInt(5), payloads.get(Actions.ITEM).getInt(0), payloads.get(Actions.ITEM).getInt(4)));
+    }
+
     /** NBT of every type, written as CompoundTag.write writes it, makes the example's value tree. */
     @Test
     void savedDataMatchesTheExample() throws IOException {

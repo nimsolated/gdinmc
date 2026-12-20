@@ -17,3 +17,9 @@ var item: MinecraftItem:
 	get: return _item
 
 var _item: MinecraftItem
+
+
+## [P] Makes the dropped stack [param count] of [param item], Minecraft's item text as
+## [method MinecraftLivingEntity.set_held_item] takes it. It gives false for a count of 0.
+func set_item(item: String, count := 1) -> bool:
+	return await _act(_GameProtocol.ActionOp.ITEM, _GameProtocol.item_action(_id, count, item))

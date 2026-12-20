@@ -44,6 +44,25 @@ class ActionsTest {
     }
 
     @Test
+    void nestingCountsEveryOpenBracketAlsoInQuotesAndClosesNeverPayForLaterOpens() {
+        assertTrue(Actions.nestingWithin("{a:[1,{b:2}],c:{}}", 3));
+        assertFalse(Actions.nestingWithin("{a:[1,{b:2}],c:{}}", 2));
+        // Quoted text counts too, as a text component in a quoted name is parsed again when the entity loads.
+        assertFalse(Actions.nestingWithin("{CustomName:'[[[\"x\"]]]'}", 3));
+        assertFalse(Actions.nestingWithin("]]]]{[[[", 3));
+        assertTrue(Actions.nestingWithin("", 0));
+        assertFalse(Actions.nestingWithin("[".repeat(Actions.MAX_NESTING + 1), Actions.MAX_NESTING));
+    }
+
+    @Test
+    void entityOpsRunFromTeleportToTheItemEntitysStack() {
+        assertFalse(Actions.targetsEntity(Actions.SET_BLOCK));
+        assertTrue(Actions.targetsEntity(Actions.TELEPORT));
+        assertTrue(Actions.targetsEntity(Actions.ITEM));
+        assertFalse(Actions.targetsEntity(Actions.ITEM + 1));
+    }
+
+    @Test
     void resultsGrowTheirBufferCountThemselvesAndCutADetailAtAWholeCharacter() {
         ByteBuffer results = Actions.startResults(ByteBuffer.allocate(4));
         results = Actions.appendResult(results, 1, Actions.OK, "", 100);
