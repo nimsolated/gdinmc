@@ -7,7 +7,6 @@ import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GodotProjects;
 import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
-import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
@@ -67,19 +66,15 @@ import org.slf4j.Logger;
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
  * it floated at rest at Play, game 1's 16 blocks east of it. The run logs the bytes a second of game 0's 2D and its world's pictures
  * a second for 5 seconds, and the sample's HudLabel must show its orange over the screen with the sky round it, though the game
- * sends only the part of its window round its Controls (#161). The run holds every answer to a game's regions back 20 ticks, as a
- * slow Minecraft does, and the sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor, must still come to
- * rest on the floor in both games (#164). Set on game 0's HighStep, the Owner sneaks to its edge and must stop there; set there again,
- * it walks off without sneaking (#101).
+ * sends only the part of its window round its Controls (#161).
  *
- * <p>Then G brings Focus back, which does not pause the games. The run moves the Owner 600 blocks east and waits until game 0's blocks
- * have gone with their chunks, then moves the Owner back and waits until they come again with them (#103). Last it waits until the
- * server's chunk count holds still, since a chunk the server still makes at the stop keeps it from saving. With every other sound
- * source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both games, then back to 0, where
- * it must rise (#157). At noon the sample's Dimmed marker must be down in both games, as their lit Environment has its whole
- * energy, and at midnight it must rise, as Minecraft's light at the camera falls under half (#156). F8 in Focus stops both
- * games and leaves no body or picture behind, and the game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The checks
- * of milestones 1 to 8 and of the work merged between them, and the questions to the Bridge's test probe, the pixel reads, the input
+ * <p>With every other sound source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both
+ * games, then back to 0, where it must rise (#157). At noon the sample's Dimmed marker must be down in both games, as their lit
+ * Environment has its whole energy, and at midnight it must rise, as Minecraft's light at the camera falls under half (#156). G
+ * brings Focus back, which does not pause the games. F8 in Focus stops both games and leaves no body or picture behind, and the
+ * game's autoload is gone from the project afterwards. Last, the run asks the editor to quit and checks that the connection ends
+ * with a normal close. The checks of milestones 1 to 8, of milestone 9's merged work and of the work merged between them, and the
+ * questions to the Bridge's test probe, the pixel reads, the input
  * calls and the picture taking they use, are in the git history of this file and come back when that work changes.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
@@ -124,15 +119,6 @@ public final class ScreenshotDirector {
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
-    /** How long the run holds back every answer to a game's regions, about as long as CI's Minecraft takes. */
-    private static final int ANSWERS_HELD_TICKS = 20;
-    /**
-     * The sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor and far from the others, so no other body's
-     * region brings its floor: x and z in the game's space, then how high the body's origin rests over the floor.
-     */
-    private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}, {-4.5, -9.5, 0.4}};
-    /** How long the resting bodies must stay put, so a body falling past its resting height does not count. */
-    private static final int TICKS_AT_REST = 20;
     /**
      * How long the run waits for the games' bodies and blocks. On CI's Forward+ the games make their GPU picture pools for 14 seconds
      * as the bodies start to fall, and the bodies of a game starved that long missed the default 20 seconds.
@@ -142,20 +128,6 @@ public final class ScreenshotDirector {
     private static final int SPEED_WIDTH = 1920;
     private static final int SPEED_HEIGHT = 1080;
     private static final long NANOS_TO_COUNT_PICTURES = 10_000_000_000L;
-    /** Where the run sets the Owner's feet in game 0, on the sample's HighStep, to sneak to its far edge at z 0. */
-    private static final double[] ON_THE_HIGH_STEP = {6.5, 0.8, 0.5};
-    private static final double HIGH_STEP_TOP = 0.8;
-    private static final double HIGH_STEPS_FAR_FACE = 0;
-    private static final double OWNER_HALF_WIDTH = 0.3;
-    /** The mod places the Owner by its own sums on the game's float transforms, so close, but not to the last bit. */
-    private static final double OWNER_PLACED = 0.01;
-    private static final int TICKS_TO_WAIT_FOR_THE_OWNER = 600;
-    /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
-    private static final int CHUNKS_AWAY = 600;
-    /** How long the server's chunk count must hold still after the trip: its chunks there are made and gone. */
-    private static final int TICKS_SETTLED = 40;
-    /** How long the server may take to finish the chunks of the trip. CI's server makes them slowly beside its software rendering. */
-    private static final int TICKS_TO_SETTLE_THE_SERVER = 2400;
     /** The sample's Quiet marker, which rises by 1 from QUIET_REST_Y while the game plays at -60 dB or lower. */
     private static final float QUIET_SCALE = 0.63f;
     private static final double QUIET_REST_Y = -20;
@@ -175,11 +147,8 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         GROWING_THE_WINDOW, COUNTING_THE_PICTURES, SHRINKING_THE_WINDOW, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN,
-        CHECKING_THE_BODIES_REST, GOING_ONTO_THE_HIGH_STEP, SNEAKING_TO_THE_EDGE, GOING_BACK_ONTO_THE_HIGH_STEP, WALKING_OFF_THE_EDGE,
-        LEAVING_THE_CHUNKS,
-        COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
-        TURNING_THE_VOLUME_UP, TURNING_THE_VOLUME_DOWN, TURNING_TO_NOON, TURNING_TO_MIDNIGHT,
-        COUNTING_THE_2D, CHECKING_THE_HUD,
+        COUNTING_THE_2D, CHECKING_THE_HUD, TURNING_THE_VOLUME_UP, TURNING_THE_VOLUME_DOWN, TURNING_TO_NOON, TURNING_TO_MIDNIGHT,
+        FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -197,19 +166,10 @@ public final class ScreenshotDirector {
     private static float pitch;
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
-    private static int ticksAtRest;
     private static long picturesAtCountStart;
     private static long nanosAtCountStart;
     private static int widthBeforeTheCount;
     private static int heightBeforeTheCount;
-    private static double lastFeetZ;
-    /** Where the Owner stood before the chunk check moved them, and how many of game 0's cells held a block there. */
-    private static Vec3 beforeTheTrip;
-    private static int cellsBeforeTheTrip;
-    /** The server's chunk count as its thread last gave it, and how long it has held still. */
-    private static volatile int serverChunks = -1;
-    private static int lastServerChunks = -1;
-    private static int ticksSettled;
     /** At the 2D count's start: the time, the 2D's bytes and the world's pictures so far. */
     private static long nanosAt2DCountStart;
     private static long bytesAtCountStart;
@@ -338,7 +298,6 @@ public final class ScreenshotDirector {
             case SHRINKING_THE_WINDOW -> {
                 if (waitUntil(minecraft.getWindow().getWidth() == widthBeforeTheCount && fitsTheWindow(minecraft, session.latestFrameSize()),
                         "the editor's picture at the window's size again", TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
-                    GameBlocks.answersHeldTicks = ANSWERS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     presses = 1;
                     enter(Phase.STARTING_THE_GAMES);
@@ -408,93 +367,6 @@ public final class ScreenshotDirector {
                     LOGGER.info("[screenshots] The game's HudLabel shows over the screen, {}, and the sky round it, {}", colour(label),
                             colour(sky));
                     pendingShot = "view_hud.png";
-                    enter(Phase.CHECKING_THE_BODIES_REST);
-                }
-            }
-            case CHECKING_THE_BODIES_REST -> {
-                double feet = minecraft.player.getY();
-                ticksAtRest = bodiesAtRest(0, feet) && bodiesAtRest(1, feet) ? ticksAtRest + 1 : 0;
-                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall, Character and DropBall to rest on the floor in both games, with"
-                        + " every answer %d ticks late, the bodies nearest are %s and %s".formatted(ANSWERS_HELD_TICKS, bodiesNear(0, feet),
-                        bodiesNear(1, feet)), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
-                    LOGGER.info("[screenshots] With every answer {} ticks late, both games' FrontBall, Character and DropBall rest on the"
-                            + " floor", ANSWERS_HELD_TICKS);
-                    putTheOwnerOnTheHighStep(minecraft);
-                    enter(Phase.GOING_ONTO_THE_HIGH_STEP);
-                }
-            }
-            case GOING_ONTO_THE_HIGH_STEP, GOING_BACK_ONTO_THE_HIGH_STEP -> {
-                double[] feet = ownerFeet(minecraft);
-                if (waitUntil(minecraft.player.onGround() && near(feet, ON_THE_HIGH_STEP), "the Owner to stand on game 0's HighStep,"
-                        + " its feet are at %.3f %.3f %.3f in the game".formatted(feet[0], feet[1], feet[2]), TICKS_TO_WAIT_FOR_THE_OWNER)) {
-                    boolean sneaking = phase == Phase.GOING_ONTO_THE_HIGH_STEP;
-                    KeyMapping.set(minecraft.options.keyShift.getKey(), sneaking);
-                    KeyMapping.set(minecraft.options.keyUp.getKey(), true);
-                    ticksAtRest = 0;
-                    enter(sneaking ? Phase.SNEAKING_TO_THE_EDGE : Phase.WALKING_OFF_THE_EDGE);
-                }
-            }
-            case SNEAKING_TO_THE_EDGE -> {
-                double[] feet = ownerFeet(minecraft);
-                // At the edge once the feet are past the far face while the Owner's box still overlaps the top.
-                boolean atTheEdge = Math.abs(feet[1] - HIGH_STEP_TOP) < OWNER_PLACED && feet[2] < HIGH_STEPS_FAR_FACE
-                        && feet[2] > HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH;
-                ticksAtRest = atTheEdge && feet[2] == lastFeetZ ? ticksAtRest + 1 : 0;
-                lastFeetZ = feet[2];
-                if (waitUntil(ticksAtRest >= TICKS_AT_REST, "the sneaking Owner to stop on the edge of game 0's HighStep, top 0.8 and far"
-                        + " face at z 0, its feet are at y %.3f, z %.3f in the game".formatted(feet[1], feet[2]), TICKS_TO_WAIT_FOR_THE_OWNER)) {
-                    KeyMapping.set(minecraft.options.keyUp.getKey(), false);
-                    KeyMapping.set(minecraft.options.keyShift.getKey(), false);
-                    LOGGER.info("[screenshots] Sneaking, the Owner stopped on the edge of game 0's HighStep, its feet at z {}",
-                            String.format(Locale.ROOT, "%.3f", feet[2]));
-                    putTheOwnerOnTheHighStep(minecraft);
-                    enter(Phase.GOING_BACK_ONTO_THE_HIGH_STEP);
-                }
-            }
-            case WALKING_OFF_THE_EDGE -> {
-                double[] feet = ownerFeet(minecraft);
-                if (waitUntil(feet[1] < HIGH_STEP_TOP - 1 && feet[2] < HIGH_STEPS_FAR_FACE - OWNER_HALF_WIDTH, "the Owner to walk off game"
-                        + " 0's HighStep without sneaking, its feet are at y %.3f, z %.3f in the game".formatted(feet[1], feet[2]),
-                        TICKS_TO_WAIT_FOR_THE_OWNER)) {
-                    KeyMapping.set(minecraft.options.keyUp.getKey(), false);
-                    LOGGER.info("[screenshots] Without sneaking, the Owner walked off game 0's HighStep");
-                    // Play ended Focus, so G brings it back for F8.
-                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                    beforeTheTrip = minecraft.player.position();
-                    cellsBeforeTheTrip = GamePlay.blockCells(0).size();
-                    moveTheOwner(minecraft, beforeTheTrip.add(CHUNKS_AWAY, 0, 0));
-                    enter(Phase.LEAVING_THE_CHUNKS);
-                }
-            }
-            case LEAVING_THE_CHUNKS -> {
-                BlockCells cells = GamePlay.blockCells(0);
-                String left = cells == null ? "no game" : String.valueOf(cells.size());
-                if (waitUntil(cells != null && cells.size() == 0, "game 0's %d blocks to go with their chunks, %d blocks east of them, %s left"
-                        .formatted(cellsBeforeTheTrip, CHUNKS_AWAY, left), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
-                    moveTheOwner(minecraft, beforeTheTrip);
-                    enter(Phase.COMING_BACK_TO_THE_CHUNKS);
-                }
-            }
-            case COMING_BACK_TO_THE_CHUNKS -> {
-                // The bodies fell while their floor was gone, but the sample's LongRay asks for the same blocks the whole time.
-                BlockCells cells = GamePlay.blockCells(0);
-                if (waitUntil(cells != null && cells.size() > 0, "game 0's blocks to come back with their chunks",
-                        TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
-                    LOGGER.info("[screenshots] Game 0's {} blocks went with their chunks {} blocks east of them, and {} came back with them",
-                            cellsBeforeTheTrip, CHUNKS_AWAY, cells.size());
-                    enter(Phase.SETTLING_THE_SERVER);
-                }
-            }
-            case SETTLING_THE_SERVER -> {
-                // Vanilla's stop waits for every chunk the server still makes, and one it never finishes held CI's run until its limit.
-                IntegratedServer server = minecraft.getSingleplayerServer();
-                server.execute(() -> serverChunks = server.overworld().getChunkSource().getLoadedChunksCount());
-                int chunks = serverChunks;
-                ticksSettled = chunks >= 0 && chunks == lastServerChunks ? ticksSettled + 1 : 0;
-                lastServerChunks = chunks;
-                if (waitUntil(ticksSettled >= TICKS_SETTLED, "the server's chunk count to hold still after the trip, at %d now"
-                        .formatted(chunks), TICKS_TO_SETTLE_THE_SERVER)) {
-                    LOGGER.info("[screenshots] The server's chunks settled at {} after the trip", chunks);
                     minecraft.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(1.0);
                     enter(Phase.TURNING_THE_VOLUME_UP);
                 }
@@ -527,6 +399,8 @@ public final class ScreenshotDirector {
                 if (waitUntil(dimmed(0) == Boolean.TRUE && dimmed(1) == Boolean.TRUE, "both games' lit Environment dimmed at"
                         + " midnight, their Dimmed markers at %s and %s".formatted(dimmedHeight(0), dimmedHeight(1)))) {
                     LOGGER.info("[screenshots] At midnight both games dim their Environment");
+                    // Play ended Focus, so G brings it back for F8.
+                    KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
             }
@@ -675,64 +549,6 @@ public final class ScreenshotDirector {
         return -1;
     }
 
-    /** Whether a body of the game in {@code slot} rests at each of RESTING_BODIES' places, over the floor at {@code feet}. */
-    private static boolean bodiesAtRest(int slot, double feet) {
-        GameBodies bodies = GamePlay.bodies(slot);
-        Placement placement = GamePlay.placement(slot);
-        if (bodies == null || placement == null) {
-            return false;
-        }
-        for (double[] resting : RESTING_BODIES) {
-            boolean rests = false;
-            for (int id = 0; id < bodies.capacity() && !rests; id++) {
-                if (bodies.placed(id) && Math.abs(bodies.transform(id, 9) - resting[0]) < 0.25
-                        && Math.abs(bodies.transform(id, 11) - resting[1]) < 0.25) {
-                    double[] at = {bodies.transform(id, 9), bodies.transform(id, 10), bodies.transform(id, 11)};
-                    placement.toWorld(at);
-                    rests = Math.abs(at[1] - feet - resting[2]) < 0.1;
-                }
-            }
-            if (!rests) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * For a failed rest: how far the game in {@code slot} got, and the body nearest each of RESTING_BODIES' places, as game x, height
-     * over {@code feet}, game z.
-     */
-    private static String bodiesNear(int slot, double feet) {
-        GameBodies bodies = GamePlay.bodies(slot);
-        Placement placement = GamePlay.placement(slot);
-        if (bodies == null || placement == null) {
-            return "none in game " + slot;
-        }
-        StringBuilder text = new StringBuilder("%d transform changes and %d pictures shown [".formatted(bodies.transformChanges(),
-                GameViewRenderer.picturesShown(slot)));
-        for (double[] resting : RESTING_BODIES) {
-            int nearest = -1;
-            double nearestDistance = Double.MAX_VALUE;
-            for (int id = 0; id < bodies.capacity(); id++) {
-                double distance = bodies.placed(id) ? Math.hypot(bodies.transform(id, 9) - resting[0], bodies.transform(id, 11) - resting[1])
-                        : Double.MAX_VALUE;
-                if (distance < nearestDistance) {
-                    nearest = id;
-                    nearestDistance = distance;
-                }
-            }
-            if (nearest < 0) {
-                text.append(" none");
-                continue;
-            }
-            double[] at = {bodies.transform(nearest, 9), bodies.transform(nearest, 10), bodies.transform(nearest, 11)};
-            placement.toWorld(at);
-            text.append(" (%.2f, %.2f, %.2f)".formatted(bodies.transform(nearest, 9), at[1] - feet, bodies.transform(nearest, 11)));
-        }
-        return text.append(" ]").toString();
-    }
-
     /** How many games have sent the sample's Origin marker, each in its own slot. */
     private static int gamesWithTheSample() {
         int games = 0;
@@ -876,42 +692,6 @@ public final class ScreenshotDirector {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
                     "tp @a %d.5 %d %d.5".formatted(spawn.getX(), spawn.getY(), spawn.getZ()));
         });
-    }
-
-    /** The Owner's feet in game 0's space. */
-    private static double[] ownerFeet(Minecraft minecraft) {
-        double[] feet = {minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ()};
-        gameZero().toGame(feet);
-        return feet;
-    }
-
-    private static boolean near(double[] feet, double[] target) {
-        return Math.abs(feet[0] - target[0]) < OWNER_PLACED && Math.abs(feet[1] - target[1]) < OWNER_PLACED
-                && Math.abs(feet[2] - target[2]) < OWNER_PLACED;
-    }
-
-    /** Sets the Owner's feet on game 0's HighStep, facing the game's -z, so walking ahead leaves the step by its far face. */
-    private static void putTheOwnerOnTheHighStep(Minecraft minecraft) {
-        double[] feet = ON_THE_HIGH_STEP.clone();
-        double[] ahead = {0, 0, -1};
-        gameZero().toWorld(feet);
-        gameZero().turnToWorld(ahead);
-        // Minecraft's yaw 0 faces +z and 90 faces -x.
-        double yaw = Math.toDegrees(Math.atan2(-ahead[0], ahead[2]));
-        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp @a %.4f %.4f %.4f %.1f 0", feet[0], feet[1], feet[2], yaw)));
-    }
-
-    private static Placement gameZero() {
-        Placement placement = GamePlay.placement(0);
-        if (placement == null) {
-            throw failed("Game 0 is gone");
-        }
-        return placement;
-    }
-
-    /** Moves the Owner to {@code to}. The server's commands run at the spawn, so the place is written out, not relative to the Owner. */
-    private static void moveTheOwner(Minecraft minecraft, Vec3 to) {
-        runCommands(minecraft, List.of(String.format(Locale.ROOT, "tp @a %.3f %.3f %.3f", to.x, to.y, to.z)));
     }
 
     /** Runs {@code commands} on the integrated server, in order and without output. */

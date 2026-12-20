@@ -614,18 +614,14 @@ game autoload, which the Bridge writes at every Play the editor takes. It waits 
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. For the next 5 seconds the run logs game
 0's 2D in bytes a second and its world in pictures a second. Then the sample's `HudLabel` must show its orange over the screen
-with the sky round it, though the game sends only the box round its Controls. The run holds every answer to a game's
-regions back 20 ticks, about as long as CI's Minecraft takes, and the sample's `FrontBall`, `Character` and `DropBall` must still
-come to rest on the floor in both games. `DropBall` starts 5 blocks over the floor, far from the other bodies.
-Then `G` brings Focus back, which does not pause the games. The run moves you 600 blocks east and waits until game 0 holds no
-block, as its chunks unload, then moves you back and waits until its blocks come again with the chunks. With every other
+with the sky round it, though the game sends only the box round its Controls. With every other
 sound source at 0, so nothing is heard, Minecraft's master volume goes to 1, where the sample's `Quiet` marker must stay down in
 both games, then back to 0, where it must rise. At noon the sample's `Dimmed` marker must be down in both games, as the
-Environment the probe lit has its whole energy, and at midnight, as the sample's probe set it at the start, the marker must rise. `F8`
-stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
+Environment the probe lit has its whole energy, and at midnight, as the sample's probe set it at the start, the marker must rise.
+Then `G` brings Focus back, which does not pause the games. `F8` stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
-`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8 and of the work merged between them are in the file's git history and come back when that
+`ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8, of milestone 9's merged work and of the work merged between them are in the file's git history and come back when that
 work changes. Milestone 1's: the picker, typing and clicks, the window placement and mouse capture,
 a game window smaller than Godot's smallest editor, the speed at 1920x1080, and the frames from an idle editor or a closed screen.
 Milestone 2's: `H` with no editor,
@@ -651,7 +647,10 @@ Milestone 7's: the games' pictures shared on the GPU and read back right, pools 
 with one game's process killed, no shared GL object after Stop, and sharing again at the next Play. Milestone 8's: the games'
 changes through the server, which were midnight, a gold block each, the pig moved, lit, named and hurt, and apples and night vision
 for the player; three commands' result, emerald block and failure text; the player's health, the field of view and advanced
-tooltips through paths on the client; and keepInventory through a path on the server. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+tooltips through paths on the client; and keepInventory through a path on the server. Milestone 9's: the games' bodies at rest
+with every answer to their regions 20 ticks late, and a ball dropped from 5 blocks among them; the Owner stopping at the edge of a
+game's step while sneaking and walking off it otherwise; and a game's blocks gone with their chunks 600 blocks away and back with
+them, then the server's chunk count held still. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
