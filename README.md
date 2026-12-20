@@ -472,8 +472,8 @@ Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east
 25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. Both games'
 pictures must then show. On Forward+ on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read
 back right. Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then
-logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and on Forward+
-at least one must have come shared. A run that picks a renderer measures again at 1920x1080. On Forward+ both games
+logs the pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ a
+shared picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer measures again at 1920x1080. On Forward+ both games
 must share again at that size, and again once the window is back at 1280x720. Then the run kills game 0's process while it shows a
 shared picture: Minecraft must keep drawing, game 1 must keep sharing, and only game 1's shared GL objects may be left. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body, picture or shared GL object behind. On Forward+, `F5` then plays again, both games

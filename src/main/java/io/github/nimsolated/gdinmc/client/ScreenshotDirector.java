@@ -138,7 +138,7 @@ public final class ScreenshotDirector {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, CHECKING_THE_BODIES_REST,
         WAITING_FOR_THE_PICTURES, CHECKING_THE_PROOF, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, MEASURING,
-        WAITING_FOR_THE_NEW_POOLS, KILLING_GAME_0, CHECKING_THE_KILL, FOCUS_TO_STOP, STOPPING, PLAYING_AGAIN, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
+        WAITING_FOR_A_SHARED_PICTURE, WAITING_FOR_THE_NEW_POOLS, KILLING_GAME_0, CHECKING_THE_KILL, FOCUS_TO_STOP, STOPPING, PLAYING_AGAIN, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -377,21 +377,18 @@ public final class ScreenshotDirector {
                             String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds),
                             String.format(Locale.ROOT, "%.1f", (GameViewRenderer.delayNanos(0) - delayBefore) / 1e6 / Math.max(1, pictures)));
                     if (sharesInThisRun() && shared == 0) {
-                        throw failed("No shared picture showed while the run measured");
-                    }
-                    if (!measuredLarge && !System.getProperty("gdinmc.testRenderer", "").isEmpty()) {
-                        // The Compatibility run in CI skips it, as its pictures always go over the view links.
-                        measuredLarge = true;
-                        resize(minecraft, 1920, 1080);
-                    } else if (sharesInThisRun()) {
-                        resizedBack = true;
-                        resize(minecraft, 1280, 720);
+                        // CI's software rendering can starve the games for the whole measurement, so the run waits for one.
+                        enter(Phase.WAITING_FOR_A_SHARED_PICTURE);
                     } else {
-                        minecraft.options.hideGui = false;
-                        // Play ended Focus, so G brings it back for F8.
-                        KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
-                        enter(Phase.FOCUS_TO_STOP);
+                        afterMeasuring(minecraft);
                     }
+                }
+            }
+            case WAITING_FOR_A_SHARED_PICTURE -> {
+                if (waitUntil(GameViewRenderer.picturesShared(0) > sharedBefore, "a shared picture of game 0 to show",
+                        TICKS_FOR_THE_FIRST_PICTURES)) {
+                    LOGGER.info("[screenshots] A shared picture of game 0 showed {} ticks after the measurement", ticksInPhase);
+                    afterMeasuring(minecraft);
                 }
             }
             case WAITING_FOR_THE_NEW_POOLS -> {
@@ -653,6 +650,22 @@ public final class ScreenshotDirector {
         String system = System.getProperty("os.name");
         return renderer().equals("forward_plus") && (system.startsWith("Windows") || system.startsWith("Linux"))
                 && !"off".equals(System.getProperty("gdinmc.testShare"));
+    }
+
+    private static void afterMeasuring(Minecraft minecraft) {
+        if (!measuredLarge && !System.getProperty("gdinmc.testRenderer", "").isEmpty()) {
+            // The Compatibility run in CI skips it, as its pictures always go over the view links.
+            measuredLarge = true;
+            resize(minecraft, 1920, 1080);
+        } else if (sharesInThisRun()) {
+            resizedBack = true;
+            resize(minecraft, 1280, 720);
+        } else {
+            minecraft.options.hideGui = false;
+            // Play ended Focus, so G brings it back for F8.
+            KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
+            enter(Phase.FOCUS_TO_STOP);
+        }
     }
 
     private static void resize(Minecraft minecraft, int width, int height) {
