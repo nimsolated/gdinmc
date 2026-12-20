@@ -29,7 +29,7 @@ The Game Process's picture of its world, drawn from Minecraft's camera and place
 _Avoid_: overlay, game screen, render
 
 **Minecraft Entity**:
-Any entity of the Minecraft world, such as a player, a mob or a dropped item, as opposed to a Game Object. The Game Process can read it but never changes it.
+Any entity of the Minecraft world, such as a player, a mob or a dropped item, as opposed to a Game Object. The Game Process reads it, and changes it within the rules the server sets (ADR 0010).
 _Avoid_: entity on its own, mob, actor
 
 ### Views in Minecraft
