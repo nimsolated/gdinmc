@@ -5,7 +5,6 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
 import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.editor.GameLink;
-import io.github.nimsolated.gdinmc.game.BlockCells;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.Placement;
@@ -92,11 +91,6 @@ public final class GamePlay {
     /** The view link of the game in {@code slot}, or null while no game is in it or before its view link joined. */
     static @Nullable GameLink.View view(int slot) {
         return GAMES[slot] == null ? null : GAMES[slot].game().view();
-    }
-
-    /** The blocks of the game in {@code slot}, or null while no game is in it. For the client run. */
-    static @Nullable BlockCells blockCells(int slot) {
-        return GAMES[slot] == null ? null : GAMES[slot].cells();
     }
 
     /** Where the game in {@code slot} sits in the world, or null while no game is in it. */
