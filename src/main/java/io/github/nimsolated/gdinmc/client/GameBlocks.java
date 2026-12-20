@@ -57,8 +57,6 @@ final class GameBlocks {
     private boolean warned;
     private boolean ownerSent;
     private boolean ownerPresent;
-    /** Whether the game's first regions were answered. */
-    private boolean regionsAnswered;
     /** The client run's held answers, oldest first, and the ticks this game has had. */
     private final ArrayDeque<Held> held = new ArrayDeque<>();
     private long ticks;
@@ -119,8 +117,8 @@ final class GameBlocks {
 
     /** The new shapes and the cells that changed since the last send, then the Owner's box and lead when they moved. */
     private void send(ClientLevel level, LocalPlayer player) {
-        // The game holds its physics until its first regions are answered, so that answer goes even when they hold no block.
-        boolean firstAnswer = cells.take(game.regions()) && !regionsAnswered;
+        // Every regions taken get an answer, empty when no cell changed: the game times it, and holds its physics until the first.
+        boolean took = cells.take(game.regions());
         READER.level = level;
         if (!cells.scan(READER) && !warned) {
             warned = true;
@@ -135,8 +133,7 @@ final class GameBlocks {
             answer(GameMessages.encodeBlockShapes(shapes, shapesSent));
             shapesSent = shapes.size();
         }
-        if (cells.changeCount() > 0 || firstAnswer) {
-            regionsAnswered = true;
+        if (cells.changeCount() > 0 || took) {
             cellsMessage = GameMessages.encodeBlockCells(cellsMessage, cells.changes(), cells.changeCount());
             answer(cellsMessage);
         }

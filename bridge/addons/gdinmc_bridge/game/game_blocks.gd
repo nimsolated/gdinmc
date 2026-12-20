@@ -26,6 +26,11 @@ const TICK_SECONDS := 0.05
 const PATH_KEPT_USEC := 1000000
 ## [P] How long the game's first physics frame waits for the blocks round its bodies, in milliseconds.
 const FIRST_BLOCKS_WAIT_MSEC := 5000
+## [P] The longest lead a region keeps, however slowly Minecraft answers.
+const MAX_LEAD_SECONDS := 2.0
+## How much longer than the last answer took the lead allows, and how fast it shrinks back, answer by answer.
+const LEAD_MARGIN := 1.25
+const LEAD_DECAY := 0.98
 
 var _connection: GameConnection
 var _space: RID
@@ -60,8 +65,13 @@ var _sent_regions := PackedByteArray()
 var _sent_region_bodies := PackedInt64Array()
 var _sent_region_count := 0
 var _next_poll_usec := 0
-## Whether Minecraft answered the first regions. It answers them even when they hold no block.
-var _first_blocks_came := false
+## How long Minecraft is expected to take to answer regions, measured on its answers. It answers each regions it takes,
+## even when they hold no block.
+var _lead_seconds := BlockRegions.BLOCK_LOOKAHEAD_SECONDS
+## When the oldest regions Minecraft has not answered yet left, in Time.get_ticks_usec(), or -1.
+var _unanswered_since_usec := -1
+## The project's gravity, which a body's region reaches along by how far it falls in the lead.
+var _gravity := Vector3.ZERO
 
 
 func _init(connection: GameConnection) -> void:
@@ -79,6 +89,10 @@ func _init(connection: GameConnection) -> void:
 
 func _enter_tree() -> void:
 	_space = get_world_3d().space
+	# shortcut: an Area3D's gravity is left out, so a body it pulls harder reaches only the project's fall; add it if a game needs it.
+	var strength: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector")
+	_gravity = direction * strength
 	_owner_shape = PhysicsServer3D.box_shape_create()
 	_owner_body = _new_body(PhysicsServer3D.BODY_MODE_KINEMATIC, _owner)
 	PhysicsServer3D.body_add_shape(_owner_body, _owner_shape)
@@ -120,7 +134,7 @@ func take(message: Dictionary) -> void:
 			for id in shapes:
 				_add_shape(id, shapes[id])
 		GameProtocol.MessageType.BLOCK_CELLS:
-			_first_blocks_came = true
+			_time_the_answer()
 			_set_cells(message[&"cells"])
 		GameProtocol.MessageType.OWNER:
 			_move_owner(message[&"present"], message[&"box"], message[&"lead"])
@@ -161,18 +175,38 @@ func need_path(from: Vector3, to: Vector3) -> void:
 
 
 ## Sends the regions round the game's bodies and waits for their blocks before anything moves, so no body falls through
-## a floor that has not come yet. On a slow Minecraft the first blocks can come over a second after Play.
+## a floor that has not come yet. On a slow Minecraft the first blocks can come over a second after Play. That first
+## answer times Minecraft, so the regions go again with that lead, which can reach a floor far under a body, and the
+## game waits for those blocks too.
 func _wait_for_the_first_blocks() -> void:
 	_poll()
 	if _sent_region_count == 0:
 		return
 	var give_up_at := Time.get_ticks_msec() + FIRST_BLOCKS_WAIT_MSEC
-	while not _first_blocks_came and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
-		_connection.poll()
-		OS.delay_msec(1)
-	if not _first_blocks_came and not _connection.is_lost():
+	_wait_for_the_answer(give_up_at)
+	_poll()
+	_wait_for_the_answer(give_up_at)
+	if _unanswered_since_usec >= 0 and not _connection.is_lost():
 		push_warning("GDinMC: Minecraft's first blocks did not come in %d ms, so the game's bodies may fall through them"
 				% FIRST_BLOCKS_WAIT_MSEC)
+
+
+func _wait_for_the_answer(give_up_at: int) -> void:
+	while _unanswered_since_usec >= 0 and not _connection.is_lost() and Time.get_ticks_msec() < give_up_at:
+		_connection.poll()
+		OS.delay_msec(1)
+
+
+## Times the regions a BLOCK_CELLS answers from the oldest of them, and leads by that with room to spare. A slower answer
+## raises the lead at once, and faster ones lower it slowly, so one quick answer does not drop the floor from a region.
+func _time_the_answer() -> void:
+	if _unanswered_since_usec < 0:
+		return
+	var seconds := (Time.get_ticks_usec() - _unanswered_since_usec) / 1000000.0
+	_unanswered_since_usec = -1
+	var poll_seconds := 1.0 / SceneTracker.STATE_POLLS_PER_SECOND
+	_lead_seconds = clampf(maxf(seconds * LEAD_MARGIN + poll_seconds, _lead_seconds * LEAD_DECAY),
+			BlockRegions.BLOCK_LOOKAHEAD_SECONDS, MAX_LEAD_SECONDS)
 
 
 func _process(_delta: float) -> void:
@@ -225,7 +259,11 @@ func _poll() -> void:
 			# moving, and its region would grow until it took every cell Minecraft sends.
 			var velocity: Vector3 = (node as RigidBody3D).linear_velocity if node is RigidBody3D \
 					else (node as CharacterBody3D).get_real_velocity()
-			var region := BlockRegions.region(_in_cells(_bounds(node as CollisionObject3D)), velocity.length())
+			# A frozen rigid body does not fall, and a character's script usually pulls it by the project's gravity.
+			var fall := _gravity
+			if node is RigidBody3D:
+				fall = Vector3.ZERO if (node as RigidBody3D).freeze else _gravity * (node as RigidBody3D).gravity_scale
+			var region := BlockRegions.region(_in_cells(_bounds(node as CollisionObject3D)), velocity, _lead_seconds, fall)
 			_write_region(count, region, node.get_instance_id())
 			count += 1
 		elif node is SoftBody3D and (node as SoftBody3D).collision_mask != 0 and _simulates(node as SoftBody3D):
@@ -235,8 +273,8 @@ func _poll() -> void:
 			var centre := bounds.get_center()
 			var last: Vector3 = _soft_centres.get(id, centre)
 			_soft_centres[id] = centre
-			var speed := centre.distance_to(last) * SceneTracker.STATE_POLLS_PER_SECOND
-			_write_region(count, BlockRegions.region(_in_cells(bounds), speed), id)
+			var velocity := (centre - last) * SceneTracker.STATE_POLLS_PER_SECOND
+			_write_region(count, BlockRegions.region(_in_cells(bounds), velocity, _lead_seconds, _gravity), id)
 			count += 1
 	# After every body's, so past the cell cap a ray loses its blocks before a body does.
 	for id in _masked:
@@ -278,6 +316,8 @@ func _poll() -> void:
 	_sent_region_bodies = _region_bodies
 	_region_bodies = bodies
 	_sent_region_count = count
+	if _unanswered_since_usec < 0:
+		_unanswered_since_usec = Time.get_ticks_usec()
 	_connection.send(_sent_regions)
 
 
