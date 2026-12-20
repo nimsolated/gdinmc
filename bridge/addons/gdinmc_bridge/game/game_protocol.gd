@@ -119,6 +119,38 @@ enum ActionOp {
 	SET_TIME = 1,
 	## The weather: a u8 index in WEATHERS, then an s32 of ticks, -1 for Minecraft's default.
 	SET_WEATHER = 2,
+	## A block in the Owner's level: an s32 each of x, y and z, then the block's text as /setblock takes it.
+	SET_BLOCK = 3,
+	## The entity ops start with the entity's s32 network id. TELEPORT: then a double each of x, y and z in Minecraft's
+	## coordinates.
+	TELEPORT = 10,
+	## Then a float of yaw and one of pitch, in degrees.
+	LOOK = 11,
+	## Then a double each of x, y and z, in blocks a tick along Minecraft's axes.
+	VELOCITY = 12,
+	## Then a u8, 1 for a name and 0 for none, then the name's text.
+	CUSTOM_NAME = 13,
+	## Then a u8 of EntitySwitch, then a u8, 1 for on.
+	FLAG = 14,
+	## Then a u8 of EntityTicks, then an s32 of ticks.
+	TICKS = 15,
+	## Then the s32 network id of the vehicle, or -1 to get off.
+	VEHICLE = 16,
+	## Then the s32 network id of the lead's holder, or -1 to drop the lead.
+	LEASH = 17,
+}
+
+## FLAG's switches.
+enum EntitySwitch {
+	GLOWING = 0,
+	INVISIBLE = 1,
+}
+
+## TICKS' counts.
+enum EntityTicks {
+	FIRE = 0,
+	FROZEN = 1,
+	AIR = 2,
 }
 
 ## SET_WEATHER's kinds, by their index.
@@ -368,6 +400,74 @@ static func weather_action(kind: StringName, ticks: int) -> PackedByteArray:
 	payload[0] = index if index >= 0 else 255
 	# Kept inside an s32, and any count below -1 stays below it, for Minecraft to refuse.
 	payload.encode_s32(1, clampi(ticks, -2, 0x7FFFFFFF))
+	return payload
+
+
+## SET_BLOCK's payload: the block at [param cell] in Minecraft's coordinates becomes [param text], such as
+## [code]minecraft:oak_stairs[facing=east][/code].
+static func block_action(cell: Vector3i, text: String) -> PackedByteArray:
+	var payload := PackedByteArray()
+	payload.resize(12)
+	payload.encode_s32(0, cell.x)
+	payload.encode_s32(4, cell.y)
+	payload.encode_s32(8, cell.z)
+	payload.append_array(text.to_utf8_buffer())
+	return payload
+
+
+## TELEPORT's or VELOCITY's payload for entity [param id]: three doubles.
+static func vector_action(id: int, vector: Vector3) -> PackedByteArray:
+	var payload := _entity_payload(id, 24)
+	payload.encode_double(4, vector.x)
+	payload.encode_double(12, vector.y)
+	payload.encode_double(20, vector.z)
+	return payload
+
+
+## LOOK's payload for entity [param id].
+static func look_action(id: int, yaw: float, pitch: float) -> PackedByteArray:
+	var payload := _entity_payload(id, 8)
+	payload.encode_float(4, yaw)
+	payload.encode_float(8, pitch)
+	return payload
+
+
+## CUSTOM_NAME's payload for entity [param id]: [param custom_name] is a String, or null for none.
+static func name_action(id: int, custom_name: Variant) -> PackedByteArray:
+	var payload := _entity_payload(id, 1)
+	payload[4] = 0 if custom_name == null else 1
+	if custom_name != null:
+		payload.append_array(str(custom_name).to_utf8_buffer())
+	return payload
+
+
+## FLAG's payload for entity [param id].
+static func switch_action(id: int, which: EntitySwitch, on: bool) -> PackedByteArray:
+	var payload := _entity_payload(id, 2)
+	payload[4] = which
+	payload[5] = 1 if on else 0
+	return payload
+
+
+## TICKS' payload for entity [param id], kept inside an s32. Minecraft refuses a count below 0.
+static func ticks_action(id: int, which: EntityTicks, ticks: int) -> PackedByteArray:
+	var payload := _entity_payload(id, 5)
+	payload[4] = which
+	payload.encode_s32(5, clampi(ticks, -1, 0x7FFFFFFF))
+	return payload
+
+
+## VEHICLE's or LEASH's payload for entity [param id]: [param other] is the other entity's network id, or -1 for none.
+static func link_action(id: int, other: int) -> PackedByteArray:
+	var payload := _entity_payload(id, 4)
+	payload.encode_s32(4, other)
+	return payload
+
+
+static func _entity_payload(id: int, after: int) -> PackedByteArray:
+	var payload := PackedByteArray()
+	payload.resize(4 + after)
+	payload.encode_s32(0, id)
 	return payload
 
 

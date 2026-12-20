@@ -357,6 +357,55 @@ func test_directions_and_minecraft_s_coordinates_follow_the_placement_for_each_f
 	assert_vector(pig.look_direction).is_equal_approx(Vector3.UP, Vector3.ONE * 1e-6)
 
 
+func test_a_block_and_an_entity_s_changes_go_out_in_minecraft_s_coordinates_for_each_facing() -> void:
+	_feed("placement")
+	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.LIVING, PIG))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	# As in the test above: Minecraft's south and west in the game, and the game's (1, 2, -3) in Minecraft, by facing.
+	var south: Array[Vector3] = [Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)]
+	var west: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 0, 1)]
+	var in_minecraft: Array[Vector3] = [Vector3(8.75, -56.375, -2.5), Vector3(7.5, -56.375, -6.25),
+			Vector3(11.25, -56.375, -7.5), Vector3(12.5, -56.375, -3.75)]
+	for turns in 4:
+		_world.turns = turns
+		_connection.sent.clear()
+		var block := func() -> void: await Minecraft.set_block(Vector3(1, 2, -3), &"minecraft:oak_stairs", {&"facing": &"east"})
+		var move := func() -> void: await pig.set_position(Vector3(1, 2, -3))
+		# West and 45 degrees up.
+		var look := func() -> void: await pig.set_look_direction(west[turns] + Vector3.UP)
+		# 20 blocks a second south, so one block a tick.
+		var push := func() -> void: await pig.set_velocity(south[turns] * 20)
+		for change: Callable in [block, move, look, push]:
+			change.call()
+		_world.step()
+		var sent := _sent_actions()
+		assert_array(sent.map(func(action: Array) -> int: return action[0])).is_equal([GameProtocol.ActionOp.SET_BLOCK,
+				GameProtocol.ActionOp.TELEPORT, GameProtocol.ActionOp.LOOK, GameProtocol.ActionOp.VELOCITY])
+		var cell := Vector3i(in_minecraft[turns].floor())
+		var expected_block := GameProtocol.block_action(cell, "minecraft:oak_stairs[facing=east]")
+		assert_array(sent[0][1]).is_equal(expected_block)
+		assert_vector(_vector_of(sent[1][1])).is_equal(in_minecraft[turns])
+		var angles := Vector2(sent[2][1].decode_float(4), sent[2][1].decode_float(8))
+		assert_vector(angles).is_equal_approx(Vector2(90, -45), Vector2.ONE * 1e-3)
+		assert_vector(_vector_of(sent[3][1])).is_equal_approx(Vector3(0, 0, 1), Vector3.ONE * 1e-6)
+		for action: Array in sent.slice(1):
+			assert_int(action[1].decode_s32(0)).is_equal(1)
+
+
+func test_an_absent_entity_s_change_gives_false_in_the_same_frame_and_sends_nothing() -> void:
+	_take([_entry(42, Group.SPAWN, _spawn(1, Kind.LIVING, PIG)), _entry(43, Group.SPAWN, _spawn(2, Kind.LIVING, COW))])
+	var pig := Minecraft.get_entity(_uuid(1))
+	var cow := Minecraft.get_entity(_uuid(2))
+	_take([_entry(42, Group.GONE, PackedByteArray())])
+	var frame := Engine.get_process_frames()
+	assert_bool(await pig.set_glowing(true)).is_false()
+	assert_bool(await cow.set_vehicle(pig)).is_false()
+	assert_bool(await cow.set_leash_holder(pig)).is_false()
+	assert_int(Engine.get_process_frames()).is_equal(frame)
+	_world.step()
+	assert_array(_connection.sent).is_empty()
+
+
 func test_entities_near_a_point_filter_by_radius_and_type() -> void:
 	_take_strings()
 	_take([_entry(1, Group.SPAWN | Group.MOVE, _spawn(1, Kind.LIVING, PIG) + _move(Vector3.ZERO)),
@@ -464,6 +513,25 @@ func _feed_result(name: String, request: int) -> void:
 	var message := GameProtocol.decode(_examples[name])
 	message[&"requests"] = PackedInt64Array([request])
 	_world.take(message)
+
+
+## The actions of the one ACTIONS message the world sent, each as its op and its payload.
+func _sent_actions() -> Array:
+	assert_int(_connection.sent.size()).is_equal(1)
+	var message: PackedByteArray = _connection.sent[0]
+	var actions: Array = []
+	var at := GameProtocol.HEADER_BYTES + 2
+	for i in message.decode_u16(GameProtocol.HEADER_BYTES):
+		var bytes := message.decode_u16(at + 5)
+		actions.append([message[at + 4], message.slice(at + GameProtocol.ACTION_HEADER_BYTES,
+				at + GameProtocol.ACTION_HEADER_BYTES + bytes)])
+		at += GameProtocol.ACTION_HEADER_BYTES + bytes
+	return actions
+
+
+## TELEPORT's or VELOCITY's three doubles after the entity's id.
+func _vector_of(payload: PackedByteArray) -> Vector3:
+	return Vector3(payload.decode_double(4), payload.decode_double(12), payload.decode_double(20))
 
 
 ## A saved-data QUERY of [param request] about entity [param id], as the world sends it.

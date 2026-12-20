@@ -24,6 +24,13 @@ const SAVED_DATA_BURST := 50
 ## The run's world starts on day 0 at noon, and the probe sets midnight. In any other world it changes nothing.
 const RUN_NOON := 6000
 const MIDNIGHT := 18000
+## Where the probe sets a gold block in the run's world, beside the panel and level with the Owner's feet: x and z in the
+## game's space. Each game sets its own, through its own placement.
+const GOLD_SPOT := Vector2(-3.5, -2.5)
+## Where the probe moves the run's pig in the run's world: this far from the Owner's feet along Minecraft's axes, east and
+## north. Both games move it to the same place.
+const PIG_FROM_OWNER := Vector3(3, 0, -4)
+const PIG_NAME := "Named by the game"
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -87,6 +94,8 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 ## Rises by 1 once the game set the time to midnight and reads it back. A body with no shape, so the game sends its
 ## transform for the run to read.
 @onready var _wrote_time: Node3D = $WroteTime
+## Rises by 1 once the game set a gold block at GOLD_SPOT and reads it back.
+@onready var _wrote_block: Node3D = $WroteBlock
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -102,6 +111,10 @@ var _exits := 0
 var _burst_ended := 0
 var _burst_data := 0
 var _time_set := false
+## Whether the probe runs in the run's world, the only one it changes.
+var _in_the_run := false
+var _gold_started := false
+var _pig_started := false
 
 
 func _ready() -> void:
@@ -110,6 +123,7 @@ func _ready() -> void:
 	Minecraft.entity_exited.connect(_on_entity_exited)
 	_item_ray.add_exception(_item_ball)
 	_read_points()
+	_in_the_run = Minecraft.get_day() == 0 and Minecraft.get_time_of_day() in [RUN_NOON, MIDNIGHT]
 	_set_midnight()
 
 
@@ -139,6 +153,12 @@ func _process(_delta: float) -> void:
 		_place(_pig, _pig_handle.position + ABOVE)
 	_rise(_same_handle, 1.0 if _came_back_the_same and _pig_handle.is_present else 0.0)
 	_rise(_wrote_time, 1.0 if _time_set and Minecraft.get_time_of_day() == MIDNIGHT else 0.0)
+	if _in_the_run and owner != null and not _gold_started:
+		_gold_started = true
+		_set_gold(owner.position.y)
+	if _in_the_run and owner != null and not _pig_started and _pig_handle != null and _pig_handle.is_present:
+		_pig_started = true
+		_write_pig(owner.minecraft_position)
 
 
 func _physics_process(_delta: float) -> void:
@@ -260,8 +280,28 @@ func _ask_in_burst(pig: MinecraftEntity) -> void:
 ## as 13000 / 6000.0 does not fit the position's 32-bit float.
 ## Sets midnight in the run's world. The run's second game may start after the first set it, so midnight counts too.
 func _set_midnight() -> void:
-	if Minecraft.get_day() == 0 and Minecraft.get_time_of_day() in [RUN_NOON, MIDNIGHT]:
+	if _in_the_run:
 		_time_set = await Minecraft.set_time(0, MIDNIGHT)
+
+
+## Sets a gold block at GOLD_SPOT, level with the Owner's feet at [param feet], and reads it until it shows.
+func _set_gold(feet: float) -> void:
+	var spot := Vector3(GOLD_SPOT.x, feet + 0.5, GOLD_SPOT.y)
+	if not await Minecraft.set_block(spot, &"minecraft:gold_block"):
+		return
+	# The server sends the block with the tick's other changes, which can reach the client after the answer.
+	while Minecraft.is_in_minecraft():
+		var block: Variant = await Minecraft.get_block(spot)
+		if block != null and block[&"id"] == &"minecraft:gold_block":
+			_rise(_wrote_block, 1.0)
+			return
+
+
+## Moves the run's pig PIG_FROM_OWNER from the Owner's feet at [param feet], makes it glow and names it.
+func _write_pig(feet: Vector3) -> void:
+	await _pig_handle.set_minecraft_position(feet + PIG_FROM_OWNER)
+	await _pig_handle.set_glowing(true)
+	await _pig_handle.set_custom_name(PIG_NAME)
 
 
 func _rise(marker: Node3D, height: float) -> void:

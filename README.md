@@ -367,8 +367,19 @@ class. Rename your class, since the Bridge has no option to rename its own.
 ticks = -1)` sets the weather to `&"clear"`, `&"rain"` or `&"thunder"`, as `/weather` does. With -1, Minecraft picks how long the
 weather lasts. Minecraft answers a tick or more later, so call them with `await`. Each gives true when Minecraft
 made the change and false when it did not. A change Minecraft did not make also fires `Minecraft.write_failed(reason, detail)`.
-`reason` is `&"off"`, `&"permission"`, `&"rate"`, `&"invalid"`, `&"no_server"` or `&"timeout"`, and `detail` says more or is
-empty. Outside Minecraft both functions give false and fire nothing.
+`reason` is `&"off"`, `&"permission"`, `&"other_player"`, `&"rate"`, `&"not_found"`, `&"invalid"`, `&"no_server"` or
+`&"timeout"`, and `detail` says more or is empty. Outside Minecraft every change gives false and fires nothing.
+
+`Minecraft.set_block(point, id, state = {})` sets the block at a point in your game's space, as `/setblock` does in your
+dimension. `Minecraft.set_block(point, &"minecraft:oak_stairs", {&"facing": &"east"})` sets oak stairs that face east. It gives false with
+`&"not_found"` where the server has no chunk loaded, and with `&"invalid"` for a block or state Minecraft does not know.
+
+An entity's handle changes the entity: `set_position(point)` in your game's space or `set_minecraft_position(point)` in
+Minecraft's, as `/tp` moves it, `set_look_direction(direction)`, `set_velocity(velocity)` in blocks per second,
+`set_custom_name(name)` or null to take the name away, `set_glowing(on)`, `set_invisible(on)`, `set_burning(ticks)`,
+`set_freezing(ticks)`, `set_air(ticks)`, `set_vehicle(entity)` or null to get off, and `set_leash_holder(entity)` or null to
+drop the lead. They give false at once while the entity is not present. The server changes only an entity it sends your
+Minecraft, and gives `&"not_found"` for others. `set_custom_name` gives false for a player.
 
 ```gdscript
 func _ready() -> void:
@@ -380,15 +391,17 @@ func _ready() -> void:
 The server makes every change ([ADR 0010](docs/adr/0010-the-game-changes-minecraft-under-the-servers-rules.md)). In singleplayer,
 and on a LAN world you host, your game may change Minecraft unless the server's `gameWrites` is off. On a server, a player's game
 needs the server's `gameWrites` on and the player's permission level at least the server's `writePermissionLevel`, 2 by default,
-the level `/time` needs. `Minecraft.can_write()` says whether the server lets your game change Minecraft now. A player's games
+the level `/time` needs. Your game changes another player only where the server's `writeOtherPlayers` is on, or as the host,
+and gets `&"other_player"` otherwise. `Minecraft.can_write()` says whether the server lets your game change Minecraft now. A player's games
 may make 256 changes in one server tick together, and the server refuses the rest as `&"rate"`. A change the server has not
 answered after 100 ticks gives false with `&"timeout"`. To keep your own games from changing anything, turn off Let my games
 change Minecraft in Mods, GDinMC, Config.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
 handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, `set_time`, `set_weather`,
-`can_write`, `write_failed` and its reasons, the limits of changes, the server configs `serverValues`, `readOtherPlayers`,
-`gameWrites` and `writePermissionLevel`, and the client config `allowGameWrites`.
+`set_block`, the handles' setters, `can_write`, `write_failed` and its reasons, the limits of changes, the server configs
+`serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel` and `writeOtherPlayers`, and the client config
+`allowGameWrites`.
 
 ## Watching
 
@@ -441,8 +454,9 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `ticksBetweenPictures` | 4 | 1 to 100 ticks | The fewest ticks between two pictures of one editor |
 | `serverValues` | true | true or false | Whether the server sends players' games the values only it knows: effects, every attribute, targets and saved data |
 | `readOtherPlayers` | false | true or false | Whether a player's game may read other players' hunger, saturation, XP, selected slot, inventory, effects and saved data. A player's saved data holds their ender chest, where they stand, their spawn point and more |
-| `gameWrites` | true | true or false | Whether a player's game may change Minecraft: the time and the weather. Off, no game changes anything, also the host's in singleplayer and on LAN |
+| `gameWrites` | true | true or false | Whether a player's game may change Minecraft: the time, the weather, blocks and entities. Off, no game changes anything, also the host's in singleplayer and on LAN |
 | `writePermissionLevel` | 2 | 0 to 4 | The permission level a player needs before their game may change Minecraft. The host of a singleplayer or LAN world needs none |
+| `writeOtherPlayers` | false | true or false | Whether a player's game may change other players: move them, name them, set them on fire and more. The host of a singleplayer or LAN world may always |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
 change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
@@ -499,7 +513,10 @@ shape, so the game sends its transform. In each game the marker, at the game's (
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
 25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. The sample sets
 midnight through the server as it starts in the test world, so the client's time must read 18000 and the sample's `WroteTime`
-marker must rise in both games once each reads midnight back. The run sets noon again. Then `G` brings Focus back, and `F8`
+marker must rise in both games once each reads midnight back. Each game also sets a gold block at the same point of its own space,
+level with the player's feet, so the two land 16 blocks apart, and its `WroteBlock` marker rises once it reads the block back. Both
+games move the run's pig 3 blocks east and 4 north of the player, make it glow and name it, and the client must see all of it. The
+run sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 

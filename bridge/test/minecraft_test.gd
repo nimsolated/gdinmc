@@ -28,6 +28,8 @@ func test_changes_outside_minecraft_give_false_in_the_same_frame() -> void:
 	assert_bool(Minecraft.can_write()).is_false()
 	assert_bool(await Minecraft.set_time(1, 18000)).is_false()
 	assert_bool(await Minecraft.set_weather(&"rain")).is_false()
+	assert_bool(await Minecraft.set_block(Vector3.ZERO, &"minecraft:stone")).is_false()
+	assert_bool(await MinecraftEntity.new().set_glowing(true)).is_false()
 	assert_int(Engine.get_process_frames()).is_equal(frame)
 
 

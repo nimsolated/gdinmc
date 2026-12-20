@@ -230,6 +230,21 @@ func test_actions_match_the_example() -> void:
 	assert_array(GameProtocol.end_actions(actions, 2)).is_equal(_examples["actions"])
 
 
+func test_block_and_entity_actions_match_the_example() -> void:
+	const Op := GameProtocol.ActionOp
+	var actions := GameProtocol.begin_actions()
+	GameProtocol.put_action(actions, 1, Op.SET_BLOCK, GameProtocol.block_action(Vector3i(1, -60, 2), "minecraft:gold_block"))
+	GameProtocol.put_action(actions, 2, Op.TELEPORT, GameProtocol.vector_action(42, Vector3(0.5, -60, 2.5)))
+	GameProtocol.put_action(actions, 3, Op.LOOK, GameProtocol.look_action(42, 90, -45))
+	GameProtocol.put_action(actions, 4, Op.VELOCITY, GameProtocol.vector_action(42, Vector3(0, 0.5, 0)))
+	GameProtocol.put_action(actions, 5, Op.CUSTOM_NAME, GameProtocol.name_action(42, "Pig"))
+	GameProtocol.put_action(actions, 6, Op.FLAG, GameProtocol.switch_action(42, GameProtocol.EntitySwitch.GLOWING, true))
+	GameProtocol.put_action(actions, 7, Op.TICKS, GameProtocol.ticks_action(42, GameProtocol.EntityTicks.FIRE, 100))
+	GameProtocol.put_action(actions, 8, Op.VEHICLE, GameProtocol.link_action(42, 7))
+	GameProtocol.put_action(actions, 9, Op.LEASH, GameProtocol.link_action(42, -1))
+	assert_array(GameProtocol.end_actions(actions, 9)).is_equal(_examples["block_and_entity_actions"])
+
+
 func test_an_unknown_weather_and_ticks_below_minus_one_stay_for_minecraft_to_refuse() -> void:
 	var payload := GameProtocol.weather_action(&"snow", -(1 << 40))
 	assert_int(payload[0]).is_equal(255)
