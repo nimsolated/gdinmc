@@ -125,6 +125,11 @@ public final class ScreenshotDirector {
     private static final double[][] RESTING_BODIES = {{1.5, -2.5, 0.4}, {-1.5, -2.5, 0}, {-4.5, -9.5, 0.4}};
     /** How long the resting bodies must stay put, so a body falling past its resting height does not count. */
     private static final int TICKS_AT_REST = 20;
+    /**
+     * How long the run waits for the games' bodies and blocks. On CI's Forward+ the games make their GPU picture pools for 14 seconds
+     * as the bodies start to fall, and the bodies of a game starved that long missed the default 20 seconds.
+     */
+    private static final int TICKS_TO_WAIT_FOR_THE_BLOCKS = 1200;
     /** How far east the chunk check moves the Owner: past the chunks the client keeps round the games at any render distance. */
     private static final int CHUNKS_AWAY = 600;
     /** How long the server's chunk count must hold still after the trip: its chunks there are made and gone. */
@@ -292,7 +297,7 @@ public final class ScreenshotDirector {
                 ticksAtRest = bodiesAtRest(0, feet) && bodiesAtRest(1, feet) ? ticksAtRest + 1 : 0;
                 if (waitUntil(ticksAtRest >= TICKS_AT_REST, "FrontBall, Character and DropBall to rest on the floor in both games, with"
                         + " every answer %d ticks late, the bodies nearest are %s and %s".formatted(ANSWERS_HELD_TICKS, bodiesNear(0, feet),
-                        bodiesNear(1, feet)))) {
+                        bodiesNear(1, feet)), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     LOGGER.info("[screenshots] With every answer {} ticks late, both games' FrontBall, Character and DropBall rest on the"
                             + " floor", ANSWERS_HELD_TICKS);
                     // Play ended Focus, so G brings it back for F8.
@@ -305,8 +310,9 @@ public final class ScreenshotDirector {
             }
             case LEAVING_THE_CHUNKS -> {
                 BlockCells cells = GamePlay.blockCells(0);
+                String left = cells == null ? "no game" : String.valueOf(cells.size());
                 if (waitUntil(cells != null && cells.size() == 0, "game 0's %d blocks to go with their chunks, %d blocks east of them, %s left"
-                        .formatted(cellsBeforeTheTrip, CHUNKS_AWAY, cells == null ? "no game" : cells.size()))) {
+                        .formatted(cellsBeforeTheTrip, CHUNKS_AWAY, left), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     moveTheOwner(minecraft, beforeTheTrip);
                     enter(Phase.COMING_BACK_TO_THE_CHUNKS);
                 }
@@ -314,7 +320,8 @@ public final class ScreenshotDirector {
             case COMING_BACK_TO_THE_CHUNKS -> {
                 // The bodies fell while their floor was gone, but the sample's LongRay asks for the same blocks the whole time.
                 BlockCells cells = GamePlay.blockCells(0);
-                if (waitUntil(cells != null && cells.size() > 0, "game 0's blocks to come back with their chunks")) {
+                if (waitUntil(cells != null && cells.size() > 0, "game 0's blocks to come back with their chunks",
+                        TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
                     LOGGER.info("[screenshots] Game 0's {} blocks went with their chunks {} blocks east of them, and {} came back with them",
                             cellsBeforeTheTrip, CHUNKS_AWAY, cells.size());
                     enter(Phase.SETTLING_THE_SERVER);
