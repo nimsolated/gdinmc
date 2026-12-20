@@ -79,7 +79,7 @@ import org.slf4j.Logger;
  *
  * <p>Then G brings Focus back, F8 in it stops both games and leaves no body or picture behind, and the game's autoload is gone from
  * the project afterwards. Last, the run asks the editor to quit and checks that the connection ends with a normal close. The resting
- * check stays while #165 is open. The checks of milestones 1 to 6 and of the work merged between them, and the questions to the
+ * check stays until #164's drop check takes it over. The checks of milestones 1 to 6 and of the work merged between them, and the questions to the
  * Bridge's test probe, the pixel reads, the input calls and the picture taking they use, are in the git history of this file and come
  * back when that work changes.
  */
@@ -104,9 +104,13 @@ public final class ScreenshotDirector {
             "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
-    private static final int TICKS_FOR_THE_FIRST_SCAN = 60;
-    /** How long the run waits for a game after F5 before it presses F5 again. A game connects about 1.5 seconds after F5 on CI. */
+    /**
+     * How often the run presses F5 again while the editor has not taken it. An F5 during the editor's first scan of the fresh project,
+     * or while CI's editor still shows its loading dialog, starts no game and is not kept.
+     */
     private static final int TICKS_BEFORE_PLAYING_AGAIN = 100;
+    /** How long the run waits for the games after its first F5. CI's editor has shown its loading dialog 24 seconds after its first picture. */
+    private static final int TICKS_TO_START_THE_GAMES = 2400;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
@@ -159,7 +163,7 @@ public final class ScreenshotDirector {
     private static final int TICKS_AT_REST = 20;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        WAITING_FOR_THE_FIRST_SCAN, STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
+        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST,
         CHECKING_THE_WRITE, SHOOTING_THE_WRITE, FOCUS_TO_STOP,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
@@ -167,6 +171,9 @@ public final class ScreenshotDirector {
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
     private static long startedAt;
     private static int ticksInPhase;
+    /** The F5 presses that started the games, and whether project.godot held the game autoload when the run last looked. */
+    private static int presses;
+    private static boolean autoloadSeen;
     private static String pendingShot;
     private static boolean writeShot;
     /** Why the run fails, kept while it takes the picture of the failure. */
@@ -265,24 +272,25 @@ public final class ScreenshotDirector {
                         && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
                     LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
-                    enter(Phase.WAITING_FOR_THE_FIRST_SCAN);
-                }
-            }
-            case WAITING_FOR_THE_FIRST_SCAN -> {
-                // The editor's first scan of the fresh project can end after its first picture, and Play does nothing until then.
-                if (ticksInPhase >= TICKS_FOR_THE_FIRST_SCAN) {
                     GameBlocks.firstBlocksHeldTicks = FIRST_BLOCKS_HELD_TICKS;
                     press(minecraft, GLFW.GLFW_KEY_F5);
+                    presses = 1;
                     enter(Phase.STARTING_THE_GAMES);
                 }
             }
             case STARTING_THE_GAMES -> {
-                // On CI the first scan can outlast TICKS_FOR_THE_FIRST_SCAN, and an F5 inside it starts no game and is not kept.
-                if (!GamePlay.playing() && ticksInPhase % TICKS_BEFORE_PLAYING_AGAIN == 0 && minecraft.screen instanceof MonitorFocusScreen) {
-                    LOGGER.info("[screenshots] No game started {} ticks after F5, so the run presses it again", TICKS_BEFORE_PLAYING_AGAIN);
-                    press(minecraft, GLFW.GLFW_KEY_F5);
+                // The Bridge writes the game autoload at every Play the editor takes, so without it the editor dropped the key. A Play
+                // that is still starting has it, and the run never restarts that one.
+                if (ticksInPhase % TICKS_BEFORE_PLAYING_AGAIN == 0 && !GamePlay.playing()) {
+                    autoloadSeen = projectHasTheGameAutoload();
+                    if (!autoloadSeen && minecraft.screen instanceof MonitorFocusScreen) {
+                        LOGGER.info("[screenshots] The editor did not take F5, so the run presses it again");
+                        press(minecraft, GLFW.GLFW_KEY_F5);
+                        presses++;
+                    }
                 }
-                if (waitUntil(GamePlay.playing(), "the games to start")) {
+                if (waitUntil(GamePlay.playing(), "the games to start after %d F5 presses, with %s game autoload in project.godot"
+                        .formatted(presses, autoloadSeen ? "a" : "no"), TICKS_TO_START_THE_GAMES)) {
                     panelCentre = restingPanelCentre(minecraft);
                     enter(Phase.WAITING_FOR_THE_OBJECTS);
                 }
