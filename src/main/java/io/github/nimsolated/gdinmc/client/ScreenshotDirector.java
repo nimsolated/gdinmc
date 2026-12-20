@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -63,7 +64,9 @@ import org.slf4j.Logger;
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
- * it floated at rest at Play, game 1's 16 blocks east of it. The run holds every answer to a game's regions back 20 ticks, as a
+ * it floated at rest at Play, game 1's 16 blocks east of it. The run logs the bytes a second of game 0's 2D and its world's pictures
+ * a second for 5 seconds, and the sample's HudLabel must show its orange over the screen with the sky round it, though the game
+ * sends only the part of its window round its Controls (#161). The run holds every answer to a game's regions back 20 ticks, as a
  * slow Minecraft does, and the sample's FrontBall, Character and DropBall, which starts 5 blocks over the floor, must still come to
  * rest on the floor in both games (#164).
  *
@@ -136,10 +139,17 @@ public final class ScreenshotDirector {
     private static final int TICKS_SETTLED = 40;
     /** How long the server may take to finish the chunks of the trip. CI's server makes them slowly beside its software rendering. */
     private static final int TICKS_TO_SETTLE_THE_SERVER = 2400;
+    private static final long NANOS_TO_COUNT_THE_2D = 5_000_000_000L;
+    /** The middle of the sample's HudLabel, in the game's window and so in Minecraft's, and the label's background. */
+    private static final int[] HUD_LABEL_MIDDLE = {72, 40};
+    private static final int[] HUD_LABEL_RGB = {255, 136, 0};
+    /** A pixel of sky far from the HUD, where the game sends no 2D, so the world must show there. */
+    private static final int[] SKY_AWAY_FROM_THE_HUD = {1200, 60};
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_BODIES_REST, LEAVING_THE_CHUNKS,
         COMING_BACK_TO_THE_CHUNKS, SETTLING_THE_SERVER, FOCUS_TO_STOP,
+        COUNTING_THE_2D, CHECKING_THE_HUD,
         STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
@@ -165,6 +175,14 @@ public final class ScreenshotDirector {
     private static volatile int serverChunks = -1;
     private static int lastServerChunks = -1;
     private static int ticksSettled;
+    /** At the 2D count's start: the time, the 2D's bytes and the world's pictures so far. */
+    private static long nanosAtCountStart;
+    private static long bytesAtCountStart;
+    private static long worldPicturesAtCountStart;
+    /** The pixels of Minecraft's frame, counted from its top left, to read in the next frame, or null. */
+    private static int[][] screenPixelsAt;
+    /** The pixels read there, red in the low byte as NativeImage gives them, or null before they are read. */
+    private static int[] screenPixels;
 
     private ScreenshotDirector() {
     }
@@ -289,6 +307,40 @@ public final class ScreenshotDirector {
                         .formatted(GAME_1_EAST))) {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
+                    nanosAtCountStart = System.nanoTime();
+                    bytesAtCountStart = GameScreen.bytesShown(0);
+                    worldPicturesAtCountStart = GameViewRenderer.picturesShown(0);
+                    enter(Phase.COUNTING_THE_2D);
+                }
+            }
+            case COUNTING_THE_2D -> {
+                long nanos = System.nanoTime() - nanosAtCountStart;
+                if (nanos >= NANOS_TO_COUNT_THE_2D) {
+                    double seconds = nanos / 1e9;
+                    LOGGER.info("[screenshots] Over {} seconds game 0's 2D brought {} bytes a second, and its world {} pictures a second",
+                            String.format(Locale.ROOT, "%.1f", seconds), (long) ((GameScreen.bytesShown(0) - bytesAtCountStart) / seconds),
+                            String.format(Locale.ROOT, "%.1f", (GameViewRenderer.picturesShown(0) - worldPicturesAtCountStart) / seconds));
+                    enter(Phase.CHECKING_THE_HUD);
+                }
+            }
+            case CHECKING_THE_HUD -> {
+                if (GameScreen.showsOnScreen(0) && screenPixels == null && screenPixelsAt == null) {
+                    screenPixelsAt = new int[][] {HUD_LABEL_MIDDLE, SKY_AWAY_FROM_THE_HUD};
+                }
+                int label = screenPixels == null ? -1 : screenPixels[0];
+                int sky = screenPixels == null ? -1 : screenPixels[1];
+                boolean shows = screenPixels != null && Math.abs(red(label) - HUD_LABEL_RGB[0]) <= 8
+                        && Math.abs(green(label) - HUD_LABEL_RGB[1]) <= 8 && Math.abs(blue(label) - HUD_LABEL_RGB[2]) <= 8
+                        && blue(sky) > red(sky) + 40;
+                if (screenPixels != null && !shows) {
+                    // Read again, as the first picture of the 2D may come before the world's.
+                    screenPixels = null;
+                }
+                if (waitUntil(shows, ("the game's HudLabel over the screen with the sky showing round it, the label's pixel is %s and the"
+                        + " sky's %s").formatted(colour(label), colour(sky)), TICKS_TO_WAIT_FOR_THE_BLOCKS)) {
+                    LOGGER.info("[screenshots] The game's HudLabel shows over the screen, {}, and the sky round it, {}", colour(label),
+                            colour(sky));
+                    pendingShot = "view_hud.png";
                     enter(Phase.CHECKING_THE_BODIES_REST);
                 }
             }
@@ -406,13 +458,43 @@ public final class ScreenshotDirector {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Post event) {
-        if (!ENABLED || pendingShot == null) {
+        if (!ENABLED) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
+        if (screenPixelsAt != null) {
+            try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                int[] read = new int[screenPixelsAt.length];
+                for (int i = 0; i < read.length; i++) {
+                    read[i] = frame.getPixelRGBA(Math.clamp(screenPixelsAt[i][0], 0, frame.getWidth() - 1),
+                            Math.clamp(screenPixelsAt[i][1], 0, frame.getHeight() - 1));
+                }
+                screenPixels = read;
+            }
+            screenPixelsAt = null;
+        }
+        if (pendingShot == null) {
+            return;
+        }
         Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
                 message -> LOGGER.info("[screenshots] {}", message.getString()));
         pendingShot = null;
+    }
+
+    private static int red(int abgr) {
+        return abgr & 0xFF;
+    }
+
+    private static int green(int abgr) {
+        return abgr >> 8 & 0xFF;
+    }
+
+    private static int blue(int abgr) {
+        return abgr >> 16 & 0xFF;
+    }
+
+    private static String colour(int abgr) {
+        return "rgb(%d, %d, %d)".formatted(red(abgr), green(abgr), blue(abgr));
     }
 
     /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */

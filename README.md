@@ -124,7 +124,12 @@ The game's 2D nodes and UI show too, as its own window would draw them. While th
 over Minecraft's HUD, clear where the world shows through, and `F1` hides them with the HUD. While the root is a Node2D or a
 Control, the game shows on the Editor Monitor's panel, which comes out for it, in place of the editor's picture. Minecraft takes up
 to 30 pictures a second of them, and none while they would not show: while no CanvasItem of the game's window is visible, while
-the HUD is hidden, or while the panel is put away.
+the HUD is hidden, or while the panel is put away. Over your screen the game reads and sends only the box round its visible
+Controls, 16 pixels wider on each side for shadows and outlines, so a Control that draws further out than that is cut at the box.
+It sends the whole window instead while any visible CanvasItem of its window is not a Control, has a material, has a script with
+its own `_draw`, or has a `draw` connection, and while an embedded window is open. A picture whose box and pixels are as in the
+last one goes out as a short answer with no pixels, and after three of those in a row Minecraft asks for 10 pictures a second
+until one changes.
 
 You collide with each of the game's bodies at its newest transform.
 
@@ -597,7 +602,9 @@ instances, as the test project's Run Instances asks. The editor drops an `F5` du
 it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds every answer to a game's
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. For the next 5 seconds the run logs game
+0's 2D in bytes a second and its world in pictures a second. Then the sample's `HudLabel` must show its orange over the screen
+with the sky round it, though the game sends only the box round its Controls. The run holds every answer to a game's
 regions back 20 ticks, about as long as CI's Minecraft takes, and the sample's `FrontBall`, `Character` and `DropBall` must still
 come to rest on the floor in both games. `DropBall` starts 5 blocks over the floor, far from the other bodies.
 Then `G` brings Focus back, which does not pause the games. The run moves you 600 blocks east and waits until game 0 holds no
