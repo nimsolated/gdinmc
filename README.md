@@ -569,10 +569,12 @@ Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and pro
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
 until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks, and the run waits for the sample's `Origin` marker in each, a body with no
+instances, as the test project's Run Instances asks. The editor drops an `F5` during its first scan of the fresh project or while
+it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
+game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. The run holds each game's first blocks back
-25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays while #165 is open. The sample sets
+25 ticks, and the sample's `FrontBall` and `Character` must still come to rest on the floor in both games. That check stays until #164's drop check takes it over. The sample sets
 midnight through the server as it starts in the test world, so the client's time must read 18000 and the sample's `WroteTime`
 marker must rise in both games once each reads midnight back. Each game also sets a gold block at the same point of its own space,
 level with the player's feet, so the two land 16 blocks apart, and its `WroteBlock` marker rises once it reads the block back. Both
