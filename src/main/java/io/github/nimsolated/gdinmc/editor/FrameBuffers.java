@@ -46,6 +46,11 @@ public final class FrameBuffers<M> {
         }
     }
 
+    /** Reader thread only: counts an answer that says the newest picture still holds, which stays as it is. */
+    void countRepeat() {
+        received.incrementAndGet();
+    }
+
     /** Hands the newest picture to {@code sink} if one arrived since the last call. */
     public boolean takeNew(Sink<M> sink) {
         synchronized (lock) {

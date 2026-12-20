@@ -2,8 +2,8 @@
 # both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, protocol 11, token "abc123", editor window 0x000a0b2c
-hello = 15000000010b00000006006162633132332c0b0a0000000000
+# HELLO, protocol 12, token "abc123", editor window 0x000a0b2c
+hello = 15000000010c00000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
@@ -37,6 +37,10 @@ view = 55000000700700000004000000020000000000803f00000040000040400000803f0000000
 view_bounds = 3400000007010200000080bf000000c0000040c0000080400000a0400000c040000080410000000000008041000088410000803f00008841
 # CANVAS_PLACE, on the Editor Monitor's panel (2)
 canvas_place = 020000000802
+# CANVAS_FRAME, the rect at (3, 4) of 2x1 in a 1280x720 window, pixels ff000080 00ff00ff
+canvas_frame = 210000000c0300000004000000020000000100000000050000d0020000ff00008000ff00ff
+# CANVAS_FRAME that says the 2D did not change, in a 1280x720 window
+canvas_frame_unchanged = 190000000c0000000000000000000000000000000000050000d0020000
 # VIEW_FRAME, view 7, 2x1, colour ff000080 00ff00ff, depth 0a0b0c00 ffffff00
 view_frame = 1d00000006070000000200000001000000ff00008000ff00ff0a0b0c00ffffff00
 # SHARE_OFFER of generation 5, Minecraft's GL imports D3D12 resources (1) and draws on the GPU with LUID 99779 (c385010000000000), its window

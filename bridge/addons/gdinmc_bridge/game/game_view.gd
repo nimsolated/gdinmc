@@ -29,6 +29,9 @@ const BOUNDS_PER_SECOND := 20
 ## [P] The side of the cells the bounds gather nodes in, one box per cell, so a node far from the rest, such as one that follows
 ## the player, has a box of its own and does not stretch the scene's box round the camera.
 const BOUNDS_CELL_SIZE := 16.0
+## [P] How far past its rect a Control may draw, as a shadow or an outline does, in window pixels. The 2D is read only this far
+## round the visible Controls.
+const CANVAS_MARGIN := 16
 ## The root's quality settings, which the picture's viewport takes so the world looks as the project sets it.
 const QUALITY_SETTINGS: Array[StringName] = [&"msaa_3d", &"screen_space_aa", &"use_taa", &"use_debanding",
 		&"scaling_3d_mode", &"scaling_3d_scale", &"fsr_sharpness", &"texture_mipmap_bias", &"anisotropic_filtering_level",
@@ -78,6 +81,7 @@ func start(port: int, token: String, game: int) -> Error:
 	if error != OK:
 		return error
 	_canvas_capture = FrameCapture.new(get_tree().root, _link)
+	_canvas_capture.region = _canvas_rect
 	_canvas_capture.start()
 	_link.message_received.connect(_on_message)
 	_link.connection_lost.connect(_on_connection_lost)
@@ -285,6 +289,32 @@ func _canvas_place_now() -> int:
 		if item.is_visible_in_tree() and item.get_viewport() == tree.root:
 			return BridgeProtocol.CanvasPlace.PANEL if tree.current_scene is CanvasItem else BridgeProtocol.CanvasPlace.SCREEN
 	return BridgeProtocol.CanvasPlace.NONE
+
+
+## The part of the window the 2D may draw in, so only that is read and sent: the box round the root viewport's visible Controls,
+## grown by [constant CANVAS_MARGIN]. It is the whole window on the Editor Monitor's panel, and when something may draw anywhere: a
+## visible CanvasItem that is not a Control, has a material or its own drawing, or an embedded window. Empty when nothing shows.
+func _canvas_rect() -> Rect2i:
+	var root := get_tree().root
+	var window := Rect2i(Vector2i.ZERO, root.size)
+	if _canvas_place == BridgeProtocol.CanvasPlace.PANEL or not root.get_embedded_subwindows().is_empty():
+		return window
+	var to_window := root.get_final_transform()
+	var box := Rect2()
+	var found := false
+	for item: CanvasItem in _canvas_items:
+		if not item.is_visible_in_tree() or item.get_viewport() != root:
+			continue
+		if item is not Control or item.material or item.has_method(&"_draw") or item.has_connections(&"draw"):
+			return window
+		var rect := to_window * item.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, (item as Control).size)
+		box = box.merge(rect) if found else rect
+		found = true
+	if not found:
+		return Rect2i()
+	var low := Vector2i((box.position - Vector2(CANVAS_MARGIN, CANVAS_MARGIN)).floor())
+	var high := Vector2i((box.end + Vector2(CANVAS_MARGIN, CANVAS_MARGIN)).ceil())
+	return Rect2i(low, high - low).intersection(window)
 
 
 func _place_canvas(place: int) -> void:

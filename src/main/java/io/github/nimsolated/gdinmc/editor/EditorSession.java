@@ -46,9 +46,10 @@ public final class EditorSession implements AutoCloseable {
     /** Godot's first start of a project imports it, which takes a while on a slow machine. */
     /**
      * Pictures the Bridge may capture before the mod has the first of them. With one, each picture waited for the last one's
-     * whole round trip, about 55 ms on Forward+ with the read's two-frame delay. Four cover that at 60 frames a second.
+     * whole round trip, about 55 ms on Forward+ with the read's two-frame delay. Eight gave 5% more pictures a second than four at
+     * 1920x1080 on Forward+, and the editor still drew its 240 frames a second. Each can hold one more 8.3 MB picture at that size.
      */
-    public static final int CREDITS_IN_FLIGHT = 4;
+    public static final int CREDITS_IN_FLIGHT = 8;
     private static final long CONNECT_TIMEOUT_NANOS = 5L * 60 * 1_000_000_000L;
     private static final long ACCEPT_POLL_MILLIS = 100;
     /** How long a reset connection waits for Godot to exit, to tell a quit from a crash. */
