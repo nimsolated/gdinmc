@@ -79,7 +79,8 @@ public final class WatchRelay {
             return;
         }
         // Read every tick, so a reloaded config applies at once without NeoForge's reload event, which comes on another thread.
-        RULES.limits(ServerConfig.limits());
+        RULES.limits(ServerConfig.WATCH_RANGE.get(), ServerConfig.MAX_PICTURE_WIDTH.get(), ServerConfig.MAX_PICTURE_HEIGHT.get(),
+                ServerConfig.MAX_PICTURE_KILOBYTES.get() * 1024, ServerConfig.TICKS_BETWEEN_PICTURES.get());
         MinecraftServer server = event.getServer();
         PLAYERS.clear();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
