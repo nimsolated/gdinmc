@@ -35,6 +35,8 @@
   "gdinmc.configuration.writePermissionLevel.tooltip": "The permission level a player needs before their game may change Minecraft. 2 is what /time, /tp and /setblock need. The host of a singleplayer or LAN world needs none.",
   "gdinmc.configuration.writeOtherPlayers": "Let games change other players",
   "gdinmc.configuration.writeOtherPlayers.tooltip": "Whether a player's game may change other players: move them, name them, set them on fire and more. Off, a game changes only its own player and other entities, also an operator's game. The host of a singleplayer or LAN world may always.",
+  "gdinmc.configuration.commandPermissionLevel": "Permission level to run commands",
+  "gdinmc.configuration.commandPermissionLevel.tooltip": "The permission level a player needs before their game may run commands. A command then runs at the player's own level, never more. The host of a singleplayer or LAN world needs none, and their game's commands run at level 4.",
   "gdinmc.configuration.watchRange": "Watch range",
   "gdinmc.configuration.watchRange.tooltip": "How near, in blocks, a player must be to see a watched Editor Monitor.",
   "gdinmc.configuration.maxPictureWidth": "Largest picture width",

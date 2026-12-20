@@ -44,7 +44,7 @@ public final class ServerValues {
     /** The saved-data requests sent and not answered yet, by the request id sent, which is the client's own. */
     private static final Int2ObjectOpenHashMap<Asked> ASKED = new Int2ObjectOpenHashMap<>();
     /** The server's limit, kept here too, so a game that asks too often hears null at once and nothing is sent for it. */
-    private static final ReadRules.Bucket BUCKET = new ReadRules.Bucket();
+    private static final ReadRules.Bucket BUCKET = new ReadRules.Bucket(ReadRules.TICKS_PER_SAVED_DATA, ReadRules.SAVED_DATA_BURST);
     private static int nextRequest;
     /** The client ticks of Plays in a world not paused, the clock of the limit and of the wait. */
     private static int ticks;

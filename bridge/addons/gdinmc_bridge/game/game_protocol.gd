@@ -58,6 +58,8 @@ const ACTION_HEADER_BYTES := 4 + 1 + 2
 const RESULT_HEADER_BYTES := 4 + 1 + 4
 ## [P] Past this many actions in one frame, the world sends them at once, so a count always fits ACTIONS' u16.
 const MAX_ACTIONS := 4096
+## A command result's success byte and result, before its output.
+const COMMAND_RESULT_BYTES := 5
 ## [P] Minecraft's reasons for a change it did not make, by result code. Code 0 is success.
 const FAILURES: Array[StringName] = [&"", &"off", &"permission", &"other_player", &"rate", &"not_found", &"invalid",
 		&"no_server", &"timeout"]
@@ -111,6 +113,8 @@ enum WorldFlag {
 	SERVER_VALUES = 2,
 	## [P] The server lets the game make typed changes: the time, the weather and more.
 	WRITES = 4,
+	## [P] The server lets the game run commands.
+	COMMANDS = 8,
 }
 
 ## [P] ACTIONS' ops.
@@ -170,6 +174,9 @@ enum ActionOp {
 	INVENTORY_SLOT = 34,
 	## An item entity's: then an s32 count, then the item's text.
 	ITEM = 35,
+	## A command's text, as a player types it. An ok result's detail is a u8 of 1 when it succeeded, an s32 of its result,
+	## then its output.
+	COMMAND = 40,
 }
 
 ## EQUIPMENT's slots, in Minecraft's order.
@@ -604,7 +611,7 @@ static func _entity_payload(id: int, after: int) -> PackedByteArray:
 ## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], [code]&"block"[/code]
 ## and [code]&"sky"[/code] light, or saved data's [code]&"value"[/code], its value tree read into Godot's types.
 ## ACTION_RESULTS has [code]&"requests"[/code], [code]&"codes"[/code] and [code]&"details"[/code], one of each per
-## result.
+## result, each detail as its bytes.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -660,12 +667,21 @@ static func decode(message: PackedByteArray) -> Dictionary:
 	return {}
 
 
+## A command's ok result from its [param detail]: [code]{success, result, output}[/code], or null when the detail is too
+## short to hold one.
+static func command_result(detail: PackedByteArray) -> Variant:
+	if detail.size() < COMMAND_RESULT_BYTES:
+		return null
+	return {&"success": detail[0] != 0, &"result": detail.decode_s32(1),
+			&"output": detail.slice(COMMAND_RESULT_BYTES).get_string_from_utf8()}
+
+
 static func _decode_action_results(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES + 2:
 		return {}
 	var requests := PackedInt64Array()
 	var codes := PackedByteArray()
-	var details := PackedStringArray()
+	var details: Array[PackedByteArray] = []
 	var at := HEADER_BYTES + 2
 	for i in message.decode_u16(HEADER_BYTES):
 		# The detail's length is read only once the message is known to hold it.
@@ -675,7 +691,7 @@ static func _decode_action_results(message: PackedByteArray) -> Dictionary:
 		var end := at + RESULT_HEADER_BYTES + message.decode_u32(at + 5)
 		requests.append(message.decode_u32(at))
 		codes.append(message[at + 4])
-		details.append(message.slice(at + RESULT_HEADER_BYTES, end).get_string_from_utf8())
+		details.append(message.slice(at + RESULT_HEADER_BYTES, end))
 		at = end
 	if at != message.size():
 		return {}

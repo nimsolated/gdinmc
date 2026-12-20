@@ -55,6 +55,19 @@ class ActionsTest {
     }
 
     @Test
+    void aCommandsOutputIsCutAfterItsTwoNumbersAndTheCommandIsNoEntityOp() {
+        ByteBuffer results = Actions.appendCommandResult(Actions.startResults(ByteBuffer.allocate(8)), 3, false, -1, "é".repeat(10), 9);
+        // 9 bytes of detail: the success and the result, then two whole two-byte characters of the output.
+        assertEquals(Actions.RESULT_HEADER_BYTES + 9, results.position() - 2);
+        assertEquals(9, results.getInt(2 + 5));
+        assertEquals(0, results.get(2 + Actions.RESULT_HEADER_BYTES));
+        assertEquals(-1, results.getInt(2 + Actions.RESULT_HEADER_BYTES + 1));
+        assertFalse(Actions.targetsEntity(Actions.COMMAND));
+        assertFalse(Actions.fits(Actions.COMMAND, 0));
+        assertTrue(Actions.fits(Actions.COMMAND, Actions.MAX_TEXT_BYTES));
+    }
+
+    @Test
     void entityOpsRunFromTeleportToTheItemEntitysStack() {
         assertFalse(Actions.targetsEntity(Actions.SET_BLOCK));
         assertTrue(Actions.targetsEntity(Actions.TELEPORT));

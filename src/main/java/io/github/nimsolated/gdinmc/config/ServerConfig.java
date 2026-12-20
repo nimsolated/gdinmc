@@ -22,6 +22,7 @@ public final class ServerConfig {
     public static final ModConfigSpec.BooleanValue GAME_WRITES;
     public static final ModConfigSpec.IntValue WRITE_PERMISSION_LEVEL;
     public static final ModConfigSpec.BooleanValue WRITE_OTHER_PLAYERS;
+    public static final ModConfigSpec.IntValue COMMAND_PERMISSION_LEVEL;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -61,6 +62,11 @@ public final class ServerConfig {
                         "and more. Off, a game changes only its own player and other entities, also an operator's game. The host of a",
                         "singleplayer or LAN world may always.")
                 .define("writeOtherPlayers", false);
+        // [P]
+        COMMAND_PERMISSION_LEVEL = builder.comment("The permission level a player needs before their game may run commands. A command",
+                        "then runs at the player's own level, never more. The host of a singleplayer or LAN world needs none, and their",
+                        "game's commands run at level 4.")
+                .defineInRange("commandPermissionLevel", 2, 0, 4);
         SPEC = builder.build();
     }
 

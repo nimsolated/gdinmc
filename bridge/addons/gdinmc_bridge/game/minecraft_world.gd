@@ -72,6 +72,8 @@ var _item_end := 0
 ## One query's wait for its answer.
 class _Waiter:
 	signal answered(value: Variant)
+	## Whether it waits for a command, which ends with its result or null, not true or false.
+	var command := false
 
 
 func _init(game_connection: GameConnection, game_blocks: GameBlocks, entity_bodies: EntityBodies = null) -> void:
@@ -117,10 +119,14 @@ func take(message: Dictionary) -> void:
 					continue
 				_acting.erase(requests[i])
 				var code: int = message[&"codes"][i]
+				var detail: PackedByteArray = message[&"details"][i]
 				if code != 0:
 					var reason := GameProtocol.FAILURES[code] if code < GameProtocol.FAILURES.size() else &"invalid"
-					Minecraft.write_failed.emit(reason, message[&"details"][i])
-				waiter.answered.emit(code == 0)
+					Minecraft.write_failed.emit(reason, detail.get_string_from_utf8())
+				if waiter.command:
+					waiter.answered.emit(GameProtocol.command_result(detail) if code == 0 else null)
+				else:
+					waiter.answered.emit(code == 0)
 
 
 ## Asks Minecraft about [param point] in the game's space and returns the answer once it comes, a tick later: what
@@ -140,16 +146,27 @@ func ask_saved_data(id: int) -> Variant:
 ## Asks Minecraft for the change [param op] with [param payload] and returns whether it made it, once Minecraft
 ## answers, a tick or more later. False when the link ends first.
 func act(op: GameProtocol.ActionOp, payload: PackedByteArray) -> bool:
+	return await _queue_action(op, payload, false).answered
+
+
+## Asks Minecraft to run [param command] as the Owner and returns [code]{success, result, output}[/code] once it ran, a
+## tick or more later, as Minecraft.run_command gives it. Null when Minecraft did not run it or the link ends first.
+func command(text: String) -> Variant:
+	return await _queue_action(GameProtocol.ActionOp.COMMAND, text.to_utf8_buffer(), true).answered
+
+
+func _queue_action(op: GameProtocol.ActionOp, payload: PackedByteArray, is_command: bool) -> _Waiter:
 	if _actions == null:
 		_actions = GameProtocol.begin_actions()
 	GameProtocol.put_action(_actions, _next_request, op, payload)
 	_action_count += 1
 	var waiter := _Waiter.new()
+	waiter.command = is_command
 	_acting[_next_request] = waiter
 	_next_request = (_next_request + 1) & 0xFFFFFFFF
 	if _action_count == GameProtocol.MAX_ACTIONS:
 		_send_actions()
-	return await waiter.answered
+	return waiter
 
 
 ## Every tracked entity's handle. The array is read-only.
@@ -204,8 +221,8 @@ func _send_actions() -> void:
 	_action_count = 0
 
 
-## Ends every query still waiting with null and every change with false, as when the link ends or the game stops, and
-## drops the signals not yet emitted and the changes not yet sent.
+## Ends every query and command still waiting with null and every change with false, as when the link ends or the game
+## stops, and drops the signals not yet emitted and the changes not yet sent.
 func end() -> void:
 	_events.clear()
 	_actions = null
@@ -218,7 +235,7 @@ func end() -> void:
 	for waiter: _Waiter in waiting:
 		waiter.answered.emit(null)
 	for waiter: _Waiter in acting:
-		waiter.answered.emit(false)
+		waiter.answered.emit(null if waiter.command else false)
 
 
 ## Reads an ENTITIES message in place. The game's decoder checked its lengths.

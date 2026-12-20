@@ -145,7 +145,7 @@ public final class ReadRules {
         Sent self = new Sent(-1);
         boolean subscribed;
         /** Kept from login to logout, so subscribing again does not fill it. */
-        final Bucket savedData = new Bucket();
+        final Bucket savedData = new Bucket(TICKS_PER_SAVED_DATA, SAVED_DATA_BURST);
 
         Watcher(UUID player) {
             this.player = player;
@@ -466,21 +466,28 @@ public final class ReadRules {
     }
 
     /**
-     * Question 8's limit, counted in ticks: a request passes while fewer than {@link #SAVED_DATA_BURST} are owed, and one is paid
-     * back every {@link #TICKS_PER_SAVED_DATA} ticks. The client keeps one too, so it never sends what the server would refuse for its
-     * rate.
+     * A rate limit counted in ticks, such as question 8's: a request passes while fewer than {@code burst} are owed, and one is paid
+     * back every {@code ticksPerRequest} ticks. For saved data the client keeps one too, so it never sends what the server would refuse
+     * for its rate.
      */
     public static final class Bucket {
+        private final int ticksPerRequest;
+        private final int burst;
         /** The tick by which every request that passed is paid back. */
         private long paidBy = Long.MIN_VALUE;
+
+        public Bucket(int ticksPerRequest, int burst) {
+            this.ticksPerRequest = ticksPerRequest;
+            this.burst = burst;
+        }
 
         /** Whether a request at {@code tick} passes, which counts it. Ticks never go back. */
         public boolean take(long tick) {
             long from = Math.max(paidBy, tick);
-            if (from - tick > (long) (SAVED_DATA_BURST - 1) * TICKS_PER_SAVED_DATA) {
+            if (from - tick > (long) (burst - 1) * ticksPerRequest) {
                 return false;
             }
-            paidBy = from + TICKS_PER_SAVED_DATA;
+            paidBy = from + ticksPerRequest;
             return true;
         }
     }

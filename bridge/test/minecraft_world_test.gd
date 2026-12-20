@@ -155,6 +155,36 @@ func test_changes_go_out_together_on_the_next_frame_and_each_result_ends_its_own
 	assert_array(failures).has_size(1)
 
 
+func test_a_command_s_result_ends_its_await_with_a_dictionary_and_a_refusal_with_null() -> void:
+	var ran: Array = []
+	var failures: Array = []
+	Minecraft.write_failed.connect(func(reason: StringName, detail: String) -> void: failures.append([reason, detail]))
+	var run := func() -> void: ran.append(await Minecraft.run_command("time set 1000"))
+	run.call()
+	run.call()
+	_world.step()
+	var command := [GameProtocol.ActionOp.COMMAND, "time set 1000".to_utf8_buffer()]
+	assert_array(_sent_actions()).is_equal([command, command])
+	_feed_result("command_result", 0)
+	_feed_result("action_result_invalid", 1)
+	assert_array(ran).is_equal([{&"success": true, &"result": 1000, &"output": "Set the time to 1000"}, null])
+	assert_array(failures).is_equal([[&"invalid", "bad"]])
+	run.call()
+	_connection.connection_lost.emit()
+	assert_array(ran).has_size(3)
+	assert_object(ran[2]).is_null()
+
+
+func test_can_run_commands_follows_world_s_flag() -> void:
+	var world := GameProtocol.decode(_examples["world"])
+	world[&"flags"] = GameProtocol.WorldFlag.WRITES
+	_world.take(world)
+	assert_bool(Minecraft.can_run_commands()).is_false()
+	world[&"flags"] = GameProtocol.WorldFlag.WRITES | GameProtocol.WorldFlag.COMMANDS
+	_world.take(world)
+	assert_bool(Minecraft.can_run_commands()).is_true()
+
+
 func test_can_write_follows_world_s_flag() -> void:
 	var world := GameProtocol.decode(_examples["world"])
 	world[&"flags"] = GameProtocol.WorldFlag.SERVER_VALUES

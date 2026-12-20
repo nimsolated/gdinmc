@@ -34,6 +34,9 @@ const PIG_NAME := "Named by the game"
 ## The pig's health and the Owner's hotbar slot 8 and effect, as the probe sets them in the run's world.
 const PIG_HEALTH := 3.0
 const APPLES := 5
+## The command that sets an emerald block 3 blocks west, 1 up and 4 north of the Owner's feet, run as the Owner. In the
+## test world that is on top of the first game's gold block, opposite the pig.
+const EMERALD_COMMAND := "setblock ~-3 ~1 ~-4 minecraft:emerald_block"
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -99,6 +102,9 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 @onready var _wrote_time: Node3D = $WroteTime
 ## Rises by 1 once the game set a gold block at GOLD_SPOT and reads it back.
 @onready var _wrote_block: Node3D = $WroteBlock
+## Rises by 1 once the game's commands ran: the time read back as a result, the emerald block set, and a command
+## Minecraft cannot parse failed with text.
+@onready var _commanded: Node3D = $Commanded
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -289,6 +295,20 @@ func _ask_in_burst(pig: MinecraftEntity) -> void:
 func _set_midnight() -> void:
 	if _in_the_run:
 		_time_set = await Minecraft.set_time(0, MIDNIGHT)
+		if _time_set:
+			_run_commands()
+
+
+## Runs three commands as the Owner once the time is midnight: one reads the time back as its result, one sets the
+## emerald block, and one Minecraft cannot parse, which must fail with text. Both games set the same block, so one of
+## them finds it set already and fails, and the run checks the block itself.
+func _run_commands() -> void:
+	var time: Variant = await Minecraft.run_command("time query daytime")
+	var emerald: Variant = await Minecraft.run_command(EMERALD_COMMAND)
+	var bad: Variant = await Minecraft.run_command("setblock nowhere")
+	if time != null and time[&"success"] and time[&"result"] == MIDNIGHT and emerald != null and bad != null \
+			and not bad[&"success"] and not String(bad[&"output"]).is_empty():
+		_rise(_commanded, 1.0)
 
 
 ## Sets a gold block at GOLD_SPOT, level with the Owner's feet at [param feet], and reads it until it shows.
