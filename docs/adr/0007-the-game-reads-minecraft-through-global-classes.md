@@ -17,3 +17,7 @@ When the game plays in Minecraft, its scripts need to react to Minecraft: the pl
 - The game sees each Minecraft Entity one Minecraft tick late, smoothed between ticks, and a block, biome or light query answers one tick later through `await`.
 - Values only the server knows are null unless GDinMC runs on the server. A server config keeps other players' server-only values from a player's game unless the server allows it.
 - GDinMC sets no limit on how many Minecraft Entities the game gets, so the cost grows with the entities near the Owner.
+
+## Amended
+
+[ADR 0010](0010-the-game-changes-minecraft-under-the-servers-rules.md) lets the game change Minecraft under the server's rules, so the title's "never changes it" and the last considered option no longer hold. The rest of this record stands.
