@@ -2,8 +2,8 @@
 # Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, game protocol 8, token "abc123"
-hello = 0d00000001080000000600616263313233
+# HELLO, game protocol 9, token "abc123"
+hello = 0d00000001090000000600616263313233
 # WELCOME, game 3
 welcome = 050000006503000000
 # VIEW_HELLO, token "abc123", game 3, window 0x000a0b2c, process 4242
@@ -15,8 +15,8 @@ transforms = 6d0000000902000000070000000000803f0000000000000000000000000000803f0
 # BODY, id 4: mask layers 1 and 32, a moving rigid body, two shapes: a box 1 by 2 by 3 unturned at (0, 0.5, 0), then a sphere of
 # radius 0.5 unturned at its body's origin
 body = 880000000b04000000010000800102000000010000803f0000000000000000000000000000803f0000000000000000000000000000803f000000000000003f00000000030000000000803f0000004000004040020000803f0000000000000000000000000000803f0000000000000000000000000000803f000000000000000000000000010000000000003f
-# BLOCK_REGIONS: cells (-1, -3, -5) up to but not including (3, 2, 0), then the one cell (0, 0, 0)
-block_regions = 350000000a02000000fffffffffdfffffffbffffff030000000200000000000000000000000000000000000000010000000100000001000000
+# BLOCK_REGIONS: cells (-1, -3, -5) up to but not including (3, 2, 0) with key 7, then the one cell (0, 0, 0) with key 0xfffffffe
+block_regions = 3d0000000a02000000fffffffffdfffffffbffffff03000000020000000000000007000000000000000000000000000000010000000100000001000000feffffff
 # BLOCK_SHAPES: shape 0, a whole block; shape 1, a stair: a bottom slab and a quarter block on top at the back half (+Z)
 block_shapes = 5900000066020000000000000001000000000000000000000000000000803f0000803f0000803f0100000002000000000000000000000000000000803f0000003f0000803f000000000000003f0000003f0000803f0000803f0000803f
 # BLOCK_CELLS: cell (1, -1, -3) holds shape 0, cell (-2, 5, 7) holds no block any more

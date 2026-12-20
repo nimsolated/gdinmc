@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 8;
+    public static final int GAME_PROTOCOL_VERSION = 9;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -140,8 +140,11 @@ public final class GameMessages {
     private static final int WORLD_BYTES = 4 + 1 + 4 + 4 + 4 + 4 + 4;
     private static final int PLACEMENT_BYTES = 3 * 4 + 3 * Float.BYTES + 1;
 
-    /** A region is min x, y, z then max x, y, z in whole cells, the max past the last cell. */
-    public static final int REGION_INTS = 6;
+    /**
+     * A region is min x, y, z then max x, y, z in whole cells, the max past the last cell, then its key: the game gives the same body or
+     * piece of a path the same key from one BLOCK_REGIONS to the next.
+     */
+    public static final int REGION_INTS = 7;
     /** A cell is x, y, z then its shape id, or -1 for no block. */
     public static final int CELL_INTS = 4;
     /** BLOCK_CELLS's shape id for a cell that holds no block any more. */
@@ -308,7 +311,7 @@ public final class GameMessages {
         return (int) count;
     }
 
-    /** Reads the regions after {@link #regionCount} into {@code regions}, 6 ints each, allocating nothing. */
+    /** Reads the regions after {@link #regionCount} into {@code regions}, {@link #REGION_INTS} ints each, allocating nothing. */
     public static void decodeRegions(ByteBuffer payload, int count, int[] regions) {
         for (int i = 0; i < count * REGION_INTS; i++) {
             regions[i] = payload.getInt();

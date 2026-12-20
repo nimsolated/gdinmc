@@ -519,13 +519,8 @@ class EntityStatesTest {
     }
 
     private void regions(int... boxes) throws ProtocolException {
-        ByteBuffer payload = ByteBuffer.allocate(4 + boxes.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        payload.putInt(boxes.length / GameMessages.REGION_INTS);
-        for (int value : boxes) {
-            payload.putInt(value);
-        }
         BlockCells.Regions latest = new BlockCells.Regions();
-        latest.add(payload.flip());
+        latest.add(BlockCellsTest.payload(boxes));
         cells.take(latest);
     }
 

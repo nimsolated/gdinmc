@@ -107,6 +107,38 @@ class BlockCellsTest {
     }
 
     @Test
+    void aBodyRemovedBeforeRayBoxesCostsNoRead() throws ProtocolException {
+        world.fill = STONE;
+        int[] body = {0, 0, 0, 3, 3, 3, 1};
+        int[] ray = new int[25 * 7];
+        for (int piece = 0; piece < 25; piece++) {
+            System.arraycopy(new int[] {10 + piece, 0, 0, 11 + piece, 1, 1, 100 + piece}, 0, ray, piece * 7, 7);
+        }
+        int[] both = Arrays.copyOf(body, body.length + ray.length);
+        System.arraycopy(ray, 0, both, body.length, ray.length);
+        keyedRegions(both);
+        cells.scan(world);
+        world.reads = 0;
+        // Each ray box now sits one index lower than its old box of the same key.
+        keyedRegions(ray);
+        cells.scan(world);
+        assertEquals(0, world.reads);
+        assertEquals(27, changeCount(), "only the body's cells left");
+        assertEquals(25, cells.size());
+    }
+
+    @Test
+    void aBoxWhoseKeyIsNewReadsItsCellsTheOldBoxDidNotHold() throws ProtocolException {
+        world.fill = STONE;
+        keyedRegions(0, 0, 0, 3, 3, 3, 1);
+        cells.scan(world);
+        world.reads = 0;
+        keyedRegions(1, 0, 0, 4, 3, 3, 2);
+        cells.scan(world);
+        assertEquals(9, world.reads, "the kept cells are skipped, and the x = 3 slab is read");
+    }
+
+    @Test
     void aCellThatLeavesEveryRegionIsReportedAsNoBlock() throws ProtocolException {
         regions(0, 0, 0, 1, 1, 1, 5, 0, 0, 6, 1, 1);
         set(0, 0, 0, STONE);
@@ -367,8 +399,15 @@ class BlockCellsTest {
         assertArrayEquals(new int[] {0, 0, 0, 0}, Arrays.copyOf(shifted.changes(), shifted.changeCount() * 4));
     }
 
+    /** Takes {@code boxes}, 6 ints each, keyed by their index as a game with the same bodies each time keys them. */
     private void regions(int... boxes) throws ProtocolException {
         latest.add(payload(boxes));
+        cells.take(latest);
+    }
+
+    /** Takes regions of a box and a key, 7 ints each. */
+    private void keyedRegions(int... boxesAndKeys) throws ProtocolException {
+        latest.add(keyedPayload(boxesAndKeys));
         cells.take(latest);
     }
 
@@ -378,10 +417,19 @@ class BlockCellsTest {
         cells.markDirty(x, y, z);
     }
 
-    private static ByteBuffer payload(int... boxes) {
-        ByteBuffer payload = ByteBuffer.allocate(4 + boxes.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        payload.putInt(boxes.length / GameMessages.REGION_INTS);
-        for (int value : boxes) {
+    static ByteBuffer payload(int... boxes) {
+        int[] keyed = new int[boxes.length / 6 * GameMessages.REGION_INTS];
+        for (int r = 0; r < boxes.length / 6; r++) {
+            System.arraycopy(boxes, r * 6, keyed, r * GameMessages.REGION_INTS, 6);
+            keyed[r * GameMessages.REGION_INTS + 6] = r;
+        }
+        return keyedPayload(keyed);
+    }
+
+    private static ByteBuffer keyedPayload(int... boxesAndKeys) {
+        ByteBuffer payload = ByteBuffer.allocate(4 + boxesAndKeys.length * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        payload.putInt(boxesAndKeys.length / GameMessages.REGION_INTS);
+        for (int value : boxesAndKeys) {
             payload.putInt(value);
         }
         return payload.flip();

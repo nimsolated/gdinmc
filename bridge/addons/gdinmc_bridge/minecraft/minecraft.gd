@@ -363,8 +363,10 @@ static func get_light(point: Vector3) -> Variant:
 ## Makes Minecraft's blocks solid in your game along the line from [param from] to [param to], both in the game's
 ## space, until a second after your last call. Your physics bodies and your [RayCast3D], [ShapeCast3D] and
 ## [SpringArm3D] nodes get solid blocks around them without this. Call it for a query GDinMC cannot see, such as
-## [method PhysicsDirectSpaceState3D.intersect_ray]. The blocks arrive a few frames after the first call, so call it
-## ahead of the query, and again each frame while you query.
-static func need_blocks_along(from: Vector3, to: Vector3) -> void:
+## [method PhysicsDirectSpaceState3D.intersect_ray]. For a shape query, such as
+## [method PhysicsDirectSpaceState3D.cast_motion] or [method PhysicsDirectSpaceState3D.intersect_shape], pass the
+## shape's reach from its centre as [param radius]. The blocks arrive a few frames after the first call, so call it ahead
+## of the query, and again each frame while you query.
+static func need_blocks_along(from: Vector3, to: Vector3, radius: float = 0.0) -> void:
 	if _world != null:
-		_world.blocks.need_path(from, to)
+		_world.blocks.need_path(from, to, radius)
