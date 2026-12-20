@@ -100,7 +100,7 @@ public final class ScreenshotDirector {
             // The two layers over the floor around the spawn clear of earlier runs' gold and emerald, and the one pig the games
             // change, which stays put.
             "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~1 ~4 minecraft:air",
-            "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air",
+            "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air", "gamerule keepInventory false",
             "summon minecraft:pig ~3 ~ ~-8 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
@@ -135,6 +135,8 @@ public final class ScreenshotDirector {
      * turned advanced tooltips on, all through object paths.
      */
     private static final float VALUED_SCALE = 0.58f;
+    /** The scale of the sample's ServerValue marker, which rises by 1 once its game turned keepInventory on through a server path. */
+    private static final float SERVER_VALUE_SCALE = 0.59f;
     /** The sample's VALUES_FOV, the field of view both games set. */
     private static final int VALUES_FOV = 42;
     /** The field of view the run puts back once the check saw the games' VALUES_FOV: Minecraft's default. */
@@ -327,19 +329,23 @@ public final class ScreenshotDirector {
                 boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
                         && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft)
                         && ownerWritten(minecraft) && rose(0, COMMANDED_SCALE) && rose(1, COMMANDED_SCALE) && emeraldSet(minecraft)
-                        && rose(0, VALUED_SCALE) && rose(1, VALUED_SCALE) && valuesSet(minecraft);
+                        && rose(0, VALUED_SCALE) && rose(1, VALUED_SCALE) && valuesSet(minecraft) && rose(0, SERVER_VALUE_SCALE)
+                        && rose(1, SERVER_VALUE_SCALE) && keepsInventory(minecraft);
                 if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
                         + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, the Owner %s, Commanded at"
-                        + " %s and %s, the emerald block at %b, Valued at %s and %s, the field of view at %d and advanced tooltips at %b")
+                        + " %s and %s, the emerald block at %b, Valued at %s and %s, the field of view at %d, advanced tooltips at %b,"
+                        + " ServerValue at %s and %s, and keepInventory at %b")
                         .formatted(time, height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE),
                         height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft),
                         height(0, COMMANDED_SCALE), height(1, COMMANDED_SCALE), emeraldSet(minecraft), height(0, VALUED_SCALE),
-                        height(1, VALUED_SCALE), minecraft.options.fov().get(), minecraft.options.advancedItemTooltips))) {
+                        height(1, VALUED_SCALE), minecraft.options.fov().get(), minecraft.options.advancedItemTooltips,
+                        height(0, SERVER_VALUE_SCALE), height(1, SERVER_VALUE_SCALE), keepsInventory(minecraft)))) {
                     LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back,"
                             + " moved, lit, named and hurt the pig, gave the Owner apples and night vision, ran commands: the time came"
                             + " back as a result, the emerald block was set, and a bad command failed with text, and through object paths"
-                            + " read the Owner's health, set the field of view and turned advanced tooltips on");
-                    runCommands(minecraft, List.of("time set noon"));
+                            + " read the Owner's health, set the field of view and turned advanced tooltips on, and through the"
+                            + " server turned keepInventory on");
+                    runCommands(minecraft, List.of("time set noon", "gamerule keepInventory false"));
                     minecraft.options.fov().set(RUN_FOV);
                     minecraft.options.advancedItemTooltips = false;
                     enter(Phase.SHOOTING_THE_WRITE);
@@ -527,6 +533,12 @@ public final class ScreenshotDirector {
         double[] spot = {GOLD_SPOT[0], 0, GOLD_SPOT[1]};
         GamePlay.placement(slot).toWorld(spot);
         return minecraft.level.getBlockState(BlockPos.containing(spot[0], minecraft.player.getY() + 0.5, spot[2])).is(Blocks.GOLD_BLOCK);
+    }
+
+    /** Whether the integrated server keeps inventories, as the sample's games set through a server path. */
+    private static boolean keepsInventory(Minecraft minecraft) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        return server != null && server.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
     }
 
     /** Whether the client's options hold what the sample's games set through object paths. */

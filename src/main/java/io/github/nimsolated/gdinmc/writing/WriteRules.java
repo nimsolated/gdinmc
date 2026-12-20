@@ -10,9 +10,11 @@ import java.util.UUID;
  * Who may change Minecraft through their game, on the server (ADR 0010). The server config's {@code gameWrites} turns it all off.
  * Past that, the singleplayer world's or the LAN world's host may do everything, with cheats on or off, since the integrated server
  * runs in the host's own process. Everyone else needs the config's permission level, and the config's {@code writeOtherPlayers} to
- * change another player. Commands need the config's command level instead, and the host runs them at level 4. Each player has a limit
- * of {@link #TYPED_OPS_PER_TICK} typed writes a tick and {@link #COMMAND_BURST} commands at once, one more every
- * {@link #TICKS_PER_COMMAND} ticks, also counting the refused ones. Server thread only. Plain Java, so the unit tests run it without
+ * change another player. Commands need the config's command level instead, and the host runs them at level 4. Server paths need the
+ * config's server path level, and each step on the config's list, which the host needs no more than a level. Each player has a limit
+ * of {@link #TYPED_OPS_PER_TICK} typed writes a tick, {@link #COMMAND_BURST} commands at once, one more every
+ * {@link #TICKS_PER_COMMAND} ticks, and {@link #PATH_BURST} server paths at once, one more every {@link #TICKS_PER_PATH} ticks, also
+ * counting the refused ones. Server thread only. Plain Java, so the unit tests run it without
  * the game.
  */
 public final class WriteRules {
@@ -40,6 +42,7 @@ public final class WriteRules {
         long tick = Long.MIN_VALUE;
         int typedOps;
         final ReadRules.Bucket commands = new ReadRules.Bucket(TICKS_PER_COMMAND, COMMAND_BURST);
+        final ReadRules.Bucket paths = new ReadRules.Bucket(TICKS_PER_PATH, PATH_BURST);
     }
 
     /** Where the relay sends a subscriber's write flags. */
@@ -49,13 +52,14 @@ public final class WriteRules {
 
     /** The server's write settings, read once per payload or tick. */
     public record Settings(boolean gameWrites, int writePermissionLevel, boolean writeOtherPlayers, int commandPermissionLevel,
-            PathRules.Mode clientPaths) {
+            PathRules.Mode clientPaths, int serverPathLevel) {
     }
 
     /** WORLD's write flags for a player of permission level {@code level}, the host when {@code host}. */
     public static int flags(Settings settings, int level, boolean host) {
         return (mayWrite(settings, level, host) ? GameMessages.WORLD_WRITES : 0)
                 | (mayRunCommands(settings, level, host) ? GameMessages.WORLD_COMMANDS : 0)
+                | (mayUseServerPaths(settings, level, host) ? GameMessages.WORLD_SERVER_PATHS : 0)
                 | clientPathFlags(settings.clientPaths(), host);
     }
 
@@ -134,6 +138,22 @@ public final class WriteRules {
         return mayRunCommands(settings, level, host) ? Actions.OK : Actions.PERMISSION;
     }
 
+    /**
+     * The result of {@code player}'s server path at server tick {@code tick}: {@link Actions#OK} when the server goes on to run it, each
+     * step on the config's list unless {@code player} is the host, else why not. Every path counts against the limit, also one that is
+     * refused.
+     */
+    public int serverPath(UUID player, int level, boolean host, long tick, Settings settings) {
+        Writer writer = writers.computeIfAbsent(player, ignored -> new Writer());
+        if (!writer.paths.take(tick)) {
+            return Actions.RATE;
+        }
+        if (!settings.gameWrites()) {
+            return Actions.OFF;
+        }
+        return mayUseServerPaths(settings, level, host) ? Actions.OK : Actions.PERMISSION;
+    }
+
     public void logout(UUID player) {
         writers.remove(player);
     }
@@ -148,5 +168,9 @@ public final class WriteRules {
 
     private static boolean mayRunCommands(Settings settings, int level, boolean host) {
         return settings.gameWrites() && (host || level >= settings.commandPermissionLevel());
+    }
+
+    private static boolean mayUseServerPaths(Settings settings, int level, boolean host) {
+        return settings.gameWrites() && (host || level >= settings.serverPathLevel());
     }
 }

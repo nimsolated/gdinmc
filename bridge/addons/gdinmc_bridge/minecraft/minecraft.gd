@@ -17,8 +17,8 @@ extends Object
 ## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed]. Where the
 ## server lets it, see [method can_run_commands], [method run_command] runs any command as you, for what the typed
 ## changes do not reach, such as scoreboards, game rules or another mod's commands. [method get_value] reads any value of
-## your own Minecraft by its path in Minecraft's code, and [method set_value] changes one where you may: see
-## [method can_use_values].
+## your own Minecraft or of the server by its path in Minecraft's code, and [method set_value] changes one where you may:
+## see [method can_use_values].
 ##
 ## Every member is static, so you never make a [Minecraft] object. Call the functions on the class, as in
 ## [code]Minecraft.get_owner()[/code].
@@ -180,24 +180,34 @@ static func run_command(command: String) -> Variant:
 	return await _world.command(command)
 
 
-## [P] Which Minecraft a value's path is in: [constant CLIENT] is your own, which runs your game.
+## [P] Which Minecraft a value's path is in: [constant CLIENT] is your own, which runs your game, and [constant SERVER]
+## the server's, which is in your own Minecraft too in singleplayer and on a LAN world you host.
 enum ValueSide { CLIENT, SERVER }
 
 
 ## [P] Whether your game may read values with [method get_value] on [param side] now. On [constant ValueSide.CLIENT] it may
 ## unless you turn changes off or the server sets its [code]clientPaths[/code] to [code]NONE[/code]. Calling a method
 ## with arguments or one that gives nothing, and [method set_value], need more: singleplayer, a LAN world you host, or a
-## server whose [code]clientPaths[/code] is [code]READ_WRITE[/code]. False on [constant ValueSide.SERVER], and outside
-## Minecraft.
-static func can_use_values(side: ValueSide) -> bool:
-	return side == ValueSide.CLIENT and _world != null and (_world.flags & _GameProtocol.WorldFlag.CLIENT_PATHS) != 0
-
-
-## [P] Reads any value of your own Minecraft by its path, with the names Minecraft's code gives it (Mojang's names). Call
-## it with [code]await[/code]: it gives the value a tick or more later.
+## server whose [code]clientPaths[/code] is [code]READ_WRITE[/code].
 ## [br][br]
-## A path starts at [code]minecraft[/code], [code]level[/code], [code]player[/code], [code]entity("<uuid>")[/code] for an
-## entity your Minecraft knows, or [code]static("<class name>")[/code] for a class's static fields and methods. Each step
+## On [constant ValueSide.SERVER] your game may read and change values in singleplayer and on a LAN world you host. On a
+## server, it needs the server's [code]gameWrites[/code] on and your permission level at least its
+## [code]serverPathLevel[/code], 4 by default, and then each step must be a member the server's owner put on its
+## [code]serverPaths[/code] list, which starts empty. False outside Minecraft.
+static func can_use_values(side: ValueSide) -> bool:
+	if _world == null:
+		return false
+	var flag := _GameProtocol.WorldFlag.CLIENT_PATHS if side == ValueSide.CLIENT else _GameProtocol.WorldFlag.SERVER_PATHS
+	return (_world.flags & flag) != 0
+
+
+## [P] Reads any value of your own Minecraft or of the server by its path, with the names Minecraft's code gives it
+## (Mojang's names). Call it with [code]await[/code]: it gives the value a tick or more later.
+## [br][br]
+## A path starts at [code]level[/code], [code]player[/code], [code]entity("<uuid>")[/code] for an entity your Minecraft
+## knows, or [code]static("<class name>")[/code] for a class's static fields and methods. On
+## [constant ValueSide.CLIENT] it may also start at [code]minecraft[/code], and on [constant ValueSide.SERVER] at
+## [code]server[/code], where [code]level[/code] and [code]player[/code] are the server's own objects. Each step
 ## after it is [code].field[/code], [code].method(arguments)[/code], or [code][index][/code] into a list, an array or a
 ## map. An argument is a number, [code]true[/code], [code]false[/code], [code]null[/code], a text in double quotes, or
 ## another path. A whole number goes to a parameter that takes any object as an int, as Minecraft's whole-number options
@@ -208,10 +218,12 @@ static func can_use_values(side: ValueSide) -> bool:
 ## The value comes as a number, a bool, a [String], null, an [Array] or a [Dictionary]. An enum's constant comes as its
 ## name, and any other object as a [Dictionary] of its [code]"class"[/code] and its [code]"text"[/code]. It gives null when
 ## Minecraft did not read it, which also fires [member write_failed] with why, and outside Minecraft. Your games may run
-## 40 paths at once and 20 a second after that.
+## 40 paths at once on each side and 20 a second after that.
 ## [codeblock]
 ## var health: Variant = await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "player.getHealth()")
 ## await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "minecraft.options.fov().set(90)")
+## var keep := "level.getGameRules().getRule(static(\"net.minecraft.world.level.GameRules\").RULE_KEEPINVENTORY)"
+## await Minecraft.get_value(Minecraft.ValueSide.SERVER, keep + ".set(true, server)")
 ## [/codeblock]
 static func get_value(side: ValueSide, path: String) -> Variant:
 	if _world == null:

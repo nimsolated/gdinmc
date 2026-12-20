@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.client;
 
+import io.github.nimsolated.gdinmc.OtherMods;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.game.ValueTree;
 import io.github.nimsolated.gdinmc.reading.ReadRules;
@@ -9,15 +10,11 @@ import io.github.nimsolated.gdinmc.writing.PathRules;
 import io.github.nimsolated.gdinmc.writing.WriteRules;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
-import net.neoforged.fml.ModList;
-import net.neoforged.neoforgespi.language.IModFileInfo;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -28,7 +25,7 @@ import org.jetbrains.annotations.Nullable;
  */
 final class ClientPaths {
 
-    private static final PathRules RULES = new PathRules(ClientPaths::isModClass, List.of(MinecraftServer.class));
+    private static final PathRules RULES = new PathRules(OtherMods::owns, List.of(MinecraftServer.class));
     private static final ObjectPaths PATHS = new ObjectPaths(RULES);
     private static final ReadRules.Bucket PATH_LIMIT = new ReadRules.Bucket(WriteRules.TICKS_PER_PATH, WriteRules.PATH_BURST);
     private static final ObjectPaths.Roots ROOTS = new ObjectPaths.Roots() {
@@ -58,8 +55,6 @@ final class ClientPaths {
     };
     /** The value trees' buffer, which grows to the largest and stays. */
     private static ByteBuffer values = ByteBuffer.allocate(256);
-    /** The module names of every mod but GDinMC, once the first path asked. */
-    private static @Nullable Set<String> modModules;
 
     private ClientPaths() {
     }
@@ -103,19 +98,5 @@ final class ClientPaths {
     /** At the end of a Play. */
     static void clear() {
         PATHS.clear();
-    }
-
-    /** Whether {@code type} is another mod's own, by its module. */
-    private static boolean isModClass(Class<?> type) {
-        if (modModules == null) {
-            Set<String> names = new HashSet<>();
-            for (IModFileInfo file : ModList.get().getModFiles()) {
-                names.add(file.moduleName());
-            }
-            names.remove(ClientPaths.class.getModule().getName());
-            modModules = names;
-        }
-        String module = type.getModule().getName();
-        return module != null && modModules.contains(module);
     }
 }

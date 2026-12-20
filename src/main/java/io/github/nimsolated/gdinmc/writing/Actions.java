@@ -273,6 +273,17 @@ public final class Actions {
     }
 
     /**
+     * Appends a result to {@code into} as {@link #appendResult} does, whose detail is {@code detail}'s bytes from its position to its
+     * limit, uncut, such as an object path's value tree.
+     */
+    public static ByteBuffer appendResult(ByteBuffer into, int request, int code, ByteBuffer detail) {
+        int bytes = detail.remaining();
+        into = room(into, RESULT_HEADER_BYTES + bytes);
+        into.putInt(request).put((byte) code).putInt(bytes).put(detail);
+        return counted(into);
+    }
+
+    /**
      * Appends a command's ok result to {@code into} as {@link #appendResult} does: whether it succeeded, its result, then its output, cut
      * to {@link #MAX_DETAIL_BYTES} and to {@code maxDetailBytes} less the two numbers.
      */

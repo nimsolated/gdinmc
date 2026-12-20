@@ -427,12 +427,13 @@ world runs commands at level 4, also with cheats off. `Minecraft.can_run_command
 commands now. A player's games may run 20 commands at once and then 10 a second, and the server refuses the rest as `&"rate"`. A
 dedicated server logs each command a game runs and tells its operators what the command did, as for a command a player types.
 
-### Any value of your own Minecraft
+### Any value of Minecraft
 
-`Minecraft.get_value(side, path)` reads any value of your own Minecraft by its path in Minecraft's code, with Mojang's names, for
-what the typed functions do not reach. `side` is `Minecraft.ValueSide.CLIENT`, your own Minecraft, which runs your game. A path
-starts at `minecraft`, `level`, `player`, `entity("<uuid>")` for an entity your Minecraft knows, or `static("<class name>")` for a
-class's static fields and methods. Each step after it is `.field`, `.method(arguments)`, or `[index]` into a list, an array or a
+`Minecraft.get_value(side, path)` reads any value of Minecraft by its path in Minecraft's code, with Mojang's names, for what the
+typed functions do not reach. `side` is `Minecraft.ValueSide.CLIENT`, your own Minecraft, which runs your game, or
+`Minecraft.ValueSide.SERVER`, the server's. A path starts at `level`, `player`, `entity("<uuid>")` for an entity your Minecraft
+knows, or `static("<class name>")` for a class's static fields and methods. On the client it may also start at `minecraft`, and on
+the server at `server`, where `level` and `player` are the server's own objects. Each step after it is `.field`, `.method(arguments)`, or `[index]` into a list, an array or a
 map. An argument is a number, `true`, `false`, `null`, a text in double quotes, or another path. The value comes as a number, a
 bool, a String, null, an Array or a Dictionary. An enum's constant comes as its name, and any other object as a Dictionary of its
 `"class"` and its `"text"`. It gives null when Minecraft did not read the value, which also fires `write_failed`, and outside
@@ -445,6 +446,8 @@ gives true once it is set. A text sets an enum's constant by its name. A final f
 var health: Variant = await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "player.getHealth()")
 await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "minecraft.options.fov().set(90)")
 await Minecraft.set_value(Minecraft.ValueSide.CLIENT, "minecraft.options.hideGui", true)
+var keep := "level.getGameRules().getRule(static(\"net.minecraft.world.level.GameRules\").RULE_KEEPINVENTORY)"
+await Minecraft.get_value(Minecraft.ValueSide.SERVER, keep + ".set(true, server)")
 ```
 
 Each step must be a member of Minecraft's, NeoForge's or another mod's own code, never Java's or GDinMC's, so no path reaches your
@@ -452,15 +455,23 @@ PC, your account's session or GDinMC itself. Such a path gets `&"permission"`. T
 games may do with the player's own client. With `READ`, the default, a game reads fields and calls methods that take nothing and
 give a value. Calling any other method, and `set_value`, need `READ_WRITE`, singleplayer or a LAN world you host. On a server
 without GDinMC, games may read. `Minecraft.can_use_values(side)` says whether your game may read values now. Your games may use 40
-paths at once and then 20 a second, and the rest get `&"rate"`. Turning off Let my games change Minecraft stops paths too.
-`Minecraft.ValueSide.SERVER` reaches nothing yet, and its paths get `&"invalid"`.
+paths at once on each side and then 20 a second, and the rest get `&"rate"`. Turning off Let my games change Minecraft stops paths
+too.
+
+On the server, your game may read and change values in singleplayer and on a LAN world you host. On a server, it needs the
+server's `gameWrites` on and your permission level at least its `serverPathLevel`, 4 by default. Then each step must be a member
+on the server's `serverPaths` list, which starts empty: the binary name of the class that declares the member, `#` and its name.
+The path above needs `net.minecraft.world.level.Level#getGameRules`, `net.minecraft.world.level.GameRules#getRule`,
+`net.minecraft.world.level.GameRules#RULE_KEEPINVENTORY` and `net.minecraft.world.level.GameRules$BooleanValue#set`. A method runs
+on the server thread with the server's rights, so a path that blocks or breaks the world is the risk of whoever runs it and of
+the owner who listed it. A step that is not on the list gets `&"permission"`, and its detail names the member to list.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
 handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, `set_time`, `set_weather`,
 `set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `run_command`, `can_run_commands`, `get_value`,
 `set_value`, `can_use_values`, `ValueSide`, `write_failed` and its reasons, the limits of changes, commands and paths, the server
-configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`
-and `clientPaths` and its values, and the client config `allowGameWrites`.
+configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`,
+`serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, and the client config `allowGameWrites`.
 
 ## Watching
 
@@ -518,6 +529,8 @@ singleplayer the same keys are in GDinMC's config screen under Mods.
 | `writeOtherPlayers` | false | true or false | Whether a player's game may change other players: move them, name them, set them on fire and more. The host of a singleplayer or LAN world may always |
 | `commandPermissionLevel` | 2 | 0 to 4 | The permission level a player needs before their game may run commands, which run at the player's own level. The host of a singleplayer or LAN world needs none and runs them at level 4 |
 | `clientPaths` | `READ` | `NONE`, `READ` or `READ_WRITE` | What a player's games may do with values of the player's own client through paths: nothing, read them, or also change them and call any method. The host of a singleplayer or LAN world may always change them |
+| `serverPathLevel` | 4 | 0 to 4 | The permission level a player needs before their game may use values on the server through paths, and then only the members on `serverPaths`. The host of a singleplayer or LAN world needs none and no list |
+| `serverPaths` | empty | `class#member` entries | The only fields and methods a player's game may use in a server path, each by the binary name of the class that declares it. A method runs on the server thread with the server's rights |
 
 Your client makes each picture at the server's numbers, and the server drops a tile over a twelfth of `maxPictureKilobytes`. A
 change to `maxPictureWidth`, `maxPictureHeight` or `maxPictureKilobytes` reaches each Owner's client at once, and the client makes
@@ -585,7 +598,9 @@ game 0's gold block, and a command Minecraft cannot parse must fail with text. T
 game once all three did, and the client must see the emerald block. Through paths, each game then reads the player's health, sets
 the field of view to 42 with `minecraft.options.fov().set(42)` and reads it back, and turns advanced tooltips on with
 `set_value`. The sample's `Valued` marker rises in each game once all of it held, and the client's options must hold both values.
-The run puts the field of view and the tooltips back, sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
+Each game then turns the server's keepInventory on through a server path and reads it back, its `ServerValue` marker rises, and
+the integrated server must keep inventories. The run puts the field of view, the tooltips and keepInventory back, sets noon again
+and takes `write_block.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -640,8 +655,9 @@ fourth says that a body of two changes, day 1 at midnight and thunder for 600 ti
 the server's own code that makes them with two ok results, and that the overworld then holds that time and that weather. It
 also sets a block and the health, absorption, effects, armour, saved data and other values of a pig and a fake player, refuses
 the fake player's saved data, and checks that each change landed. Last, it runs `time set 1000` as a host's game does, which must
-succeed with the result 1000 and set the time, and a command Minecraft cannot parse, which must fail with text. CI runs it in the
-`server` job.
+succeed with the result 1000 and set the time, and a command Minecraft cannot parse, which must fail with text. Then the fake
+player, who is not the host, runs the keepInventory path: with the empty `serverPaths` list it must be refused as `permission`,
+and with its members listed it must turn keepInventory on and read it back. CI runs it in the `server` job.
 
 ## Run
 

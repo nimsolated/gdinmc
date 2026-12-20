@@ -131,7 +131,20 @@ public final class WriteRelay {
             int budget = WritePayloads.MAX_RESULTS_BYTES - results.position() - (count - i) * Actions.RESULT_HEADER_BYTES;
             int code;
             String detail = "";
-            if (op == Actions.COMMAND) {
+            if (op == Actions.PATH_GET || op == Actions.PATH_SET) {
+                // A client path never reaches the server: the client runs it, or refuses it before it is sent.
+                code = Actions.fits(op, bytes) && slice.get(0) == Actions.SERVER_SIDE
+                        ? RULES.serverPath(uuid, level, host, server.getTickCount(), settings) : Actions.INVALID;
+                if (code == Actions.OK && budget <= 0) {
+                    // Earlier details filled the body, so nothing could bring the value back: it does not run.
+                    code = Actions.RATE;
+                } else if (code == Actions.OK) {
+                    ServerPaths.Answer answer = ServerPaths.run(player, host, op, text(slice, 1), ServerConfig.SERVER_PATHS.get(), budget);
+                    results = Actions.appendResult(results, Actions.request(body, at), answer.code(), answer.detail());
+                    at = Actions.next(body, at);
+                    continue;
+                }
+            } else if (op == Actions.COMMAND) {
                 code = Actions.fits(op, bytes) ? RULES.command(uuid, level, host, server.getTickCount(), settings) : Actions.INVALID;
                 if (code == Actions.OK && budget < Actions.COMMAND_RESULT_BYTES) {
                     // Earlier details filled the body, so nothing could say what the command did: it does not run.
@@ -625,8 +638,12 @@ public final class WriteRelay {
     /** The entity with network id {@code id} in {@code player}'s level, if it is the player or the server pairs the player with it. */
     private static @Nullable Entity paired(ServerPlayer player, int id) {
         Entity entity = player.serverLevel().getEntity(id);
-        return entity != null && (entity == player || player.serverLevel().getChunkSource().chunkMap.getPlayersWatching(entity).contains(player))
-                ? entity : null;
+        return entity != null && pairs(player, entity) ? entity : null;
+    }
+
+    /** Whether {@code entity}, in {@code player}'s level, is the player or one the server pairs the player with. */
+    static boolean pairs(ServerPlayer player, Entity entity) {
+        return entity == player || player.serverLevel().getChunkSource().chunkMap.getPlayersWatching(entity).contains(player);
     }
 
     /** Moves and turns {@code entity} in its level as {@code /tp} does. */
@@ -726,6 +743,7 @@ public final class WriteRelay {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         RULES.clear();
+        ServerPaths.clear();
     }
 
     private static int flags(ServerPlayer player, WriteRules.Settings settings) {
@@ -736,6 +754,7 @@ public final class WriteRelay {
 
     private static WriteRules.Settings settings() {
         return new WriteRules.Settings(ServerConfig.GAME_WRITES.get(), ServerConfig.WRITE_PERMISSION_LEVEL.get(),
-                ServerConfig.WRITE_OTHER_PLAYERS.get(), ServerConfig.COMMAND_PERMISSION_LEVEL.get(), ServerConfig.CLIENT_PATHS.get());
+                ServerConfig.WRITE_OTHER_PLAYERS.get(), ServerConfig.COMMAND_PERMISSION_LEVEL.get(), ServerConfig.CLIENT_PATHS.get(),
+                ServerConfig.SERVER_PATH_LEVEL.get());
     }
 }

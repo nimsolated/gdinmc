@@ -115,6 +115,8 @@ enum WorldFlag {
 	WRITES = 4,
 	## [P] The server lets the game run commands.
 	COMMANDS = 8,
+	## [P] The server lets the game use object paths on the server, each step a member on the server's list.
+	SERVER_PATHS = 16,
 	## [P] The game may read values of its own Minecraft through object paths.
 	CLIENT_PATHS = 32,
 	## [P] The game may also change values of its own Minecraft through object paths.
