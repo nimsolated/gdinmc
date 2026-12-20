@@ -1,5 +1,6 @@
 package io.github.nimsolated.gdinmc.server;
 
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
@@ -15,22 +16,42 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.advancements.critereon.NbtPredicate;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.commands.arguments.item.ItemInput;
+import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -138,8 +159,23 @@ public final class WriteRelay {
         if (entity == null) {
             return Actions.NOT_FOUND;
         }
-        if (entity instanceof ServerPlayer && entity != player && !mayChangeOtherPlayers) {
+        if (!mayInvolve(player, entity, mayChangeOtherPlayers)) {
             return Actions.OTHER_PLAYER;
+        }
+        return applyTo(player, entity, mayChangeOtherPlayers, op, payload);
+    }
+
+    /**
+     * Applies entity op {@code op} to {@code entity}, which the rules let {@code player} change. Open to {@link ServerStartCheck},
+     * whose fake player the server pairs with no entity.
+     */
+    static int applyTo(ServerPlayer player, Entity entity, boolean mayChangeOtherPlayers, int op, ByteBuffer payload) {
+        if (op >= Actions.HEALTH && op <= Actions.ARROWS) {
+            return entity instanceof LivingEntity living ? applyToLiving(player, living, mayChangeOtherPlayers, op, payload)
+                    : Actions.INVALID;
+        }
+        if (op >= Actions.GAME_MODE && op <= Actions.INVENTORY_SLOT) {
+            return entity instanceof ServerPlayer target ? applyToPlayer(target, op, payload) : Actions.INVALID;
         }
         return switch (op) {
             case Actions.TELEPORT -> teleport(entity, payload.getDouble(4), payload.getDouble(12), payload.getDouble(20), entity.getYRot(),
@@ -203,7 +239,7 @@ public final class WriteRelay {
                 if (vehicle == entity) {
                     yield Actions.INVALID;
                 }
-                if (vehicle instanceof ServerPlayer && vehicle != player && !mayChangeOtherPlayers) {
+                if (!mayInvolve(player, vehicle, mayChangeOtherPlayers)) {
                     yield Actions.OTHER_PLAYER;
                 }
                 // Forced, as /ride does, so a pig needs no saddle. It still refuses itself, its own passengers and a vehicle in another level.
@@ -224,15 +260,277 @@ public final class WriteRelay {
                 if (holder == entity) {
                     yield Actions.INVALID;
                 }
-                if (holder instanceof ServerPlayer && holder != player && !mayChangeOtherPlayers) {
+                if (!mayInvolve(player, holder, mayChangeOtherPlayers)) {
                     yield Actions.OTHER_PLAYER;
                 }
                 leashable.setLeashedTo(holder, true);
                 yield Actions.OK;
             }
+            case Actions.MERGE_DATA -> {
+                if (entity instanceof Player) {
+                    yield Actions.INVALID;
+                }
+                CompoundTag tag;
+                try {
+                    tag = TagParser.parseTag(nested(text(payload, 4)));
+                } catch (CommandSyntaxException e) {
+                    throw new IllegalArgumentException(e.getMessage());
+                }
+                // As /data merge entity: into the tag the entity saves, then loaded back, keeping its UUID.
+                CompoundTag merged = NbtPredicate.getEntityTagToCompare(entity).merge(tag);
+                UUID uuid = entity.getUUID();
+                entity.load(merged);
+                entity.setUUID(uuid);
+                yield Actions.OK;
+            }
+            case Actions.ITEM -> {
+                if (!(entity instanceof ItemEntity item)) {
+                    yield Actions.INVALID;
+                }
+                ItemStack stack = stack(player, text(payload, 8), payload.getInt(4));
+                if (stack.isEmpty()) {
+                    yield Actions.INVALID;
+                }
+                item.setItem(stack);
+                yield Actions.OK;
+            }
             default -> Actions.INVALID;
         };
     }
+
+    private static int applyToLiving(ServerPlayer player, LivingEntity living, boolean mayChangeOtherPlayers, int op, ByteBuffer payload) {
+        return switch (op) {
+            case Actions.HEALTH -> {
+                float health = payload.getFloat(4);
+                if (!(health >= 0 && health < Float.POSITIVE_INFINITY)) {
+                    yield Actions.INVALID;
+                }
+                // Health would bring back an entity that died and dropped its loot, still in the level for its death animation.
+                if (living.isDeadOrDying()) {
+                    throw new IllegalArgumentException("the entity is dying");
+                }
+                // 0 kills, so the entity dies and drops as when it is killed, rather than lying at 0 health.
+                if (health == 0) {
+                    living.kill();
+                } else {
+                    living.setHealth(health);
+                }
+                yield Actions.OK;
+            }
+            case Actions.ABSORPTION -> {
+                float absorption = payload.getFloat(4);
+                if (!(absorption >= 0 && absorption < Float.POSITIVE_INFINITY)) {
+                    yield Actions.INVALID;
+                }
+                // Minecraft caps it at an attribute that is 0 without an effect, so a quiet cap would leave a game wondering.
+                if (absorption > living.getMaxAbsorption()) {
+                    throw new IllegalArgumentException("over the entity's minecraft:generic.max_absorption of " + living.getMaxAbsorption());
+                }
+                living.setAbsorptionAmount(absorption);
+                yield Actions.OK;
+            }
+            case Actions.DAMAGE -> {
+                float amount = payload.getFloat(4);
+                if (!(amount > 0 && amount < Float.POSITIVE_INFINITY)) {
+                    yield Actions.INVALID;
+                }
+                // False where Minecraft ignores the damage, such as on a creative player or an invulnerable mob.
+                yield living.hurt(living.damageSources().generic(), amount) ? Actions.OK : Actions.INVALID;
+            }
+            case Actions.ATTRIBUTE_BASE -> {
+                double value = payload.getDouble(4);
+                AttributeInstance attribute = living.getAttribute(registered(BuiltInRegistries.ATTRIBUTE, text(payload, 12), "attribute"));
+                if (attribute == null || !Double.isFinite(value)) {
+                    yield Actions.INVALID;
+                }
+                attribute.setBaseValue(value);
+                yield Actions.OK;
+            }
+            case Actions.ADD_EFFECT -> {
+                int ticks = payload.getInt(4);
+                Holder<MobEffect> effect = registered(BuiltInRegistries.MOB_EFFECT, text(payload, 9), "effect");
+                if (ticks < MobEffectInstance.INFINITE_DURATION || ticks == 0) {
+                    yield Actions.INVALID;
+                }
+                // False, as /effect fails, where the entity cannot take it or already has it stronger.
+                yield living.addEffect(new MobEffectInstance(effect, ticks, Byte.toUnsignedInt(payload.get(8)))) ? Actions.OK
+                        : Actions.INVALID;
+            }
+            case Actions.REMOVE_EFFECT -> {
+                living.removeEffect(registered(BuiltInRegistries.MOB_EFFECT, text(payload, 4), "effect"));
+                yield Actions.OK;
+            }
+            case Actions.TARGET -> {
+                if (!(living instanceof Mob mob)) {
+                    yield Actions.INVALID;
+                }
+                if (payload.getInt(4) == -1) {
+                    mob.setTarget(null);
+                    yield Actions.OK;
+                }
+                Entity target = paired(player, payload.getInt(4));
+                if (target == null) {
+                    yield Actions.NOT_FOUND;
+                }
+                if (!mayInvolve(player, target, mayChangeOtherPlayers)) {
+                    yield Actions.OTHER_PLAYER;
+                }
+                if (target == mob || !(target instanceof LivingEntity livingTarget)) {
+                    yield Actions.INVALID;
+                }
+                mob.setTarget(livingTarget);
+                yield Actions.OK;
+            }
+            case Actions.EQUIPMENT -> {
+                int slot = Byte.toUnsignedInt(payload.get(4));
+                if (slot >= SLOTS.length) {
+                    yield Actions.INVALID;
+                }
+                living.setItemSlot(SLOTS[slot], stack(player, text(payload, 9), payload.getInt(5)));
+                yield Actions.OK;
+            }
+            case Actions.BABY -> {
+                boolean baby = payload.get(4) != 0;
+                if (!(living instanceof Mob mob)) {
+                    yield Actions.INVALID;
+                }
+                // Most mobs have no baby, and Mob.setBaby then does nothing.
+                mob.setBaby(baby);
+                yield mob.isBaby() == baby ? Actions.OK : Actions.INVALID;
+            }
+            case Actions.ARROWS -> {
+                int arrows = payload.getInt(4);
+                if (arrows < 0) {
+                    yield Actions.INVALID;
+                }
+                living.setArrowCount(arrows);
+                yield Actions.OK;
+            }
+            default -> Actions.INVALID;
+        };
+    }
+
+    private static int applyToPlayer(ServerPlayer target, int op, ByteBuffer payload) {
+        return switch (op) {
+            case Actions.GAME_MODE -> {
+                int id = Byte.toUnsignedInt(payload.get(4));
+                if (id > GameType.SPECTATOR.getId()) {
+                    yield Actions.INVALID;
+                }
+                target.setGameMode(GameType.byId(id));
+                yield Actions.OK;
+            }
+            case Actions.FOOD -> {
+                float value = payload.getFloat(5);
+                if (!(value >= 0 && value <= MAX_FOOD)) {
+                    yield Actions.INVALID;
+                }
+                switch (payload.get(4)) {
+                    case Actions.HUNGER -> {
+                        if (value != Math.floor(value)) {
+                            yield Actions.INVALID;
+                        }
+                        target.getFoodData().setFoodLevel((int) value);
+                    }
+                    case Actions.SATURATION -> target.getFoodData().setSaturation(value);
+                    default -> {
+                        yield Actions.INVALID;
+                    }
+                }
+                yield Actions.OK;
+            }
+            case Actions.XP -> {
+                float value = payload.getFloat(5);
+                switch (payload.get(4)) {
+                    case Actions.XP_LEVEL -> {
+                        if (!(value >= 0 && value <= MAX_XP_LEVEL && value == Math.floor(value))) {
+                            yield Actions.INVALID;
+                        }
+                        target.setExperienceLevels((int) value);
+                    }
+                    case Actions.XP_PROGRESS -> {
+                        if (!(value >= 0 && value < 1)) {
+                            yield Actions.INVALID;
+                        }
+                        // As /xp set points, which keeps the level and sends the bar.
+                        target.setExperiencePoints(Math.round(value * target.getXpNeededForNextLevel()));
+                    }
+                    default -> {
+                        yield Actions.INVALID;
+                    }
+                }
+                yield Actions.OK;
+            }
+            case Actions.SELECTED_SLOT -> {
+                int slot = Byte.toUnsignedInt(payload.get(4));
+                if (!Inventory.isHotbarSlot(slot)) {
+                    yield Actions.INVALID;
+                }
+                target.getInventory().selected = slot;
+                target.connection.send(new ClientboundSetCarriedItemPacket(slot));
+                yield Actions.OK;
+            }
+            case Actions.INVENTORY_SLOT -> {
+                int slot = Byte.toUnsignedInt(payload.get(4));
+                if (slot >= target.getInventory().getContainerSize()) {
+                    yield Actions.INVALID;
+                }
+                target.getInventory().setItem(slot, stack(target, text(payload, 9), payload.getInt(5)));
+                yield Actions.OK;
+            }
+            default -> Actions.INVALID;
+        };
+    }
+
+    /** Whether a write of {@code player}'s may involve {@code other}: another player only where the rules let it change other players. */
+    private static boolean mayInvolve(ServerPlayer player, Entity other, boolean mayChangeOtherPlayers) {
+        return !(other instanceof ServerPlayer) || other == player || mayChangeOtherPlayers;
+    }
+
+    /** The UTF-8 text from {@code from} to the payload's end. */
+    private static String text(ByteBuffer payload, int from) {
+        return StandardCharsets.UTF_8.decode(payload.slice(from, payload.limit() - from)).toString();
+    }
+
+    /** {@code text}, which a parser that recurses on brackets may take. A deeper one throws, as a text that does not parse does. */
+    private static String nested(String text) {
+        if (!Actions.nestingWithin(text, Actions.MAX_NESTING)) {
+            throw new IllegalArgumentException("nested more than " + Actions.MAX_NESTING + " levels deep");
+        }
+        return text;
+    }
+
+    /** The registry entry with id {@code id}. An unknown one throws, naming the {@code kind}. */
+    private static <T> Holder<T> registered(Registry<T> registry, String id, String kind) {
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        return (location == null ? Optional.<Holder.Reference<T>>empty() : registry.getHolder(location))
+                .orElseThrow(() -> new IllegalArgumentException("no " + kind + " " + id));
+    }
+
+    /** {@code count} of the item in {@code text}, as {@code /give} takes it. A count of 0 gives the empty stack, and a count past the item's stack throws. */
+    private static ItemStack stack(ServerPlayer player, String text, int count) {
+        if (count < 0) {
+            throw new IllegalArgumentException("count " + count);
+        }
+        try {
+            StringReader reader = new StringReader(nested(text));
+            ItemParser.ItemResult item = new ItemParser(player.server.registryAccess()).parse(reader);
+            if (reader.canRead()) {
+                throw new IllegalArgumentException("text after the item: " + reader.getRemaining());
+            }
+            // The flag checks the count: an oversized stack would fail Minecraft's codec, 1 to 99, when the world saves.
+            return new ItemInput(item.item(), item.components()).createItemStack(count, true);
+        } catch (CommandSyntaxException e) {
+            throw new IllegalArgumentException(e.getMessage());
+        }
+    }
+
+    /** EQUIPMENT's slots by their number in {@link Actions}. */
+    private static final EquipmentSlot[] SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.FEET, EquipmentSlot.LEGS,
+            EquipmentSlot.CHEST, EquipmentSlot.HEAD, EquipmentSlot.BODY};
+    private static final float MAX_FOOD = 20;
+    /** The highest level whose total XP points, as Minecraft adds them up for the player, still fit in an int. */
+    private static final float MAX_XP_LEVEL = 21_863;
 
     /** The most a write may set an entity's velocity to along each axis, in blocks a tick. */
     private static final double MAX_VELOCITY = 10;

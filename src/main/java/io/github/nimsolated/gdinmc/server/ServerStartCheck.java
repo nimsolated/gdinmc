@@ -22,6 +22,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -37,8 +38,12 @@ import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -208,7 +213,8 @@ public final class ServerStartCheck {
         try {
             List<Integer> codes = List.of(WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn, "minecraft:gold_block")),
                     WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn.offset(1 << 20, 0, 0), "minecraft:gold_block")),
-                    WriteRelay.apply(player, false, Actions.FLAG, glow(pig.getId())), WriteRelay.apply(player, false, Actions.FLAG, glow(-5)));
+                    WriteRelay.apply(player, false, Actions.FLAG, action(pig.getId(), (byte) Actions.GLOWING, (byte) 1)),
+                    WriteRelay.apply(player, false, Actions.FLAG, action(-5, (byte) Actions.GLOWING, (byte) 1)));
             boolean gold = level.getBlockState(spawn).is(Blocks.GOLD_BLOCK);
             if (!codes.equals(List.of(Actions.OK, Actions.NOT_FOUND, Actions.NOT_FOUND, Actions.NOT_FOUND)) || !gold || pig.hasGlowingTag()) {
                 return "codes %s, gold at the spawn %b, the pig glowing %b".formatted(codes, gold, pig.hasGlowingTag());
@@ -217,7 +223,7 @@ public final class ServerStartCheck {
                 WriteRelay.apply(player, false, Actions.SET_BLOCK, block(spawn, "minecraft:no_such_block"));
                 return "an unknown block parsed";
             } catch (IllegalArgumentException expected) {
-                return null;
+                return livingAndPlayers(level, player);
             }
         } finally {
             pig.discard();
@@ -231,8 +237,70 @@ public final class ServerStartCheck {
                 .put(bytes).flip();
     }
 
-    private static ByteBuffer glow(int id) {
-        return ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN).putInt(id).put((byte) Actions.GLOWING).put((byte) 1).flip();
+    /**
+     * Applies living and player changes straight to a pig and to {@code player}, past the pairing, and checks what they changed. The
+     * player's own merge must be refused. Gives what went wrong, or null.
+     */
+    private static String livingAndPlayers(ServerLevel level, ServerPlayer player) {
+        Pig pig = EntityType.PIG.create(level);
+        if (pig == null) {
+            return "no pig";
+        }
+        int id = pig.getId();
+        int self = player.getId();
+        List<Integer> codes = List.of(
+                WriteRelay.applyTo(player, pig, false, Actions.ATTRIBUTE_BASE, action(id, 30.0, "minecraft:generic.max_health")),
+                WriteRelay.applyTo(player, pig, false, Actions.HEALTH, action(id, 25f)),
+                WriteRelay.applyTo(player, pig, false, Actions.DAMAGE, action(id, 5f)),
+                WriteRelay.applyTo(player, pig, false, Actions.ATTRIBUTE_BASE, action(id, 4.0, "minecraft:generic.max_absorption")),
+                WriteRelay.applyTo(player, pig, false, Actions.ABSORPTION, action(id, 4f)),
+                WriteRelay.applyTo(player, pig, false, Actions.ADD_EFFECT, action(id, 600, (byte) 2, "minecraft:slowness")),
+                WriteRelay.applyTo(player, pig, false, Actions.EQUIPMENT, action(id, (byte) Actions.HEAD, 1, "minecraft:diamond_helmet")),
+                WriteRelay.applyTo(player, pig, false, Actions.BABY, action(id, (byte) 1)),
+                WriteRelay.applyTo(player, pig, false, Actions.ARROWS, action(id, 2)),
+                WriteRelay.applyTo(player, pig, false, Actions.MERGE_DATA, action(id, "{NoAI:1b}")),
+                WriteRelay.applyTo(player, player, false, Actions.MERGE_DATA, action(self, "{NoAI:1b}")),
+                WriteRelay.applyTo(player, player, false, Actions.GAME_MODE, action(self, (byte) 1)),
+                WriteRelay.applyTo(player, player, false, Actions.FOOD, action(self, (byte) Actions.HUNGER, 7f)),
+                WriteRelay.applyTo(player, player, false, Actions.XP, action(self, (byte) Actions.XP_LEVEL, 5f)),
+                WriteRelay.applyTo(player, player, false, Actions.SELECTED_SLOT, action(self, (byte) 3)),
+                WriteRelay.applyTo(player, player, false, Actions.INVENTORY_SLOT, action(self, (byte) 8, 5, "minecraft:golden_apple")));
+        try {
+            WriteRelay.applyTo(player, player, false, Actions.INVENTORY_SLOT, action(self, (byte) 7, 65, "minecraft:golden_apple"));
+            return "65 golden apples made one stack";
+        } catch (IllegalArgumentException expected) {
+            // Refused, as /give refuses a stack past the item's own.
+        }
+        List<Integer> expected = new ArrayList<>(Collections.nCopies(codes.size(), Actions.OK));
+        expected.set(10, Actions.INVALID);
+        MobEffectInstance slowness = pig.getEffect(MobEffects.MOVEMENT_SLOWDOWN);
+        ItemStack apples = player.getInventory().getItem(8);
+        List<Object> state = List.of(pig.getAttributeBaseValue(Attributes.MAX_HEALTH), pig.getHealth(), pig.getAbsorptionAmount(),
+                slowness == null ? "none" : slowness.getAmplifier() + "/" + slowness.getDuration(),
+                pig.getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET), pig.isBaby(), pig.getArrowCount(), pig.isNoAi(),
+                player.gameMode.getGameModeForPlayer(), player.getFoodData().getFoodLevel(), player.experienceLevel,
+                player.getInventory().selected, apples.is(Items.GOLDEN_APPLE) ? apples.getCount() : 0);
+        List<Object> wanted = List.of(30.0, 20f, 4f, "2/600", true, true, 2, true, GameType.CREATIVE, 7, 5, 3, 5);
+        if (!codes.equals(expected) || !state.equals(wanted)) {
+            return "codes %s, state %s".formatted(codes, state);
+        }
+        return null;
+    }
+
+    /** An entity action's payload: {@code id}, then each field little-endian, a String as UTF-8. */
+    private static ByteBuffer action(int id, Object... fields) {
+        ByteBuffer payload = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).putInt(id);
+        for (Object field : fields) {
+            switch (field) {
+                case Byte value -> payload.put(value);
+                case Integer value -> payload.putInt(value);
+                case Float value -> payload.putFloat(value);
+                case Double value -> payload.putDouble(value);
+                case String value -> payload.put(value.getBytes(StandardCharsets.UTF_8));
+                default -> throw new IllegalArgumentException(field.getClass().getName());
+            }
+        }
+        return payload.flip();
     }
 
     /**

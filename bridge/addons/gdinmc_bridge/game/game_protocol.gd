@@ -138,7 +138,61 @@ enum ActionOp {
 	VEHICLE = 16,
 	## Then the s32 network id of the lead's holder, or -1 to drop the lead.
 	LEASH = 17,
+	## Then SNBT text merged into the entity's saved data, as /data merge entity does.
+	MERGE_DATA = 18,
+	## The living entity ops, after the entity's id. HEALTH, ABSORPTION, DAMAGE: then a float.
+	HEALTH = 20,
+	ABSORPTION = 21,
+	DAMAGE = 22,
+	## Then a double of the base value, then the attribute's id.
+	ATTRIBUTE_BASE = 23,
+	## Then an s32 of ticks, -1 for endless, a u8 of the level less 1, then the effect's id.
+	ADD_EFFECT = 24,
+	## Then the effect's id.
+	REMOVE_EFFECT = 25,
+	## Then the s32 network id of the target, or -1 for none.
+	TARGET = 26,
+	## Then a u8 of EquipmentSlot, an s32 count, then the item's text as /give takes it.
+	EQUIPMENT = 27,
+	## Then a u8, 1 for a baby.
+	BABY = 28,
+	## Then an s32 of arrows.
+	ARROWS = 29,
+	## The player ops, after the player's id. GAME_MODE: then a u8 index in GAME_MODES.
+	GAME_MODE = 30,
+	## Then a u8 of PlayerValue's HUNGER or SATURATION, then a float.
+	FOOD = 31,
+	## Then a u8 of PlayerValue's XP_LEVEL or XP_PROGRESS, then a float.
+	XP = 32,
+	## Then a u8 of the hotbar slot.
+	SELECTED_SLOT = 33,
+	## Then a u8 of the inventory slot, an s32 count, then the item's text.
+	INVENTORY_SLOT = 34,
+	## An item entity's: then an s32 count, then the item's text.
+	ITEM = 35,
 }
+
+## EQUIPMENT's slots, in Minecraft's order.
+enum EquipmentSlot {
+	MAINHAND = 0,
+	OFFHAND = 1,
+	FEET = 2,
+	LEGS = 3,
+	CHEST = 4,
+	HEAD = 5,
+	BODY = 6,
+}
+
+## FOOD's and XP's values.
+enum PlayerValue {
+	HUNGER = 0,
+	SATURATION = 1,
+	XP_LEVEL = 0,
+	XP_PROGRESS = 1,
+}
+
+## GAME_MODE's modes by Minecraft's id.
+const GAME_MODES: Array[StringName] = [&"survival", &"creative", &"adventure", &"spectator"]
 
 ## FLAG's switches.
 enum EntitySwitch {
@@ -457,10 +511,76 @@ static func ticks_action(id: int, which: EntityTicks, ticks: int) -> PackedByteA
 	return payload
 
 
-## VEHICLE's or LEASH's payload for entity [param id]: [param other] is the other entity's network id, or -1 for none.
-static func link_action(id: int, other: int) -> PackedByteArray:
+## The payload of an s32 after entity [param id], for VEHICLE, LEASH, TARGET and ARROWS. For an entity, [param value] is
+## its network id, or -1 for none.
+static func int_action(id: int, value: int) -> PackedByteArray:
 	var payload := _entity_payload(id, 4)
-	payload.encode_s32(4, other)
+	payload.encode_s32(4, clampi(value, -0x80000000, 0x7FFFFFFF))
+	return payload
+
+
+## The payload of a float after entity [param id], for HEALTH, ABSORPTION and DAMAGE.
+static func float_action(id: int, value: float) -> PackedByteArray:
+	var payload := _entity_payload(id, 4)
+	payload.encode_float(4, value)
+	return payload
+
+
+## The payload of a u8 after entity [param id], for BABY, GAME_MODE and SELECTED_SLOT. Past a u8 it sends 255, which
+## Minecraft refuses.
+static func byte_action(id: int, value: int) -> PackedByteArray:
+	var payload := _entity_payload(id, 1)
+	payload[4] = value if value >= 0 and value <= 255 else 255
+	return payload
+
+
+## The payload of [param text] after entity [param id], for MERGE_DATA and REMOVE_EFFECT.
+static func text_action(id: int, text: String) -> PackedByteArray:
+	var payload := _entity_payload(id, 0)
+	payload.append_array(text.to_utf8_buffer())
+	return payload
+
+
+## ATTRIBUTE_BASE's payload for entity [param id].
+static func attribute_action(id: int, value: float, attribute: String) -> PackedByteArray:
+	var payload := _entity_payload(id, 8)
+	payload.encode_double(4, value)
+	payload.append_array(attribute.to_utf8_buffer())
+	return payload
+
+
+## ADD_EFFECT's payload for entity [param id]: [param level] is 1 for the effect with no number.
+static func effect_action(id: int, ticks: int, level: int, effect: String) -> PackedByteArray:
+	var payload := _entity_payload(id, 5)
+	payload.encode_s32(4, clampi(ticks, -2, 0x7FFFFFFF))
+	payload[8] = clampi(level - 1, 0, 255)
+	payload.append_array(effect.to_utf8_buffer())
+	return payload
+
+
+## The payload of a u8 of which value, then a float, after player [param id], for FOOD and XP.
+static func player_value_action(id: int, which: PlayerValue, value: float) -> PackedByteArray:
+	var payload := _entity_payload(id, 5)
+	payload[4] = which
+	payload.encode_float(5, value)
+	return payload
+
+
+## EQUIPMENT's or INVENTORY_SLOT's payload for entity [param id]: [param count] of [param item] in [param slot]. Past a
+## u8 the slot is 255, which Minecraft refuses.
+static func slot_item_action(id: int, slot: int, count: int, item: String) -> PackedByteArray:
+	var payload := _entity_payload(id, 5)
+	payload[4] = slot if slot >= 0 and slot <= 255 else 255
+	payload.encode_s32(5, clampi(count, -1, 0x7FFFFFFF))
+	payload.append_array(item.to_utf8_buffer())
+	return payload
+
+
+## ITEM's payload for item entity [param id].
+static func item_action(id: int, count: int, item: String) -> PackedByteArray:
+	var payload := _entity_payload(id, 4)
+	payload.encode_s32(4, clampi(count, -1, 0x7FFFFFFF))
+	payload.append_array(item.to_utf8_buffer())
 	return payload
 
 

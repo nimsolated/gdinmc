@@ -59,6 +59,48 @@ var _selected_slot := 0
 var _inventory: Variant = null
 
 
+## [P] Sets the player's game mode: [code]&"survival"[/code], [code]&"creative"[/code], [code]&"adventure"[/code] or
+## [code]&"spectator"[/code].
+func set_game_mode(mode: StringName) -> bool:
+	return await _act(_GameProtocol.ActionOp.GAME_MODE, _GameProtocol.byte_action(_id, _GameProtocol.GAME_MODES.find(mode)))
+
+
+## [P] Sets the player's hunger, from 0 to 20.
+func set_hunger(to_hunger: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.FOOD,
+			_GameProtocol.player_value_action(_id, _GameProtocol.PlayerValue.HUNGER, to_hunger))
+
+
+## [P] Sets the player's saturation, from 0 to 20.
+func set_saturation(to_saturation: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.FOOD,
+			_GameProtocol.player_value_action(_id, _GameProtocol.PlayerValue.SATURATION, to_saturation))
+
+
+## [P] Sets the player's XP level, keeping how far the bar is.
+func set_xp_level(level: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.XP,
+			_GameProtocol.player_value_action(_id, _GameProtocol.PlayerValue.XP_LEVEL, level))
+
+
+## [P] Sets how far the player's XP bar is towards the next level, from 0 up to but not 1.
+func set_xp_progress(progress: float) -> bool:
+	return await _act(_GameProtocol.ActionOp.XP,
+			_GameProtocol.player_value_action(_id, _GameProtocol.PlayerValue.XP_PROGRESS, progress))
+
+
+## [P] Selects the hotbar slot [param slot], from 0 to 8 counted from the left.
+func set_selected_slot(slot: int) -> bool:
+	return await _act(_GameProtocol.ActionOp.SELECTED_SLOT, _GameProtocol.byte_action(_id, slot))
+
+
+## [P] Puts [param count] of [param item] in the inventory slot [param slot], numbered as [member inventory] numbers
+## them, or 36 to 39 for the armour from the feet up and 40 for the off hand. [param item] is Minecraft's item text, as
+## [method MinecraftLivingEntity.set_held_item] takes it, and a count of 0 empties the slot.
+func set_inventory_slot(slot: int, item: String, count := 1) -> bool:
+	return await _act(_GameProtocol.ActionOp.INVENTORY_SLOT, _GameProtocol.slot_item_action(_id, slot, count, item))
+
+
 func _set_player(entity_name: String, mode: StringName, known: int, food: int, food_saturation: float, level: int,
 		progress: float, slot: int) -> void:
 	_player_name = entity_name

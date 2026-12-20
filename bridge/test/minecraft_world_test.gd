@@ -392,6 +392,27 @@ func test_a_block_and_an_entity_s_changes_go_out_in_minecraft_s_coordinates_for_
 			assert_int(action[1].decode_s32(0)).is_equal(1)
 
 
+func test_names_and_levels_go_out_as_minecraft_s_numbers_and_unknown_names_as_255_for_minecraft_to_refuse() -> void:
+	_take([_entry(1, Group.SPAWN, _spawn(1, Kind.PLAYER, PLAYER))])
+	var player := Minecraft.get_entity(_uuid(1)) as MinecraftPlayer
+	var changes: Array[Callable] = [
+		func() -> void: await player.set_armor_item(&"head", "minecraft:diamond_helmet"),
+		func() -> void: await player.set_armor_item(&"tail", "minecraft:diamond_helmet"),
+		func() -> void: await player.set_game_mode(&"spectator"),
+		func() -> void: await player.set_game_mode(&"hardcore"),
+		func() -> void: await player.add_effect(&"minecraft:night_vision", -1),
+		func() -> void: await player.add_effect(&"minecraft:slowness", 600, 3),
+	]
+	for change in changes:
+		change.call()
+	_world.step()
+	var sent := _sent_actions()
+	# The slot and the mode follow the id, and an effect's level less 1 follows its ticks.
+	var numbers := sent.map(func(action: Array) -> int:
+		return action[1][8] if action[0] == GameProtocol.ActionOp.ADD_EFFECT else action[1][4])
+	assert_array(numbers).is_equal([5, 255, 3, 255, 0, 2])
+
+
 func test_an_absent_entity_s_change_gives_false_in_the_same_frame_and_sends_nothing() -> void:
 	_take([_entry(42, Group.SPAWN, _spawn(1, Kind.LIVING, PIG)), _entry(43, Group.SPAWN, _spawn(2, Kind.LIVING, COW))])
 	var pig := Minecraft.get_entity(_uuid(1))

@@ -379,7 +379,18 @@ Minecraft's, as `/tp` moves it, `set_look_direction(direction)`, `set_velocity(v
 `set_custom_name(name)` or null to take the name away, `set_glowing(on)`, `set_invisible(on)`, `set_burning(ticks)`,
 `set_freezing(ticks)`, `set_air(ticks)`, `set_vehicle(entity)` or null to get off, and `set_leash_holder(entity)` or null to
 drop the lead. They give false at once while the entity is not present. The server changes only an entity it sends your
-Minecraft, and gives `&"not_found"` for others. `set_custom_name` gives false for a player.
+Minecraft, and gives `&"not_found"` for others. `set_custom_name` gives false for a player. `merge_saved_data(snbt)` merges
+Minecraft's saved data text, such as `"{NoAI:1b}"`, into the entity, as `/data merge entity` does, and gives false for a player.
+
+A living entity's handle also has `set_health(health)`, where 0 kills, `set_absorption(absorption)`, `damage(amount)`,
+`set_attribute_base(id, value)`, `add_effect(id, ticks, level = 1)` with -1 ticks for endless, `remove_effect(id)`,
+`set_target(entity)` for a mob, or null to stop, `set_held_item(item, count = 1)`, `set_offhand_item(item, count = 1)`,
+`set_armor_item(slot, item, count = 1)` with `&"head"`, `&"chest"`, `&"legs"`, `&"feet"` or `&"body"`, `set_baby(on)` and
+`set_arrows_stuck(count)`. An item is Minecraft's item text, as `/give` takes it, such as `"minecraft:diamond_sword"`, and a
+count of 0 empties the slot. A player's handle has `set_game_mode(mode)`, `set_hunger(hunger)`, `set_saturation(saturation)`,
+`set_xp_level(level)`, `set_xp_progress(progress)`, `set_selected_slot(slot)` and `set_inventory_slot(slot, item, count = 1)`.
+A dropped item's handle has `set_item(item, count = 1)`. They give false with `&"invalid"` for a value Minecraft does not take,
+such as an unknown effect, health below 0, or a count past the item's stack.
 
 ```gdscript
 func _ready() -> void:
@@ -399,7 +410,7 @@ change Minecraft in Mods, GDinMC, Config.
 
 These names may still change: `get_time_of_day`, `get_day`, `get_rain`, `get_thunder`, `get_dimension`, `get_entity_from`, the
 handles' properties, the keys that `get_block` and `get_light` give, the limits of `get_saved_data`, `set_time`, `set_weather`,
-`set_block`, the handles' setters, `can_write`, `write_failed` and its reasons, the limits of changes, the server configs
+`set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `write_failed` and its reasons, the limits of changes, the server configs
 `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel` and `writeOtherPlayers`, and the client config
 `allowGameWrites`.
 
@@ -515,8 +526,8 @@ Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east
 midnight through the server as it starts in the test world, so the client's time must read 18000 and the sample's `WroteTime`
 marker must rise in both games once each reads midnight back. Each game also sets a gold block at the same point of its own space,
 level with the player's feet, so the two land 16 blocks apart, and its `WroteBlock` marker rises once it reads the block back. Both
-games move the run's pig 3 blocks east and 4 north of the player, make it glow and name it, and the client must see all of it. The
-run sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
+games move the run's pig 3 blocks east and 4 north of the player, make it glow, name it and set its health to 3, put 5 golden
+apples in the player's hotbar slot 8 and give the player night vision, and the client must see all of it. The run sets noon again and takes `write_block.png`. Then `G` brings Focus back, and `F8`
 stops both games and leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
@@ -568,8 +579,9 @@ started, because a server still exits with code 0 when its mod loading fails, fo
 The second says that the pig's effect, its follow range and its target came back as they went. The third says that the pig's
 saved data came back whole through its payload's codec, and that the server sends none once the pig carries 512 KiB more. The
 fourth says that a body of two changes, day 1 at midnight and thunder for 600 ticks, came through both change payloads' codecs and
-the server's own code that makes them with two ok results, and that the overworld then holds that time and that weather. CI runs
-it in the `server` job.
+the server's own code that makes them with two ok results, and that the overworld then holds that time and that weather. It
+also sets a block and the health, absorption, effects, armour, saved data and other values of a pig and a fake player, refuses
+the fake player's saved data, and checks that each change landed. CI runs it in the `server` job.
 
 ## Run
 
