@@ -71,9 +71,10 @@ var _item_end := 0
 
 ## One query's wait for its answer.
 class _Waiter:
+	## What a change's wait ends with: true or false for a CHANGE, and a result or null for a COMMAND or a VALUE.
+	enum Kind { CHANGE, COMMAND, VALUE }
 	signal answered(value: Variant)
-	## Whether it waits for a command, which ends with its result or null, not true or false.
-	var command := false
+	var kind := Kind.CHANGE
 
 
 func _init(game_connection: GameConnection, game_blocks: GameBlocks, entity_bodies: EntityBodies = null) -> void:
@@ -123,10 +124,13 @@ func take(message: Dictionary) -> void:
 				if code != 0:
 					var reason := GameProtocol.FAILURES[code] if code < GameProtocol.FAILURES.size() else &"invalid"
 					Minecraft.write_failed.emit(reason, detail.get_string_from_utf8())
-				if waiter.command:
-					waiter.answered.emit(GameProtocol.command_result(detail) if code == 0 else null)
-				else:
-					waiter.answered.emit(code == 0)
+				match waiter.kind:
+					_Waiter.Kind.COMMAND:
+						waiter.answered.emit(GameProtocol.command_result(detail) if code == 0 else null)
+					_Waiter.Kind.VALUE:
+						waiter.answered.emit(GameProtocol.path_value(detail) if code == 0 else null)
+					_:
+						waiter.answered.emit(code == 0)
 
 
 ## Asks Minecraft about [param point] in the game's space and returns the answer once it comes, a tick later: what
@@ -146,22 +150,29 @@ func ask_saved_data(id: int) -> Variant:
 ## Asks Minecraft for the change [param op] with [param payload] and returns whether it made it, once Minecraft
 ## answers, a tick or more later. False when the link ends first.
 func act(op: GameProtocol.ActionOp, payload: PackedByteArray) -> bool:
-	return await _queue_action(op, payload, false).answered
+	return await _queue_action(op, payload, _Waiter.Kind.CHANGE).answered
 
 
 ## Asks Minecraft to run [param command] as the Owner and returns [code]{success, result, output}[/code] once it ran, a
 ## tick or more later, as Minecraft.run_command gives it. Null when Minecraft did not run it or the link ends first.
 func command(text: String) -> Variant:
-	return await _queue_action(GameProtocol.ActionOp.COMMAND, text.to_utf8_buffer(), true).answered
+	return await _queue_action(GameProtocol.ActionOp.COMMAND, text.to_utf8_buffer(), _Waiter.Kind.COMMAND).answered
 
 
-func _queue_action(op: GameProtocol.ActionOp, payload: PackedByteArray, is_command: bool) -> _Waiter:
+## Asks Minecraft for the value at [param path] on [param side] and returns it once it comes, as Minecraft.get_value
+## gives it. Null when Minecraft refused it or the link ends first.
+func value(side: int, path: String) -> Variant:
+	var payload := GameProtocol.path_action(side, path)
+	return await _queue_action(GameProtocol.ActionOp.PATH_GET, payload, _Waiter.Kind.VALUE).answered
+
+
+func _queue_action(op: GameProtocol.ActionOp, payload: PackedByteArray, kind: _Waiter.Kind) -> _Waiter:
 	if _actions == null:
 		_actions = GameProtocol.begin_actions()
 	GameProtocol.put_action(_actions, _next_request, op, payload)
 	_action_count += 1
 	var waiter := _Waiter.new()
-	waiter.command = is_command
+	waiter.kind = kind
 	_acting[_next_request] = waiter
 	_next_request = (_next_request + 1) & 0xFFFFFFFF
 	if _action_count == GameProtocol.MAX_ACTIONS:
@@ -235,7 +246,7 @@ func end() -> void:
 	for waiter: _Waiter in waiting:
 		waiter.answered.emit(null)
 	for waiter: _Waiter in acting:
-		waiter.answered.emit(null if waiter.command else false)
+		waiter.answered.emit(false if waiter.kind == _Waiter.Kind.CHANGE else null)
 
 
 ## Reads an ENTITIES message in place. The game's decoder checked its lengths.

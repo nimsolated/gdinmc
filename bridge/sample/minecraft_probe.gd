@@ -37,6 +37,8 @@ const APPLES := 5
 ## The command that sets an emerald block 3 blocks west, 1 up and 4 north of the Owner's feet, run as the Owner. In the
 ## test world that is on top of the first game's gold block, opposite the pig.
 const EMERALD_COMMAND := "setblock ~-3 ~1 ~-4 minecraft:emerald_block"
+## The field of view the game sets through a path. The run checks it and puts the run's own back.
+const VALUES_FOV := 42
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
@@ -105,6 +107,9 @@ const SAVED_DATA_RETRY_SECONDS := 2.0
 ## Rises by 1 once the game's commands ran: the time read back as a result, the emerald block set, and a command
 ## Minecraft cannot parse failed with text.
 @onready var _commanded: Node3D = $Commanded
+## Rises by 1 once the game read the Owner's health through a path, set the client's field of view to VALUES_FOV through
+## a method and read it back, and turned the client's advanced tooltips on through a field.
+@onready var _valued: Node3D = $Valued
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -309,6 +314,19 @@ func _run_commands() -> void:
 	if time != null and time[&"success"] and time[&"result"] == MIDNIGHT and emerald != null and bad != null \
 			and not bad[&"success"] and not String(bad[&"output"]).is_empty():
 		_rise(_commanded, 1.0)
+	_use_values()
+
+
+## Reads and changes values of the game's own Minecraft through paths, which the run checks and puts back.
+func _use_values() -> void:
+	var client := Minecraft.ValueSide.CLIENT
+	var health: Variant = await Minecraft.get_value(client, "player.getHealth()")
+	await Minecraft.get_value(client, "minecraft.options.fov().set(%d)" % VALUES_FOV)
+	var fov: Variant = await Minecraft.get_value(client, "minecraft.options.fov().get()")
+	var tooltips := await Minecraft.set_value(client, "minecraft.options.advancedItemTooltips", true)
+	var owner := Minecraft.get_owner()
+	if health is float and owner != null and is_equal_approx(health, owner.health) and fov == VALUES_FOV and tooltips:
+		_rise(_valued, 1.0)
 
 
 ## Sets a gold block at GOLD_SPOT, level with the Owner's feet at [param feet], and reads it until it shows.

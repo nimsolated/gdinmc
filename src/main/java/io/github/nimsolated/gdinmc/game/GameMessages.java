@@ -94,6 +94,10 @@ public final class GameMessages {
     public static final int WORLD_WRITES = 1 << 2;
     /** [P] WORLD's flag for a player whose game the server lets run commands. */
     public static final int WORLD_COMMANDS = 1 << 3;
+    /** [P] WORLD's flag for a player whose game may read values on their own client through object paths. */
+    public static final int WORLD_CLIENT_PATHS = 1 << 5;
+    /** [P] WORLD's flag for a player whose game may also change values on their own client through object paths. */
+    public static final int WORLD_CLIENT_PATH_WRITES = 1 << 6;
 
     // PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
     public static final int KNOWN_STATS = 1;

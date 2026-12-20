@@ -16,7 +16,9 @@ extends Object
 ## [method can_write]. Each change answers a tick or more later, so call it with [code]await[/code] when you need to know
 ## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed]. Where the
 ## server lets it, see [method can_run_commands], [method run_command] runs any command as you, for what the typed
-## changes do not reach, such as scoreboards, game rules or another mod's commands.
+## changes do not reach, such as scoreboards, game rules or another mod's commands. [method get_value] reads any value of
+## your own Minecraft by its path in Minecraft's code, and [method set_value] changes one where you may: see
+## [method can_use_values].
 ##
 ## Every member is static, so you never make a [Minecraft] object. Call the functions on the class, as in
 ## [code]Minecraft.get_owner()[/code].
@@ -53,6 +55,8 @@ extends Object
 
 const _GameProtocol := preload("../game/game_protocol.gd")
 const _MinecraftWorld := preload("../game/minecraft_world.gd")
+## The types set_value sends, each as JSON writes it, which the mod's path parser reads.
+const _SETTABLE_TYPES: Array[int] = [TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_STRING_NAME]
 
 
 # Where the signals live. A Signal holds its object weakly, so a static var holds this one.
@@ -174,6 +178,61 @@ static func run_command(command: String) -> Variant:
 	if _world == null:
 		return null
 	return await _world.command(command)
+
+
+## [P] Which Minecraft a value's path is in: [constant CLIENT] is your own, which runs your game.
+enum ValueSide { CLIENT, SERVER }
+
+
+## [P] Whether your game may read values with [method get_value] on [param side] now. On [constant ValueSide.CLIENT] it may
+## unless you turn changes off or the server sets its [code]clientPaths[/code] to [code]NONE[/code]. Calling a method
+## with arguments or one that gives nothing, and [method set_value], need more: singleplayer, a LAN world you host, or a
+## server whose [code]clientPaths[/code] is [code]READ_WRITE[/code]. False on [constant ValueSide.SERVER], and outside
+## Minecraft.
+static func can_use_values(side: ValueSide) -> bool:
+	return side == ValueSide.CLIENT and _world != null and (_world.flags & _GameProtocol.WorldFlag.CLIENT_PATHS) != 0
+
+
+## [P] Reads any value of your own Minecraft by its path, with the names Minecraft's code gives it (Mojang's names). Call
+## it with [code]await[/code]: it gives the value a tick or more later.
+## [br][br]
+## A path starts at [code]minecraft[/code], [code]level[/code], [code]player[/code], [code]entity("<uuid>")[/code] for an
+## entity your Minecraft knows, or [code]static("<class name>")[/code] for a class's static fields and methods. Each step
+## after it is [code].field[/code], [code].method(arguments)[/code], or [code][index][/code] into a list, an array or a
+## map. An argument is a number, [code]true[/code], [code]false[/code], [code]null[/code], a text in double quotes, or
+## another path. A whole number goes to a parameter that takes any object as an int, as Minecraft's whole-number options
+## do. Each step must be a member of Minecraft's, NeoForge's or another mod's own code, never Java's, so no path reaches
+## your PC, your account's session or GDinMC itself. Where you may only read, see [method can_use_values], only fields
+## and methods with no parameters that give a value run.
+## [br][br]
+## The value comes as a number, a bool, a [String], null, an [Array] or a [Dictionary]. An enum's constant comes as its
+## name, and any other object as a [Dictionary] of its [code]"class"[/code] and its [code]"text"[/code]. It gives null when
+## Minecraft did not read it, which also fires [member write_failed] with why, and outside Minecraft. Your games may run
+## 40 paths at once and 20 a second after that.
+## [codeblock]
+## var health: Variant = await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "player.getHealth()")
+## await Minecraft.get_value(Minecraft.ValueSide.CLIENT, "minecraft.options.fov().set(90)")
+## [/codeblock]
+static func get_value(side: ValueSide, path: String) -> Variant:
+	if _world == null:
+		return null
+	return await _world.value(side, path)
+
+
+## [P] Sets the field at the end of [param path] on [param side], a path as [method get_value] takes it, to
+## [param value]: a bool, an int, a float, a [String] or null. A whole number fits a whole-number field, any number a
+## decimal one, and a text an enum's constant by its name. Call it with [code]await[/code]: it gives true once the field
+## is set, a tick or more later. It gives false when Minecraft did not set it, which also fires [member write_failed],
+## for a [param value] of another type, and outside Minecraft. It needs what calling a method with arguments needs: see
+## [method can_use_values]. A final field is never set.
+## [codeblock]
+## await Minecraft.set_value(Minecraft.ValueSide.CLIENT, "minecraft.options.hideGui", true)
+## [/codeblock]
+static func set_value(side: ValueSide, path: String, value: Variant) -> bool:
+	if _world == null or typeof(value) not in _SETTABLE_TYPES:
+		return false
+	var assignment := "%s = %s" % [path, JSON.stringify(value)]
+	return await _world.act(_GameProtocol.ActionOp.PATH_SET, _GameProtocol.path_action(side, assignment))
 
 
 ## The Owner: the player whose Minecraft runs this game, usually you. Null outside Minecraft.

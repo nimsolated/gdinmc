@@ -115,6 +115,10 @@ enum WorldFlag {
 	WRITES = 4,
 	## [P] The server lets the game run commands.
 	COMMANDS = 8,
+	## [P] The game may read values of its own Minecraft through object paths.
+	CLIENT_PATHS = 32,
+	## [P] The game may also change values of its own Minecraft through object paths.
+	CLIENT_PATH_WRITES = 64,
 }
 
 ## [P] ACTIONS' ops.
@@ -177,6 +181,11 @@ enum ActionOp {
 	## A command's text, as a player types it. An ok result's detail is a u8 of 1 when it succeeded, an s32 of its result,
 	## then its output.
 	COMMAND = 40,
+	## An object path's value: a u8 of the side, 0 the client and 1 the server, then the path. An ok result's detail is
+	## the value's tree.
+	PATH_GET = 50,
+	## A field set through an object path: a u8 of the side, then the path, "=" and the value.
+	PATH_SET = 51,
 }
 
 ## EQUIPMENT's slots, in Minecraft's order.
@@ -257,7 +266,8 @@ enum QueryKind {
 
 ## A value tree's tags, as the mod's ValueTree writes them. Each value is its tag and then: INT an i64, FLOAT an f64,
 ## TEXT a u16 byte count and UTF-8, ARRAY a u32 count and that many values, DICTIONARY a u32 count and that many of a
-## text key and a value, and BYTES, INTS and LONGS a u32 count and that many bytes, i32 or i64.
+## text key and a value, BYTES, INTS and LONGS a u32 count and that many bytes, i32 or i64, NULL nothing and BOOL a u8,
+## 1 for true.
 enum ValueTag {
 	INT = 1,
 	FLOAT = 2,
@@ -267,6 +277,8 @@ enum ValueTag {
 	BYTES = 6,
 	INTS = 7,
 	LONGS = 8,
+	NULL = 9,
+	BOOL = 10,
 }
 
 ## BODY's shape types. Each carries Godot's own values: a box's size, a sphere's radius, a capsule's and a
@@ -667,6 +679,22 @@ static func decode(message: PackedByteArray) -> Dictionary:
 	return {}
 
 
+## The payload of a path op on [param side] with [param text], a path, or for PATH_SET a path, "=" and a value.
+static func path_action(side: int, text: String) -> PackedByteArray:
+	var payload := PackedByteArray([side])
+	payload.append_array(text.to_utf8_buffer())
+	return payload
+
+
+## A PATH_GET's ok result from its [param detail]: the value, which may be null, or null when the detail breaks the
+## value tree's format.
+static func path_value(detail: PackedByteArray) -> Variant:
+	var reader := StreamPeerBuffer.new()
+	reader.data_array = detail
+	var value: Variant = _tree(reader, 1)
+	return null if is_same(value, _broken_tree) or reader.get_available_bytes() != 0 else value
+
+
 ## A command's ok result from its [param detail]: [code]{success, result, output}[/code], or null when the detail is too
 ## short to hold one.
 static func command_result(detail: PackedByteArray) -> Variant:
@@ -880,7 +908,7 @@ static func _decode_answer(message: PackedByteArray) -> Dictionary:
 			reader.data_array = message
 			reader.seek(AT)
 			var tree: Variant = _tree(reader, 1)
-			if tree == null or reader.get_available_bytes() != 0:
+			if tree is not Dictionary or reader.get_available_bytes() != 0:
 				return {}
 			answer[&"value"] = tree
 		_:
@@ -891,56 +919,65 @@ static func _decode_answer(message: PackedByteArray) -> Dictionary:
 	return answer
 
 
+## What _tree gives for a value that breaks the format, since null is a value of its own.
+static var _broken_tree := RefCounted.new()
+
+
 ## The value tree's value at [param reader]'s position, an array or dictionary there [param depth] levels deep, or
-## null when it breaks the format or is deeper than MAX_TREE_DEPTH. Each count is checked against the bytes left
-## before anything is read, so a count larger than the message allocates nothing.
+## _broken_tree when it breaks the format or is deeper than MAX_TREE_DEPTH. Each count is checked against the bytes
+## left before anything is read, so a count larger than the message allocates nothing.
 static func _tree(reader: StreamPeerBuffer, depth: int) -> Variant:
 	if reader.get_available_bytes() < 1:
-		return null
+		return _broken_tree
 	var tag := reader.get_u8()
 	match tag:
 		ValueTag.INT, ValueTag.FLOAT:
 			if reader.get_available_bytes() < 8:
-				return null
+				return _broken_tree
 			return reader.get_64() if tag == ValueTag.INT else reader.get_double()
 		ValueTag.TEXT:
-			return _tree_text(reader)
+			var text: Variant = _tree_text(reader)
+			return _broken_tree if text == null else text
+		ValueTag.NULL:
+			return null
+		ValueTag.BOOL:
+			return reader.get_u8() != 0 if reader.get_available_bytes() >= 1 else _broken_tree
 	if reader.get_available_bytes() < 4:
-		return null
+		return _broken_tree
 	var count := reader.get_u32()
 	match tag:
 		ValueTag.ARRAY:
 			# Each value takes at least its tag.
 			if depth > MAX_TREE_DEPTH or count > reader.get_available_bytes():
-				return null
+				return _broken_tree
 			var array := []
 			for _i in count:
 				var value: Variant = _tree(reader, depth + 1)
-				if value == null:
-					return null
+				if is_same(value, _broken_tree):
+					return _broken_tree
 				array.append(value)
 			return array
 		ValueTag.DICTIONARY:
 			# Each entry takes at least its key's count and its value's tag.
 			if depth > MAX_TREE_DEPTH or count * 3 > reader.get_available_bytes():
-				return null
+				return _broken_tree
 			var dictionary := {}
 			for _i in count:
 				var key: Variant = _tree_text(reader)
-				var value: Variant = _tree(reader, depth + 1) if key != null else null
-				if value == null:
-					return null
+				var value: Variant = _tree(reader, depth + 1) if key != null else _broken_tree
+				if is_same(value, _broken_tree):
+					return _broken_tree
 				dictionary[key] = value
 			return dictionary
 		ValueTag.BYTES, ValueTag.INTS, ValueTag.LONGS:
 			var size := 1 if tag == ValueTag.BYTES else 4 if tag == ValueTag.INTS else 8
 			if count * size > reader.get_available_bytes():
-				return null
+				return _broken_tree
 			var bytes: PackedByteArray = reader.get_data(count * size)[1]
 			if tag == ValueTag.INTS:
 				return bytes.to_int32_array()
 			return bytes.to_int64_array() if tag == ValueTag.LONGS else bytes
-	return null
+	return _broken_tree
 
 
 ## The text at [param reader]'s position, or null when it runs past the message.

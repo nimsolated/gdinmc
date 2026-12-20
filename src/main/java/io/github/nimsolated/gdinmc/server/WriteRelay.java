@@ -736,6 +736,6 @@ public final class WriteRelay {
 
     private static WriteRules.Settings settings() {
         return new WriteRules.Settings(ServerConfig.GAME_WRITES.get(), ServerConfig.WRITE_PERMISSION_LEVEL.get(),
-                ServerConfig.WRITE_OTHER_PLAYERS.get(), ServerConfig.COMMAND_PERMISSION_LEVEL.get());
+                ServerConfig.WRITE_OTHER_PLAYERS.get(), ServerConfig.COMMAND_PERMISSION_LEVEL.get(), ServerConfig.CLIENT_PATHS.get());
     }
 }

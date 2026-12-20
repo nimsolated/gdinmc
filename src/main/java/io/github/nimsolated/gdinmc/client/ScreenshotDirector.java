@@ -126,6 +126,15 @@ public final class ScreenshotDirector {
     private static final float WROTE_BLOCK_SCALE = 0.56f;
     /** The scale of the sample's Commanded marker, which rises by 1 once its game's commands ran as they should. */
     private static final float COMMANDED_SCALE = 0.57f;
+    /**
+     * The scale of the sample's Valued marker, which rises by 1 once its game read the Owner's health, set the field of view and
+     * turned advanced tooltips on, all through object paths.
+     */
+    private static final float VALUED_SCALE = 0.58f;
+    /** The sample's VALUES_FOV, the field of view both games set. */
+    private static final int VALUES_FOV = 42;
+    /** The field of view the run puts back once the check saw the games' VALUES_FOV: Minecraft's default. */
+    private static final int RUN_FOV = 70;
     /** Where the sample's EMERALD_COMMAND sets its block from the Owner's feet. */
     private static final BlockPos EMERALD_FROM_OWNER = new BlockPos(-3, 1, -4);
     /** The sample's GOLD_SPOT: x and z in the game's space of the gold block each game sets, level with the Owner's feet. */
@@ -184,6 +193,9 @@ public final class ScreenshotDirector {
             options.narrator().set(NarratorStatus.OFF);
             options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.0);
             options.tutorialStep = TutorialSteps.NONE;
+            // A run that failed before it put them back left the games' values in its options file.
+            options.fov().set(RUN_FOV);
+            options.advancedItemTooltips = false;
         });
     }
 
@@ -306,17 +318,22 @@ public final class ScreenshotDirector {
                 long time = minecraft.level.getDayTime() % 24000;
                 boolean wrote = time == MIDNIGHT && rose(0, WROTE_TIME_SCALE) && rose(1, WROTE_TIME_SCALE) && rose(0, WROTE_BLOCK_SCALE)
                         && rose(1, WROTE_BLOCK_SCALE) && goldAt(minecraft, 0) && goldAt(minecraft, 1) && pigWritten(minecraft)
-                        && ownerWritten(minecraft) && rose(0, COMMANDED_SCALE) && rose(1, COMMANDED_SCALE) && emeraldSet(minecraft);
+                        && ownerWritten(minecraft) && rose(0, COMMANDED_SCALE) && rose(1, COMMANDED_SCALE) && emeraldSet(minecraft)
+                        && rose(0, VALUED_SCALE) && rose(1, VALUED_SCALE) && valuesSet(minecraft);
                 if (waitUntil(wrote, ("both games to set midnight, their gold blocks and the pig through the server, with the client's time"
                         + " at %d, WroteTime at %s and %s, WroteBlock at %s and %s, gold at %b and %b, the pig %s, the Owner %s, Commanded at"
-                        + " %s and %s, and the emerald block at %b")
+                        + " %s and %s, the emerald block at %b, Valued at %s and %s, the field of view at %d and advanced tooltips at %b")
                         .formatted(time, height(0, WROTE_TIME_SCALE), height(1, WROTE_TIME_SCALE), height(0, WROTE_BLOCK_SCALE),
                         height(1, WROTE_BLOCK_SCALE), goldAt(minecraft, 0), goldAt(minecraft, 1), pigState(minecraft), ownerState(minecraft),
-                        height(0, COMMANDED_SCALE), height(1, COMMANDED_SCALE), emeraldSet(minecraft)))) {
+                        height(0, COMMANDED_SCALE), height(1, COMMANDED_SCALE), emeraldSet(minecraft), height(0, VALUED_SCALE),
+                        height(1, VALUED_SCALE), minecraft.options.fov().get(), minecraft.options.advancedItemTooltips))) {
                     LOGGER.info("[screenshots] Both games set midnight and a gold block each through the server and read them back,"
-                            + " moved, lit, named and hurt the pig, gave the Owner apples and night vision, and ran commands: the time came"
-                            + " back as a result, the emerald block was set, and a bad command failed with text");
+                            + " moved, lit, named and hurt the pig, gave the Owner apples and night vision, ran commands: the time came"
+                            + " back as a result, the emerald block was set, and a bad command failed with text, and through object paths"
+                            + " read the Owner's health, set the field of view and turned advanced tooltips on");
                     runCommands(minecraft, List.of("time set noon"));
+                    minecraft.options.fov().set(RUN_FOV);
+                    minecraft.options.advancedItemTooltips = false;
                     enter(Phase.SHOOTING_THE_WRITE);
                 }
             }
@@ -502,6 +519,11 @@ public final class ScreenshotDirector {
         double[] spot = {GOLD_SPOT[0], 0, GOLD_SPOT[1]};
         GamePlay.placement(slot).toWorld(spot);
         return minecraft.level.getBlockState(BlockPos.containing(spot[0], minecraft.player.getY() + 0.5, spot[2])).is(Blocks.GOLD_BLOCK);
+    }
+
+    /** Whether the client's options hold what the sample's games set through object paths. */
+    private static boolean valuesSet(Minecraft minecraft) {
+        return minecraft.options.fov().get() == VALUES_FOV && minecraft.options.advancedItemTooltips;
     }
 
     /** Whether the client's world has the emerald block the sample's command set from the Owner's feet. */

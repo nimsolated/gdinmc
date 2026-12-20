@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -290,6 +291,27 @@ class GameMessagesTest {
         ByteBuffer results = Actions.appendCommandResult(Actions.startResults(ByteBuffer.allocate(8)), 1, true, 1000,
                 "Set the time to 1000", Actions.MAX_DETAIL_BYTES);
         assertArrayEquals(bytes(payload("command_result")), bytes(results.flip()));
+    }
+
+    /** Each path op names its side, then its text, and a path's value reaches the game as the example's tree. */
+    @Test
+    void thePathExamplesFitTheirOpsAndAValueIsItsTree() throws ProtocolException {
+        ByteBuffer actions = payload("path_actions");
+        assertEquals(2, Actions.check(actions));
+        List<List<Object>> seen = new ArrayList<>();
+        for (int at = actions.position(); at < actions.limit(); at = Actions.next(actions, at)) {
+            int bytes = Actions.payloadBytes(actions, at);
+            seen.add(List.of(Actions.request(actions, at), Actions.op(actions, at), Actions.fits(Actions.op(actions, at), bytes),
+                    (int) actions.get(at + Actions.ACTION_HEADER_BYTES),
+                    StandardCharsets.UTF_8.decode(actions.slice(at + Actions.ACTION_HEADER_BYTES + 1, bytes - 1)).toString()));
+        }
+        assertEquals(List.of(List.of(1, Actions.PATH_GET, true, Actions.CLIENT_SIDE, "player.getHealth()"),
+                List.of(2, Actions.PATH_SET, true, Actions.CLIENT_SIDE, "minecraft.options.hideGui = true")), seen);
+        assertEquals(false, Actions.fits(Actions.PATH_GET, 1));
+        ByteBuffer tree = ValueTree.appendObject(ByteBuffer.allocate(4), Arrays.asList(20.0f, true, null), type -> true,
+                ValueTree.MAX_BYTES);
+        ByteBuffer results = GameMessages.appendActionResult(ByteBuffer.allocate(8), 1, Actions.OK, tree.flip(), tree.remaining());
+        assertArrayEquals(examples.get("path_value_result"), bytes(results.flip()));
     }
 
     @Test
