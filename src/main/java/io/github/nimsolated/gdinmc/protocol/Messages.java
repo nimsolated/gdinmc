@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 11;
+    public static final int PROTOCOL_VERSION = 12;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -57,6 +57,11 @@ public final class Messages {
      * returns the slot. A pool's first carries the SHA-256 of its colour and depth rows, which the mod checks against what GL reads.
      */
     public static final byte VIEW_SHARED = 11;
+    /**
+     * [P] On a view link: the game's 2D for a FRAME_CREDIT, only the rect of its window that may hold some, or a zero-size rect when
+     * it is as in the last one.
+     */
+    public static final byte CANVAS_FRAME = 12;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -101,6 +106,8 @@ public final class Messages {
 
     /** The view id, width and height that open a VIEW_FRAME payload, before its colour and depth. */
     public static final int VIEW_FRAME_HEAD_BYTES = 12;
+    /** A CANVAS_FRAME's head: the rect's x, y, width and height, then the window's width and height. */
+    public static final int CANVAS_FRAME_HEAD_BYTES = 24;
     /** A VIEW_BOUNDS payload starts with its kind and its count of boxes, each of six floats. */
     public static final int VIEW_BOUNDS_HEAD_BYTES = 1 + 2;
     public static final int VIEW_BOUNDS_BOX_BYTES = 6 * 4;
@@ -136,6 +143,19 @@ public final class Messages {
     }
 
     public record WindowRect(int x, int y, int width, int height) {
+    }
+
+    /** Where a CANVAS_FRAME's pixels sit in the game's window, and that window's size. */
+    public record CanvasFrameHead(int x, int y, int width, int height, int windowWidth, int windowHeight) {
+
+        public int pixelBytes() {
+            return width * height * 4;
+        }
+
+        /** An answer that says the 2D is as in the last picture, which carries no pixels. */
+        public boolean unchanged() {
+            return width == 0;
+        }
     }
 
     /** A game's answer to a SHARE_OFFER: {@code reason} says why it does not share, and is empty when it does. */
@@ -393,6 +413,24 @@ public final class Messages {
             throw new ProtocolException("FRAME's length does not match its %dx%d size".formatted(width, height));
         }
         return size;
+    }
+
+    /** Reads a CANVAS_FRAME's head, {@code payloadLength} being the whole payload's, pixels included. */
+    public static CanvasFrameHead decodeCanvasFrameHead(ByteBuffer head, int payloadLength) throws ProtocolException {
+        head.order(ByteOrder.LITTLE_ENDIAN);
+        CanvasFrameHead read = new CanvasFrameHead(head.getInt(), head.getInt(), head.getInt(), head.getInt(), head.getInt(),
+                head.getInt());
+        boolean unchanged = read.width() == 0 && read.height() == 0;
+        if (read.windowWidth() <= 0 || read.windowHeight() <= 0 || read.windowWidth() > MAX_FRAME_SIDE
+                || read.windowHeight() > MAX_FRAME_SIDE || !unchanged && (read.width() <= 0 || read.height() <= 0 || read.x() < 0
+                || read.y() < 0 || read.x() > read.windowWidth() - read.width() || read.y() > read.windowHeight() - read.height())) {
+            throw new ProtocolException("CANVAS_FRAME has an impossible rect %d, %d, %dx%d in a %dx%d window".formatted(read.x(), read.y(),
+                    read.width(), read.height(), read.windowWidth(), read.windowHeight()));
+        }
+        if (payloadLength != CANVAS_FRAME_HEAD_BYTES + read.pixelBytes()) {
+            throw new ProtocolException("CANVAS_FRAME's length does not match its %dx%d rect".formatted(read.width(), read.height()));
+        }
+        return read;
     }
 
     /** Reads a WINDOW_RECT payload. */
