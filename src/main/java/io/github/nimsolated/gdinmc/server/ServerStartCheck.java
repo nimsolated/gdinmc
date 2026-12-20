@@ -5,8 +5,12 @@ import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.game.GameMessages;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.EntityValuesPayload;
 import io.github.nimsolated.gdinmc.network.ReadPayloads.SavedDataPayload;
+import io.github.nimsolated.gdinmc.network.WritePayloads.GameActionResultsPayload;
+import io.github.nimsolated.gdinmc.network.WritePayloads.GameActionsPayload;
+import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
 import io.github.nimsolated.gdinmc.reading.EntityValues;
 import io.github.nimsolated.gdinmc.reading.ReadRules;
+import io.github.nimsolated.gdinmc.writing.Actions;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -14,6 +18,7 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -24,6 +29,7 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
@@ -38,8 +44,9 @@ import org.slf4j.Logger;
 /**
  * Dev tool for {@code ./gradlew runServerCheck}: once a dedicated server with GDinMC has started, it sends a pig's server values
  * through the relay's own reader and the payload's codec, and the pig's saved data through the relay's own capped writer and its
- * payload's codec, logs a line for each that worked, and stops the server. The task fails without all three lines, as when the mod loads a client-only class on the server: mod loading then fails and the server still exits
- * with code 0. Nothing happens unless the server is started with {@code -Dgdinmc.serverCheck=true}, which only that task sets.
+ * payload's codec, and a game's time and weather through both write payloads' codecs and the relay's applier. It logs a line for each that
+ * worked, and stops the server. The task fails without all four lines, as when the mod loads a client-only class on the server: mod
+ * loading then fails and the server still exits with code 0. Nothing happens unless the server is started with {@code -Dgdinmc.serverCheck=true}, which only that task sets.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.DEDICATED_SERVER)
 public final class ServerStartCheck {
@@ -65,6 +72,12 @@ public final class ServerStartCheck {
                 LOGGER.info("[server check] Saved data round-trip");
             } else {
                 LOGGER.error("Saved data did not survive the round-trip: {}", failure);
+            }
+            failure = writesRoundTrip(server);
+            if (failure == null) {
+                LOGGER.info("[server check] Writes round-trip");
+            } else {
+                LOGGER.error("Writes did not survive the round-trip: {}", failure);
             }
             LOGGER.info("[server check] The dedicated server started with GDinMC; stopping it");
             server.halt(false);
@@ -127,6 +140,45 @@ public final class ServerStartCheck {
             return "no follow range among " + Arrays.toString(read.attributeIds);
         }
         return read.target == -1 ? null : "target " + read.target;
+    }
+
+    /**
+     * Sends a body of two actions, day 1 at 18000 and thunder for 600 ticks, through {@code game_actions}' codec, applies each as the
+     * relay would, sends the results through {@code game_action_results}' codec, and checks both results and the overworld. Gives what
+     * went wrong, or null.
+     */
+    private static String writesRoundTrip(MinecraftServer server) {
+        ByteBuffer body = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN).putShort((short) 2);
+        body.putInt(7).put((byte) Actions.SET_TIME).putShort((short) 8).putLong(24000 + 18000);
+        body.putInt(8).put((byte) Actions.SET_WEATHER).putShort((short) 5).put((byte) Actions.THUNDER).putInt(600);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        GameActionsPayload.CODEC.encode(buffer, new GameActionsPayload(Arrays.copyOf(body.array(), body.position())));
+        ByteBuffer received = ByteBuffer.wrap(GameActionsPayload.CODEC.decode(buffer).body());
+        ByteBuffer results = Actions.startResults(ByteBuffer.allocate(16));
+        try {
+            int count = Actions.check(received);
+            for (int i = 0, at = received.position(); i < count; i++, at = Actions.next(received, at)) {
+                int code = WriteRelay.apply(server, Actions.op(received, at),
+                        received.slice(at + Actions.ACTION_HEADER_BYTES, Actions.payloadBytes(received, at)).order(ByteOrder.LITTLE_ENDIAN));
+                results = Actions.appendResult(results, Actions.request(received, at), code, "", 0);
+            }
+        } catch (ProtocolException e) {
+            return e.getMessage();
+        }
+        GameActionResultsPayload.CODEC.encode(buffer.clear(), new GameActionResultsPayload(Arrays.copyOf(results.array(), results.position())));
+        ByteBuffer back = ByteBuffer.wrap(GameActionResultsPayload.CODEC.decode(buffer).body()).order(ByteOrder.LITTLE_ENDIAN);
+        // Two results: request 7 ok with no detail, then request 8 ok with no detail.
+        ByteBuffer expected = ByteBuffer.allocate(2 + 2 * Actions.RESULT_HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN).putShort((short) 2)
+                .putInt(7).put((byte) Actions.OK).putInt(0).putInt(8).put((byte) Actions.OK).putInt(0).flip();
+        if (!back.equals(expected)) {
+            return "results of %d bytes, not the two ok results".formatted(back.remaining());
+        }
+        ServerLevelData weather = server.getWorldData().overworldData();
+        if (server.overworld().getDayTime() != 42000 || !weather.isThundering() || weather.getThunderTime() != 600) {
+            return "day time %d, thundering %b for %d".formatted(server.overworld().getDayTime(), weather.isThundering(),
+                    weather.getThunderTime());
+        }
+        return null;
     }
 
     /**

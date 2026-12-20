@@ -19,6 +19,8 @@ public final class ServerConfig {
     public static final ModConfigSpec.IntValue TICKS_BETWEEN_PICTURES;
     public static final ModConfigSpec.BooleanValue SERVER_VALUES;
     public static final ModConfigSpec.BooleanValue READ_OTHER_PLAYERS;
+    public static final ModConfigSpec.BooleanValue GAME_WRITES;
+    public static final ModConfigSpec.IntValue WRITE_PERMISSION_LEVEL;
 
     static {
         WatchLimits floor = WatchLimits.FLOOR;
@@ -46,6 +48,13 @@ public final class ServerConfig {
                         "they stand, their spawn point and more, so with this on every player's game can read those of the players",
                         "near them.")
                 .define("readOtherPlayers", false);
+        // [P] Both names.
+        GAME_WRITES = builder.comment("Whether a player's game may change Minecraft: the time, the weather and more. Off, no game",
+                        "changes anything, also the host's in singleplayer and on LAN.")
+                .define("gameWrites", true);
+        WRITE_PERMISSION_LEVEL = builder.comment("The permission level a player needs before their game may change Minecraft. 2 is what",
+                        "/time, /tp and /setblock need. The host of a singleplayer or LAN world needs none.")
+                .defineInRange("writePermissionLevel", 2, 0, 4);
         SPEC = builder.build();
     }
 

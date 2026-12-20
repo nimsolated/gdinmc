@@ -223,6 +223,37 @@ func test_answers_match_the_examples() -> void:
 			&"kind": GameProtocol.QueryKind.BLOCK, &"found": false})
 
 
+func test_actions_match_the_example() -> void:
+	var actions := GameProtocol.begin_actions()
+	GameProtocol.put_action(actions, 7, GameProtocol.ActionOp.SET_TIME, GameProtocol.time_action(24000 + 18000))
+	GameProtocol.put_action(actions, 8, GameProtocol.ActionOp.SET_WEATHER, GameProtocol.weather_action(&"thunder", 600))
+	assert_array(GameProtocol.end_actions(actions, 2)).is_equal(_examples["actions"])
+
+
+func test_an_unknown_weather_and_ticks_below_minus_one_stay_for_minecraft_to_refuse() -> void:
+	var payload := GameProtocol.weather_action(&"snow", -(1 << 40))
+	assert_int(payload[0]).is_equal(255)
+	assert_int(payload.decode_s32(1)).is_equal(-2)
+
+
+func test_action_results_match_the_examples() -> void:
+	var results := GameProtocol.MessageType.ACTION_RESULTS
+	assert_dict(GameProtocol.decode(_examples["action_result_ok"])).is_equal({&"type": results,
+			&"requests": PackedInt64Array([7]), &"codes": PackedByteArray([0]), &"details": PackedStringArray([""])})
+	assert_dict(GameProtocol.decode(_examples["action_result_invalid"])).is_equal({&"type": results,
+			&"requests": PackedInt64Array([9]), &"codes": PackedByteArray([6]), &"details": PackedStringArray(["bad"])})
+
+
+func test_action_results_whose_detail_runs_past_the_message_or_with_bytes_after_it_are_refused() -> void:
+	var longer := _examples["action_result_invalid"].duplicate()
+	longer.encode_u32(GameProtocol.HEADER_BYTES + 7, 4)
+	assert_dict(GameProtocol.decode(longer)).is_empty()
+	var trailing := _examples["action_result_ok"].duplicate()
+	trailing.append(0)
+	trailing.encode_u32(0, trailing.size() - 4)
+	assert_dict(GameProtocol.decode(trailing)).is_empty()
+
+
 func test_an_answer_whose_state_runs_past_the_message_is_refused() -> void:
 	var bytes := _examples["answer_block"].duplicate()
 	# The state's property count, after the request, the kind, the found byte and the id.

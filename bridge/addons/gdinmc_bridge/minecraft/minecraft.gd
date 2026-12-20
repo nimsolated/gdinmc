@@ -5,15 +5,19 @@ class_name Minecraft
 extends Object
 
 ## Reads the Minecraft world your game runs in: its players, mobs and other entities, the time, the weather and the
-## blocks.
+## blocks. It also changes the time and the weather.
 ##
 ## [Minecraft] works while GDinMC runs your game inside Minecraft, after you press Play in the Godot editor that GDinMC
 ## shows there. Check with [method is_in_minecraft]. Anywhere else, such as in plain Godot, in the editor or in an
 ## exported game, the functions give false, null, 0 or an empty value, and the signals never fire. Nothing logs an
 ## error, so the same script runs in both places.
 ##
-## Your game can only read Minecraft, and nothing here changes the world. Every member is static, so you never make a
-## [Minecraft] object. Call the functions on the class, as in [code]Minecraft.get_owner()[/code].
+## [b]Changes.[/b] Your game can also change the time and the weather, where the server lets it: see
+## [method can_write]. Each change answers a tick or more later, so call it with [code]await[/code] when you need to know
+## whether Minecraft made it. A change Minecraft did not make gives false and fires [member write_failed].
+##
+## Every member is static, so you never make a [Minecraft] object. Call the functions on the class, as in
+## [code]Minecraft.get_owner()[/code].
 ##
 ## [b]Entities.[/b] Each player, mob, dropped item, boat or other entity that your Minecraft client knows about is a
 ## [MinecraftEntity]. Those are the entities near enough for Minecraft to show them to you. Living entities are
@@ -49,10 +53,11 @@ const _GameProtocol := preload("../game/game_protocol.gd")
 const _MinecraftWorld := preload("../game/minecraft_world.gd")
 
 
-# Where the two signals live. A Signal holds its object weakly, so a static var holds this one.
+# Where the signals live. A Signal holds its object weakly, so a static var holds this one.
 class _Signals:
 	signal entity_entered(entity: MinecraftEntity)
 	signal entity_exited(entity: MinecraftEntity)
+	signal write_failed(reason: StringName, detail: String)
 
 
 # Set by GDinMC's game autoload once Minecraft welcomed the game, and null everywhere else.
@@ -68,6 +73,13 @@ static var entity_entered: Signal = _signals.entity_entered
 ## far away. The object stays the same, and its [member MinecraftEntity.is_present] is false until the entity comes
 ## back.
 static var entity_exited: Signal = _signals.entity_exited
+## [P] Emitted when Minecraft did not make a change your game asked for, just before the change's call gives false.
+## [param reason] says why: [code]&"off"[/code] when GDinMC's settings on your side or the server's turn changes off,
+## [code]&"permission"[/code] when your permission level on the server is too low, [code]&"rate"[/code] when your game
+## asked for too many changes in one tick, [code]&"invalid"[/code] for a value Minecraft does not take,
+## [code]&"no_server"[/code] when the server does not run GDinMC, and [code]&"timeout"[/code] when the server did not
+## answer in 5 seconds. [param detail] says more, or is empty.
+static var write_failed: Signal = _signals.write_failed
 
 
 ## Whether GDinMC runs this game inside Minecraft right now. False in plain Godot, in the editor and in an exported
@@ -83,6 +95,38 @@ static func is_in_minecraft() -> bool:
 ## this is true unless you turn [code]serverValues[/code] off.
 static func has_server_values() -> bool:
 	return _world != null and (_world.flags & _GameProtocol.WorldFlag.SERVER_VALUES) != 0
+
+
+## [P] Whether your game may change Minecraft now. In singleplayer, and on a LAN world you host, it may unless you turn
+## changes off. On a server, it needs a server that runs GDinMC with its [code]gameWrites[/code] setting on, and your
+## permission level at least the server's [code]writePermissionLevel[/code], 2 by default, as for
+## [code]/time[/code]. Your own setting [code]allowGameWrites[/code] must be on too. False outside Minecraft.
+static func can_write() -> bool:
+	return _world != null and (_world.flags & _GameProtocol.WorldFlag.WRITES) != 0
+
+
+## [P] Sets the time in every dimension, as [code]/time set[/code] does: day [param day] at [param time_of_day] ticks,
+## where 0 is sunrise, 6000 noon, 12000 sunset and 18000 midnight. Call it with [code]await[/code] to know whether
+## Minecraft did it: it gives true then, and false when it did not or outside Minecraft. The new time shows in
+## [method get_time_of_day] and [method get_day] a tick later.
+## [codeblock]
+## if await Minecraft.set_time(Minecraft.get_day() + 1, 0):
+## 	print("A new day starts.")
+## [/codeblock]
+static func set_time(day: int, time_of_day: int) -> bool:
+	if _world == null:
+		return false
+	return await _world.act(_GameProtocol.ActionOp.SET_TIME, _GameProtocol.time_action(day * 24000 + time_of_day))
+
+
+## [P] Sets the weather, as [code]/weather[/code] does: [param kind] is [code]&"clear"[/code], [code]&"rain"[/code] or
+## [code]&"thunder"[/code], for [param ticks] ticks, or for as long as [code]/weather[/code] would pick when -1. Call
+## it with [code]await[/code] to know whether Minecraft did it: it gives true then, and false when it did not or outside
+## Minecraft. Rain and thunder grow and fade over a few seconds, as [method get_rain] and [method get_thunder] show.
+static func set_weather(kind: StringName, ticks: int = -1) -> bool:
+	if _world == null:
+		return false
+	return await _world.act(_GameProtocol.ActionOp.SET_WEATHER, _GameProtocol.weather_action(kind, ticks))
 
 
 ## The Owner: the player whose Minecraft runs this game, usually you. Null outside Minecraft.

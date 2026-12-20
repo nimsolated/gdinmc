@@ -6,6 +6,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.PictureSlots;
+import io.github.nimsolated.gdinmc.game.ActionQueue;
 import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
@@ -288,6 +289,11 @@ public final class GameLink implements AutoCloseable {
                                     Queries.MAX_WAITING);
                         }
                     }
+                } else if (type == GameMessages.ACTIONS) {
+                    ByteBuffer refusals = started.actions.add(payload);
+                    if (refusals != null) {
+                        started.send(refusals);
+                    }
                 } else {
                     started.inbox.add(GameMessages.decode(type, payload));
                 }
@@ -424,6 +430,7 @@ public final class GameLink implements AutoCloseable {
         private final GameBodies.Inbox inbox = new GameBodies.Inbox();
         private final BlockCells.Regions regions = new BlockCells.Regions();
         private final Queries queries = new Queries();
+        private final ActionQueue actions = new ActionQueue();
         /** What {@link #send} queued since the writer last took it, in order. It and the writer's buffer swap, so neither is made anew. */
         private ByteBuffer pending = ByteBuffer.allocate(1 << 16);
         private final AtomicLong waiting = new AtomicLong();
@@ -455,6 +462,11 @@ public final class GameLink implements AutoCloseable {
         /** The regions the game asks for blocks in, for the client tick. */
         public BlockCells.Regions regions() {
             return regions;
+        }
+
+        /** The changes to Minecraft the game asked for, for the client tick to pass on. */
+        public ActionQueue actions() {
+            return actions;
         }
 
         /** The block, biome and light queries the game asked, for the client tick to answer. */

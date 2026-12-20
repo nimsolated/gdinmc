@@ -11,6 +11,7 @@ import io.github.nimsolated.gdinmc.game.GameMessages.Hello;
 import io.github.nimsolated.gdinmc.game.GameMessages.ViewHello;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.game.Queries;
+import io.github.nimsolated.gdinmc.writing.Actions;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.IOException;
@@ -174,6 +175,33 @@ class GameLinkTest {
                 return 0;
             }, new Placement(0, 0, 0, 0f), ByteBuffer.allocate(0));
             assertEquals(Queries.MAX_WAITING, reads[0]);
+        }
+    }
+
+    @Test
+    void actionsWaitForTheClientTickAndOnePastTheCapIsAnsweredRateAtOnce() throws Exception {
+        Events events = new Events();
+        try (GameLink link = listening(); SocketChannel game = connect(link)) {
+            hello(game, TOKEN);
+            readBytes(game, WELCOME_BYTES);
+            waitFor(() -> events.drained(link).equals(List.of("started 0")));
+            // Request 3 sets the time, then request 4 brings a payload too big ever to wait.
+            ByteBuffer actions = ByteBuffer.allocate(Messages.HEADER_BYTES + 2 + 2 * Actions.ACTION_HEADER_BYTES + 8 + 0xFFFF)
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            actions.putInt(actions.capacity() - Messages.LENGTH_BYTES).put(GameMessages.ACTIONS).putShort((short) 2);
+            actions.putInt(3).put((byte) Actions.SET_TIME).putShort((short) 8).putLong(6000);
+            actions.putInt(4).put((byte) Actions.SET_TIME).putShort((short) 0xFFFF).position(actions.capacity()).flip();
+            while (actions.hasRemaining()) {
+                game.write(actions);
+            }
+            byte[] rate = bytes(GameMessages.appendActionResult(ByteBuffer.allocate(0), 4, Actions.RATE, ByteBuffer.allocate(0), 0)
+                    .flip());
+            assertArrayEquals(rate, readBytes(game, rate.length));
+            ByteBuffer waiting = events.game.actions().take();
+            assertEquals(Actions.ACTION_HEADER_BYTES + 8, waiting.remaining());
+            assertEquals(3, Actions.request(waiting, waiting.position()));
+            assertEquals(6000, waiting.getLong(waiting.position() + Actions.ACTION_HEADER_BYTES));
+            assertEquals(0, events.game.actions().take().remaining(), "a take empties the queue");
         }
     }
 

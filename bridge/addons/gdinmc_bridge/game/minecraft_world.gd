@@ -52,6 +52,11 @@ var _waiters: Dictionary[int, _Waiter] = {}
 var _next_request := 0
 ## Reused by every query, which the link copies only when the socket does not take it at once.
 var _query := PackedByteArray()
+## The changes Minecraft has yet to answer, by request.
+var _acting: Dictionary[int, _Waiter] = {}
+## The changes asked since the last process frame, which step sends as one ACTIONS message. Null when there are none.
+var _actions: StreamPeerBuffer
+var _action_count := 0
 ## What get_entities and get_players give, read-only, made again only after an entity came or went.
 var _entities: Array[MinecraftEntity] = []
 var _players: Array[MinecraftPlayer] = []
@@ -77,7 +82,7 @@ func _init(game_connection: GameConnection, game_blocks: GameBlocks, entity_bodi
 		connection.connection_lost.connect(end)
 
 
-## Takes a message Minecraft sent about the world: PLACEMENT, STRINGS, WORLD, ENTITIES or ANSWER.
+## Takes a message Minecraft sent about the world: PLACEMENT, STRINGS, WORLD, ENTITIES, ANSWER or ACTION_RESULTS.
 func take(message: Dictionary) -> void:
 	match message[&"type"]:
 		GameProtocol.MessageType.PLACEMENT:
@@ -104,6 +109,18 @@ func take(message: Dictionary) -> void:
 			if waiter != null:
 				_waiters.erase(message[&"request"])
 				waiter.answered.emit(_answer_value(message))
+		GameProtocol.MessageType.ACTION_RESULTS:
+			var requests: PackedInt64Array = message[&"requests"]
+			for i in requests.size():
+				var waiter: _Waiter = _acting.get(requests[i])
+				if waiter == null:
+					continue
+				_acting.erase(requests[i])
+				var code: int = message[&"codes"][i]
+				if code != 0:
+					var reason := GameProtocol.FAILURES[code] if code < GameProtocol.FAILURES.size() else &"invalid"
+					Minecraft.write_failed.emit(reason, message[&"details"][i])
+				waiter.answered.emit(code == 0)
 
 
 ## Asks Minecraft about [param point] in the game's space and returns the answer once it comes, a tick later: what
@@ -120,6 +137,21 @@ func ask_saved_data(id: int) -> Variant:
 	return await _send_query()
 
 
+## Asks Minecraft for the change [param op] with [param payload] and returns whether it made it, once Minecraft
+## answers, a tick or more later. False when the link ends first.
+func act(op: GameProtocol.ActionOp, payload: PackedByteArray) -> bool:
+	if _actions == null:
+		_actions = GameProtocol.begin_actions()
+	GameProtocol.put_action(_actions, _next_request, op, payload)
+	_action_count += 1
+	var waiter := _Waiter.new()
+	_acting[_next_request] = waiter
+	_next_request = (_next_request + 1) & 0xFFFFFFFF
+	if _action_count == GameProtocol.MAX_ACTIONS:
+		_send_actions()
+	return await waiter.answered
+
+
 ## Every tracked entity's handle. The array is read-only.
 func entities() -> Array[MinecraftEntity]:
 	_refresh_lists()
@@ -132,11 +164,13 @@ func players() -> Array[MinecraftPlayer]:
 	return _players
 
 
-## Steps the clock the handles read outside physics frames, and emits the signals of what came since the last frame.
-## GDinMC's game autoload calls it on each process frame, after the link's poll. Real time, as Minecraft's ticks are,
-## whatever the game's Engine.time_scale.
+## Steps the clock the handles read outside physics frames, sends the changes asked since the last frame, and emits the
+## signals of what came since then. GDinMC's game autoload calls it on each process frame, after the link's poll. Real
+## time, as Minecraft's ticks are, whatever the game's Engine.time_scale.
 func step() -> void:
 	process_clock = Time.get_ticks_usec() / 1000000.0
+	if _actions != null:
+		_send_actions()
 	if _events.is_empty():
 		return
 	var events := _events
@@ -164,15 +198,27 @@ func _send_query() -> Variant:
 	return await waiter.answered
 
 
-## Ends every query still waiting with null, as when the link ends or the game stops, and drops the signals not yet
-## emitted.
+func _send_actions() -> void:
+	connection.send(GameProtocol.end_actions(_actions, _action_count))
+	_actions = null
+	_action_count = 0
+
+
+## Ends every query still waiting with null and every change with false, as when the link ends or the game stops, and
+## drops the signals not yet emitted and the changes not yet sent.
 func end() -> void:
 	_events.clear()
+	_actions = null
+	_action_count = 0
 	var waiting := _waiters.values()
+	var acting := _acting.values()
 	# Cleared first, since an ended wait runs its caller on, which may ask again.
 	_waiters.clear()
+	_acting.clear()
 	for waiter: _Waiter in waiting:
 		waiter.answered.emit(null)
+	for waiter: _Waiter in acting:
+		waiter.answered.emit(false)
 
 
 ## Reads an ENTITIES message in place. The game's decoder checked its lengths.

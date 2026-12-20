@@ -23,6 +23,14 @@ func test_a_point_query_outside_minecraft_ends_in_the_same_frame() -> void:
 	assert_int(Engine.get_process_frames()).is_equal(frame)
 
 
+func test_changes_outside_minecraft_give_false_in_the_same_frame() -> void:
+	var frame := Engine.get_process_frames()
+	assert_bool(Minecraft.can_write()).is_false()
+	assert_bool(await Minecraft.set_time(1, 18000)).is_false()
+	assert_bool(await Minecraft.set_weather(&"rain")).is_false()
+	assert_int(Engine.get_process_frames()).is_equal(frame)
+
+
 func test_both_signals_connect_and_disconnect() -> void:
 	var on_entity := func(_entity: MinecraftEntity) -> void: pass
 	for entity_signal: Signal in [Minecraft.entity_entered, Minecraft.entity_exited]:

@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 7;
+    public static final int GAME_PROTOCOL_VERSION = 8;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -29,6 +29,8 @@ public final class GameMessages {
     public static final byte QUERY = 13;
     /** The first message of a game's second connection, its view link, which carries its pictures. */
     public static final byte VIEW_HELLO = 14;
+    /** [P] The game's changes to Minecraft, as {@code writing.Actions} lays out a body of actions. */
+    public static final byte ACTIONS = 15;
 
     // Mod to game.
     public static final byte WELCOME = 101;
@@ -40,6 +42,8 @@ public final class GameMessages {
     public static final byte ENTITIES = 107;
     public static final byte ANSWER = 108;
     public static final byte PLACEMENT = 109;
+    /** [P] The results of the game's ACTIONS, as {@code writing.Actions} lays out a body of results. */
+    public static final byte ACTION_RESULTS = 110;
 
     // ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order. GONE comes alone.
     public static final int SPAWN = 1;
@@ -86,6 +90,8 @@ public final class GameMessages {
 
     /** WORLD's flag for a server that sends its values: effects, every attribute, targets, and other players' when it lets them. */
     public static final int WORLD_SERVER_VALUES = 1 << 1;
+    /** [P] WORLD's flag for a player whose game the server lets make typed writes. */
+    public static final int WORLD_WRITES = 1 << 2;
 
     // PLAYER's known: whether hunger, saturation and XP are known, and whether the selected slot is.
     public static final int KNOWN_STATS = 1;
@@ -465,6 +471,20 @@ public final class GameMessages {
             default -> into.put((byte) values[0]).put((byte) values[1]);
         }
         return into;
+    }
+
+    /**
+     * Appends an ACTION_RESULTS message of one result to the messages in {@code into}, which is in write mode, and returns {@code into},
+     * or a bigger copy when it had no room. {@code detail} holds the result's {@code detailBytes} bytes from its position, which stays.
+     */
+    public static ByteBuffer appendActionResult(ByteBuffer into, int request, int code, ByteBuffer detail, int detailBytes) {
+        int bytes = Messages.HEADER_BYTES + 2 + 4 + 1 + 4 + detailBytes;
+        if (into.remaining() < bytes) {
+            into = ByteBuffer.allocate(Math.max(into.capacity() * 2, into.position() + bytes)).put(into.flip());
+        }
+        into.order(ByteOrder.LITTLE_ENDIAN).putInt(bytes - Messages.LENGTH_BYTES).put(ACTION_RESULTS).putShort((short) 1).putInt(request)
+                .put((byte) code).putInt(detailBytes).put(into.position(), detail, detail.position(), detailBytes);
+        return into.position(into.position() + detailBytes);
     }
 
     /**

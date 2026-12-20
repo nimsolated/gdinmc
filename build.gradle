@@ -246,6 +246,9 @@ tasks.matching { it.name == 'runServerCheck' }.configureEach {
         if (!serverCheckLog.text.contains('[server check] Saved data round-trip')) {
             throw new GradleException("A pig's saved data did not survive its payload, see ${serverCheckLog}")
         }
+        if (!serverCheckLog.text.contains('[server check] Writes round-trip')) {
+            throw new GradleException("A game's time and weather did not survive their payloads and the server, see ${serverCheckLog}")
+        }
     }
 }
 

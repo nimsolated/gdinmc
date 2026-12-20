@@ -24,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * One running game's reading of the world (ADR 0007). Each client tick it answers the block, biome and light queries the game asked
- * since the last one and hands its saved-data queries to {@link ServerValues}, sends in ENTITIES what changed of the entities the
+ * since the last one and hands its saved-data queries to {@link ServerValues} and its actions to {@link ServerWrites}, sends in ENTITIES what changed of the entities the
  * client tracks, each near when it touches the regions the game's blocks were last read for, then sends the world's values in WORLD,
  * which closes the tick. A text goes out in STRINGS before the first message that names it. One for each live game, in that game's
  * placement. Main thread only.
@@ -64,6 +64,7 @@ final class GameWorld implements Queries.Reader {
         this.level = level;
         answers = game.queries().answer(this, placement, answers.clear());
         this.level = null;
+        ServerWrites.collect(game);
         int dimension = strings.index(level.dimension(), GameWorld::keyText);
         entityMessages = entities.scan(reader.start(level), cells, entityMessages.clear());
         // Before the entities, the answers and WORLD, which name the new texts.
@@ -77,7 +78,7 @@ final class GameWorld implements Queries.Reader {
             game.send(answers.flip());
         }
         long dayTime = level.getDayTime();
-        int flags = ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0;
+        int flags = (ServerValues.on() ? GameMessages.WORLD_SERVER_VALUES : 0) | ServerWrites.flags();
         worldMessage = GameMessages.encodeWorld(worldMessage, (int) level.getGameTime(), flags, (int) Math.floorMod(dayTime, TICKS_PER_DAY),
                 (int) Math.floorDiv(dayTime, TICKS_PER_DAY), level.getRainLevel(1), level.getThunderLevel(1), dimension);
         game.send(worldMessage);
