@@ -65,7 +65,7 @@ func _init(send: Callable) -> void:
 ## The messages that answer [param offer], a decoded SHARE_OFFER: a SHARE_STATE, then a SHARE_POOL when the game shares.
 func answer(offer: Dictionary) -> Array[PackedByteArray]:
 	close()
-	var reason := reason_not_shared(offer, describe(), RenderingServer.get_current_rendering_method())
+	var reason := reason_not_shared(offer, describe())
 	var pool := {}
 	if reason.is_empty():
 		pool = _library.create_pool(POOL_SLOTS, offer[&"size"])
@@ -175,17 +175,15 @@ func close() -> void:
 	_state = State.NO_POOL
 
 
-## Why the game cannot share with the Minecraft that sent [param offer], given the library's [param described] renderer and the
-## game's [param rendering_method], or "" when it can.
-static func reason_not_shared(offer: Dictionary, described: Dictionary, rendering_method: String) -> String:
+## Why the game cannot share with the Minecraft that sent [param offer], given the library's [param described] renderer, or "" when
+## it can.
+static func reason_not_shared(offer: Dictionary, described: Dictionary) -> String:
 	if described.has(&"reason"):
 		return described[&"reason"]
 	if offer[&"kinds"] & described[&"kind"] == 0:
 		return "Minecraft's GL cannot import %s images" % described[&"backend"]
 	if offer[&"adapter"] != described[&"adapter"]:
 		return "Minecraft and the game draw on different GPUs"
-	if rendering_method == "mobile":
-		return "On Mobile the game draws its pictures in half floats, which it does not share yet"
 	var size: Vector2i = offer[&"size"]
 	if size.x <= 0 or size.y <= 0:
 		return "Minecraft's window has no size"

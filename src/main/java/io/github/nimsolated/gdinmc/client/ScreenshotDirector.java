@@ -593,12 +593,12 @@ public final class ScreenshotDirector {
     }
 
     /**
-     * Whether the games must share their pictures: on Forward+ the run's games draw with D3D12 on Windows and with Vulkan on Linux, the
-     * drivers that share there, unless the offer is held back.
+     * Whether the games must share their pictures: on Forward+ and Mobile the run's games draw with D3D12 on Windows and with Vulkan on
+     * Linux, the drivers that share there, unless the offer is held back.
      */
     private static boolean sharesInThisRun() {
         String system = System.getProperty("os.name");
-        return renderer().equals("forward_plus") && (system.startsWith("Windows") || system.startsWith("Linux"))
+        return (renderer().equals("forward_plus") || renderer().equals("mobile")) && (system.startsWith("Windows") || system.startsWith("Linux"))
                 && !"off".equals(System.getProperty("gdinmc.testShare"));
     }
 

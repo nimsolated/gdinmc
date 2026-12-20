@@ -82,9 +82,9 @@ edge of Minecraft's window at the same pixel size, and sends back the picture wi
 their distance, so blocks and entities in front of them hide them and they hide what is behind them, and Minecraft's fog covers
 them as it covers blocks. Transparent pixels blend over the world after Minecraft's water and glass. A transparent pixel with no
 opaque pixel of the game behind it, such as a particle against the sky, draws over everything. The game is lit only by its own
-lights and environment, not by Minecraft's daylight or block light. On Forward+ the game reads each pixel's distance from the
-depth it drew the picture with, once its own Compositor effects have run, and on Compatibility and Mobile a second camera draws
-the world again for it.
+lights and environment, not by Minecraft's daylight or block light. On Forward+ and Mobile the game reads each pixel's distance
+from the depth it drew the picture with, once its own Compositor effects have run, and on Compatibility a second camera draws the
+world again for it.
 
 The game draws only the part of the picture where its objects can show. Twenty times a second it sends Minecraft the boxes round
 the meshes, particle systems and fog volumes the picture's camera can draw, one box per 16-block cell of the game's space. Minecraft
@@ -98,8 +98,8 @@ When the game draws on Minecraft's GPU with D3D12 on Windows or Vulkan on Linux,
 they are, instead of reading it back and sending it over its connection. Godot draws with Vulkan on Windows unless the project
 says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. On Linux Godot's default
 Vulkan shares, and Minecraft pulls the game's images with `pidfd_getfd`, which needs Linux 5.6 or newer and
-`kernel.yama.ptrace_scope` at 0 or 1, as most distributions set it. It works on Forward+ for now. On Compatibility, Mobile, Vulkan
-on Windows and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
+`kernel.yama.ptrace_scope` at 0 or 1, as most distributions set it. It works on Forward+ and Mobile. On Compatibility, Vulkan on
+Windows and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
 before. When you resize Minecraft's window, the game makes new images for the new size once the size has
 held for a moment, and the pictures come over the connection until then. Minecraft's log says which way each game's pictures come,
 and why. Turn off Share game pictures on
@@ -499,7 +499,7 @@ handles' properties, the keys that `get_block` and `get_light` give, the limits 
 `set_value`, `can_use_values`, `ValueSide`, `write_failed` and its reasons, the limits of changes, commands and paths, the server
 configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`,
 `serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, the client config `allowGameWrites`,
-`get_brightness`, `light_environment`, the Bridge's `depth_effect.gd` and the sample's `noop_effect.gd`.
+`get_brightness`, `light_environment`, the Bridge's `depth_effect.gd` and `colour_pass.gd`, and the sample's `noop_effect.gd`.
 
 ## Watching
 
@@ -616,11 +616,11 @@ game autoload, which the Bridge writes at every Play the editor takes. It waits 
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Each game must answer Minecraft's offer to
 share its pictures, and on Compatibility, which has no RenderingDevice, it must say so. Both games' pictures must then show. On
-Forward+ on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read back right.
+Forward+ and Mobile on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read back right.
 Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then logs the
-pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ a shared
+pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ and Mobile a shared
 picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer
-measures again at 1920x1080. On Forward+ both games must share again at that size, and again once the window is back at 1280x720.
+measures again at 1920x1080. On Forward+ and Mobile both games must share again at that size, and again once the window is back at 1280x720.
 Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep sharing, and
 only game 1's shared GL objects may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
 leaves no body, picture or shared GL object behind, and `project.godot` holds no game autoload afterwards. Last,
@@ -659,8 +659,9 @@ a second and the HUD's orange over the screen with the sky round it; both games 
 1; and the Environment a game lit, full at noon and dimmed at midnight. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
-Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures. CI runs both: the
-Forward+ run draws the games with Mesa's software Vulkan, whose images Mesa's software OpenGL imports.
+Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures.
+`-Pgdinmc.renderer=mobile` does the same on Mobile. CI runs all three: the Forward+ and Mobile runs draw the games with Mesa's
+software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
 `-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
 

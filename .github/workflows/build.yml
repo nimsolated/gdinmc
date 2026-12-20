@@ -101,6 +101,8 @@ jobs:
           # the run checks that the games share their pictures on the GPU.
           - renderer: forward-plus
             arguments: -Pgdinmc.renderer=forward_plus
+          - renderer: mobile
+            arguments: -Pgdinmc.renderer=mobile
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

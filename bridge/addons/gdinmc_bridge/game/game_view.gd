@@ -2,8 +2,8 @@ extends Node
 
 ## The game's picture of its world, which Minecraft lays over its own frame. A camera in a SubViewport stands where each VIEW from
 ## the mod puts it, at Minecraft's camera with its bobbing, and draws the world the game's scene lives in on a clear background.
-## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader, and on Forward+ depth_effect.gd
-## packs it from the picture's own draw instead. Both go back on the view link, the game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
+## A second camera at the same place gives each pixel's distance, packed by world_depth.gdshader, and on Forward+ and Mobile
+## depth_effect.gd packs it from the picture's own draw instead. Both go back on the view link, the game's second connection to the mod. Godot plays the game's sound, heard from the first camera. The game's own window draws no
 ## 3D, and the mod keeps it behind Minecraft's window. A VIEW_BOUNDS tells the mod what the world draws, so a VIEW asks only for
 ## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
 ## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
@@ -15,6 +15,7 @@ signal connection_lost
 const BridgeConnection := preload("../bridge_connection.gd")
 const BridgeProtocol := preload("../bridge_protocol.gd")
 const DepthEffect := preload("depth_effect.gd")
+const ColourPass := preload("colour_pass.gd")
 const FrameCapture := preload("../frame_capture.gd")
 const GameProtocol := preload("game_protocol.gd")
 const InputInjector := preload("../input_injector.gd")
@@ -46,14 +47,16 @@ var _picture_camera := Camera3D.new()
 var _depth: SubViewport
 var _depth_camera: Camera3D
 var _depth_material: ShaderMaterial
-## On Forward+: the pass that packs the depth, the picture camera's Compositor that runs it after the game's effects, and the
+## On Forward+ and Mobile: the pass that packs the depth, the picture camera's Compositor that runs it after the game's effects, and the
 ## game's effects it last took.
 var _depth_effect: DepthEffect
+## On Mobile: the pass that makes the half-float picture into the bytes the share and the view link take.
+var _colour_pass: ColourPass
 var _compositor := Compositor.new()
 var _game_effects: Array[CompositorEffect] = []
 ## Every WorldEnvironment in the tree, as a set: a camera's Compositor replaces the world's, so the picture camera's takes its effects.
 var _world_environments: Dictionary[WorldEnvironment, bool] = {}
-## On Forward+: the texture the pass writes, on the RenderingDevice and as the RenderingServer's, and its size.
+## On Forward+ and Mobile: the texture the pass writes, on the RenderingDevice and as the RenderingServer's, and its size.
 var _depth_texture := RID()
 var _depth_picture := RID()
 var _depth_size := Vector2i.ZERO
@@ -117,8 +120,10 @@ func _ready() -> void:
 	for setting in QUALITY_SETTINGS:
 		_picture.set(setting, root.get(setting))
 	_picture.transparent_bg = true
-	# Mobile's clear target keeps 2 bits of alpha, so there the picture is drawn in half floats and made 8-bit sRGB when read.
+	# Mobile's clear target keeps 2 bits of alpha, so there the picture is drawn in half floats and colour_pass.gd makes it bytes.
 	_picture.use_hdr_2d = RenderingServer.get_current_rendering_method() == "mobile"
+	if _picture.use_hdr_2d:
+		_colour_pass = ColourPass.new()
 	_picture.audio_listener_enable_3d = true
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		plain_environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
@@ -128,7 +133,7 @@ func _ready() -> void:
 		plain_environment.ambient_light_color = ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color")
 	_picture_camera.cull_mask &= ~DEPTH_LAYER
 	var pairs: Array[Array] = [[_picture, _picture_camera]]
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
+	if RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]:
 		_depth_effect = DepthEffect.new()
 		_compositor.compositor_effects = [_depth_effect]
 		_picture_camera.compositor = _compositor
@@ -441,17 +446,18 @@ func _on_frame_post_draw() -> void:
 		return
 	var view := _drawn_view
 	_drawn_view = -1
+	var colour_picture := _picture.get_texture().get_rid()
+	if _colour_pass:
+		colour_picture = _colour_pass.run(colour_picture, _picture.size)
 	var depth_picture := _depth_picture if _depth_effect else _depth.get_texture().get_rid()
-	var route := _picture_share.copy(view, _picture.get_texture().get_rid(), depth_picture, _picture.size)
+	var route := _picture_share.copy(view, colour_picture, depth_picture, _picture.size)
 	if route == PictureShare.Route.SHARED:
 		return
-	var colour := _picture.get_texture().get_image()
 	# A ViewportTexture's RID is a proxy, which Compatibility reads as empty, so a viewport's picture is read through its texture.
+	var colour := RenderingServer.texture_2d_get(colour_picture) if _colour_pass else _picture.get_texture().get_image()
 	var depth := RenderingServer.texture_2d_get(depth_picture) if _depth_effect else _depth.get_texture().get_image()
 	if colour == null or depth == null or colour.get_size() != depth.get_size():
 		return
-	if colour.get_format() == Image.FORMAT_RGBAH:
-		colour.linear_to_srgb()
 	for image: Image in [colour, depth]:
 		if image.get_format() != Image.FORMAT_RGBA8:
 			image.convert(Image.FORMAT_RGBA8)
