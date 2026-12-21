@@ -525,11 +525,9 @@ shape = SubResource("BoxShape3D_high_step")
 mesh = SubResource("BoxMesh_high_step")
 surface_material_override/0 = SubResource("StandardMaterial3D_step")
 
-[node name="MinecraftProbe" type="Node3D" parent="." node_paths=PackedStringArray("cull_view_from", "cull_view_to")]
+[node name="MinecraftProbe" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 2, -6)
 script = ExtResource("6_minecraft_probe")
-cull_view_from = NodePath("../ShadowLamp")
-cull_view_to = NodePath("../ShadowTarget")
 
 [node name="InMinecraft" type="MeshInstance3D" parent="MinecraftProbe"]
 transform = Transform3D(0.3, 0, 0, 0, 0.3, 0, 0, 0, 0.3, 0, 0, 0)
@@ -665,12 +663,6 @@ mesh = SubResource("BoxMesh_box")
 transform = Transform3D(0.64, 0, 0, 0, 0.64, 0, 0, 0, 0.64, 16.5, 0, 0)
 
 [node name="Mesh" type="MeshInstance3D" parent="MinecraftProbe/Dimmed"]
-mesh = SubResource("BoxMesh_box")
-
-[node name="Culled" type="StaticBody3D" parent="MinecraftProbe"]
-transform = Transform3D(0.65, 0, 0, 0, 0.65, 0, 0, 0, 0.65, 17.5, 0, 0)
-
-[node name="Mesh" type="MeshInstance3D" parent="MinecraftProbe/Culled"]
 mesh = SubResource("BoxMesh_box")
 
 [node name="PigBall" type="RigidBody3D" parent="MinecraftProbe"]

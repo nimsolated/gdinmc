@@ -33,8 +33,6 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
-import org.joml.Matrix4f;
-import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -71,9 +69,6 @@ public final class GameViewRenderer {
     private static final ShownGame[] GAMES = new ShownGame[GameLink.MAX_GAMES];
 
     private static @Nullable ShaderInstance shader;
-    /** Minecraft's projection times its model view in the last frame, and its camera then, for the client test run. */
-    private static final Matrix4f LAST_CLIP = new Matrix4f();
-    private static Vec3 lastCamera = Vec3.ZERO;
     /** Whether the player was told this session that a shader pack keeps the games out of its light. */
     private static boolean toldOfThePack;
     private static @Nullable Uniform gameNearFar;
@@ -207,8 +202,6 @@ public final class GameViewRenderer {
         event.getProjectionMatrix().get(PROJECTION);
         event.getModelViewMatrix().get(MODEL_VIEW);
         Vec3 camera = event.getCamera().getPosition();
-        LAST_CLIP.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
-        lastCamera = camera;
         UploadBuffers.deleteRetired();
         for (ShownGame game : GAMES) {
             GameLink.View view = game == null ? null : game.game.view();
@@ -249,22 +242,6 @@ public final class GameViewRenderer {
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         toldOfThePack = false;
-    }
-
-    /**
-     * For the client test run: the pixel of Minecraft's last frame, counted from its top left, that shows the world point x, y, z, or
-     * false when the point is behind the camera.
-     */
-    static boolean screenPixel(double x, double y, double z, int[] pixel) {
-        Vector4f clip = LAST_CLIP.transform(new Vector4f((float) (x - lastCamera.x), (float) (y - lastCamera.y), (float) (z - lastCamera.z),
-                1f));
-        if (clip.w <= 0) {
-            return false;
-        }
-        var target = Minecraft.getInstance().getMainRenderTarget();
-        pixel[0] = (int) ((clip.x / clip.w * 0.5f + 0.5f) * target.width);
-        pixel[1] = (int) ((0.5f - clip.y / clip.w * 0.5f) * target.height);
-        return true;
     }
 
     /** Draws the shown games' pictures and returns whether any showed. */
