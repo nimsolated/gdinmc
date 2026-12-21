@@ -120,6 +120,11 @@ public final class ScreenshotDirector {
     private static final float CULLED_SCALE = 0.65f;
     /** The Culled marker stands 2 blocks over the game's origin, and 3 once it has risen. */
     private static final double CULLED_RISEN = 2.5;
+    /**
+     * How long the run waits for the wall's change to reach Godot's occlusion culling. Godot builds its occluders on a thread, and
+     * under CI's software rendering the culling view drew the change 16.6 seconds after the game built the occluder.
+     */
+    private static final int TICKS_FOR_THE_OCCLUDER = 1800;
     /** The field of view the run starts at: Minecraft's default. */
     private static final int RUN_FOV = 70;
     /** How near the panel's centre the game's origin must be. */
@@ -308,7 +313,8 @@ public final class ScreenshotDirector {
             case CHECKING_THE_SHADOW -> {
                 pixelAt = inGame(SHADOW_TARGET);
                 if (waitUntil(2 * brightness(pixel) <= brightness(litPixel) && (!OCCLUSION || culled()),
-                        "a stone wall's shadow on the ShadowTarget, lit %s, now %s%s".formatted(colour(litPixel), colour(pixel), culledText()))) {
+                        "a stone wall's shadow on the ShadowTarget, lit %s, now %s%s".formatted(colour(litPixel), colour(pixel), culledText()),
+                        OCCLUSION ? TICKS_FOR_THE_OCCLUDER : TICKS_TO_WAIT_FOR_GODOT)) {
                     shadowPixel = pixel;
                     pendingShot = "casters_wall.png";
                     wallGone = false;
@@ -324,7 +330,7 @@ public final class ScreenshotDirector {
                 }
                 if (waitUntil(wallGone && grey(pixel) && 4 * brightness(pixel) >= 3 * brightness(litPixel) && !culledWhereChecked(),
                         "the ShadowTarget lit again without the wall, lit %s, now %s%s".formatted(colour(litPixel), colour(pixel),
-                                culledText()))) {
+                                culledText()), OCCLUSION ? TICKS_FOR_THE_OCCLUDER : TICKS_TO_WAIT_FOR_GODOT)) {
                     LOGGER.info("[screenshots] Minecraft's stone wall darkened the game's ShadowTarget from {} to {}, and without it the"
                             + " target is lit again at {}", colour(litPixel), colour(shadowPixel), colour(pixel));
                     if (OCCLUSION) {
