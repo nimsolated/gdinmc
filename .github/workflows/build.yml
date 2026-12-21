@@ -100,7 +100,7 @@ jobs:
           # The games draw with Vulkan on Mesa's lavapipe and Minecraft with OpenGL on llvmpipe, which imports lavapipe's images, so
           # the run checks that the games share their pictures on the GPU.
           - renderer: forward-plus
-            arguments: -Pgdinmc.renderer=forward_plus
+            arguments: -Pgdinmc.renderer=forward_plus -Pgdinmc.occlusion=on
           - renderer: mobile
             arguments: -Pgdinmc.renderer=mobile
     runs-on: ubuntu-latest
