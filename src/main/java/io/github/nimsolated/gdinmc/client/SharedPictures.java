@@ -41,8 +41,6 @@ final class SharedPictures<T extends Shared> {
     private static final int UUID_BYTES = 16;
     /** [P] How long a new window size holds before Minecraft offers a pool of that size, so a dragged edge makes one pool, not dozens. */
     private static final long RESIZE_SETTLE_NANOS = 300_000_000L;
-    /** The GL textures, memory objects and syncs every game's pool holds, for the client test run. */
-    private static int liveObjects;
     /** The kinds and adapter id every game's SHARE_OFFER carries, found once, as Minecraft's GL and GPU stay the same. */
     private static int offerKinds;
     private static byte @Nullable [] offerAdapter;
@@ -83,9 +81,6 @@ final class SharedPictures<T extends Shared> {
     private @Nullable T shown;
     /** The pool went while the screen showed one of its pictures. */
     private boolean shownFreed;
-    private long picturesShared;
-    /** The GL textures, memory objects and syncs this game's pool holds. */
-    private int objects;
 
     private SharedPictures(String owner, String what, String link, int... formats) {
         this.owner = owner;
@@ -124,7 +119,7 @@ final class SharedPictures<T extends Shared> {
                 LOGGER.info("{} sends its {} over {}: {}", owner, what, this.link, state.reason());
             }
         }
-        link.sharedPictures().giveBackLeft(SharedPictures::signalled, this::deleteSync);
+        link.sharedPictures().giveBackLeft(SharedPictures::signalled, GL32::glDeleteSync);
     }
 
     /**
@@ -161,10 +156,6 @@ final class SharedPictures<T extends Shared> {
         if (shown != null && shown != shared) {
             // Every draw from the slot is in GL's queue before the sync, so it signals once GL is done with the slot.
             link.sharedPictures().leave(shown, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
-            count(1);
-        }
-        if (shared != null && shared != shown) {
-            picturesShared++;
         }
         shown = shared;
     }
@@ -185,16 +176,7 @@ final class SharedPictures<T extends Shared> {
         return textures.length / formats.length;
     }
 
-    Proof proof() {
-        return proof;
-    }
-
-    /** Shared pictures shown so far, for the client test run. */
-    long picturesShared() {
-        return picturesShared;
-    }
-
-    /** The width of the pool's images, or 0 without one, for the client test run. */
+    /** The width of the pool's images, or 0 without one. */
     int poolWidth() {
         return imported == null || textures.length == 0 ? 0 : imported.width();
     }
@@ -209,36 +191,19 @@ final class SharedPictures<T extends Shared> {
         return generation > 0 || neverOffered;
     }
 
-    /** Whether the screen shows a shared picture, for the client test run. */
-    boolean showsShared() {
-        return shown != null;
-    }
-
-    /** The GL objects this game's pool holds, for the client test run. */
-    int objects() {
-        return objects;
-    }
-
-    /** The GL objects every game's pool holds, which the client test run checks are gone once the games are. */
-    static int liveObjects() {
-        return liveObjects;
-    }
-
     /** Frees the pool's GL objects, when the game ends or a newer pool comes. Its slots go nowhere. */
     void free(@Nullable ShareLink<T> link) {
         if (link != null) {
-            link.sharedPictures().forget(this::deleteSync);
+            link.sharedPictures().forget(GL32::glDeleteSync);
         }
         for (int texture : textures) {
             if (texture != 0) {
                 GlStateManager._deleteTexture(texture);
-                count(-1);
             }
         }
         for (int memory : memoryObjects) {
             if (memory != 0) {
                 EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
-                count(-1);
             }
         }
         textures = new int[0];
@@ -294,7 +259,7 @@ final class SharedPictures<T extends Shared> {
      * are on and Minecraft's GL imports D3D12 images, which it does only on Windows. On the render thread.
      */
     static boolean gamesDrawWithD3D12() {
-        if (!sharingOn() || !ClientConfig.DRAW_GAMES_WITH_D3D12.get() || "off".equals(System.getProperty("gdinmc.testD3D12"))) {
+        if (!sharingOn() || !ClientConfig.DRAW_GAMES_WITH_D3D12.get()) {
             return false;
         }
         findOffer();
@@ -302,7 +267,7 @@ final class SharedPictures<T extends Shared> {
     }
 
     private static boolean sharingOn() {
-        return ClientConfig.SHARE_PICTURES.get() && !"off".equals(System.getProperty("gdinmc.testShare"));
+        return ClientConfig.SHARE_PICTURES.get();
     }
 
     private static void findOffer() {
@@ -355,7 +320,6 @@ final class SharedPictures<T extends Shared> {
             textures = new int[pulled.length];
             for (int image = 0; image < pulled.length; image++) {
                 memoryObjects[image] = EXTMemoryObject.glCreateMemoryObjectsEXT();
-                count(1);
                 EXTMemoryObject.glMemoryObjectParameteriEXT(memoryObjects[image], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
                 if (d3d12) {
                     EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
@@ -372,7 +336,6 @@ final class SharedPictures<T extends Shared> {
                     }
                 }
                 textures[image] = GlStateManager._genTexture();
-                count(1);
                 GlStateManager._bindTexture(textures[image]);
                 EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, formats[image % formats.length], pool.width(), pool.height(),
                         memoryObjects[image], 0);
@@ -444,16 +407,6 @@ final class SharedPictures<T extends Shared> {
         link.send(Messages.encodeShareResult(link.pool(), imported.generation(), false, reason));
         LOGGER.warn("{} sends its {} over {}: {}", owner, what, this.link, reason);
         free(link);
-    }
-
-    private void deleteSync(long sync) {
-        GL32.glDeleteSync(sync);
-        count(-1);
-    }
-
-    private void count(int change) {
-        objects += change;
-        liveObjects += change;
     }
 
     private static boolean signalled(long sync) {

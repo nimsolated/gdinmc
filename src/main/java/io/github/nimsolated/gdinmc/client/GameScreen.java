@@ -67,31 +67,6 @@ public final class GameScreen {
         }
     }
 
-    /** For the client test run: whether the 2D of the game in {@code slot} shows over the screen. */
-    static boolean showsOnScreen(int slot) {
-        return GAMES[slot] != null && GAMES[slot].shows(Messages.CANVAS_SCREEN);
-    }
-
-    /** For the client test run: whether the 2D over the screen of the game in {@code slot} is a shared picture. */
-    static boolean showsSharedOnScreen(int slot) {
-        return showsOnScreen(slot) && GAMES[slot].shownShared != null;
-    }
-
-    /** For the client test run: the bytes of the 2D pictures of the game in {@code slot} uploaded so far. */
-    static long bytesShown(int slot) {
-        return GAMES[slot] == null ? 0 : GAMES[slot].bytesShown;
-    }
-
-    /** For the client test run: the shared pictures of the 2D of the game in {@code slot} shown so far. */
-    static long picturesShared(int slot) {
-        return GAMES[slot] == null ? 0 : GAMES[slot].share.picturesShared();
-    }
-
-    /** For the client test run: the GL objects the 2D's pool of the game in {@code slot} holds. */
-    static int sharedObjects(int slot) {
-        return GAMES[slot] == null ? 0 : GAMES[slot].share.objects();
-    }
-
     /** The picture of the first game whose 2D shows on the Editor Monitor's panel, or null when none does. */
     static @Nullable EditorTexture panelPicture() {
         for (Canvas canvas : GAMES) {
@@ -196,7 +171,6 @@ public final class GameScreen {
         /** The answers counted at the last update, and how many of the latest said the 2D had not changed. */
         private long answersSeen;
         private int unchangedInARow;
-        private long bytesShown;
         /** The number, counted from 1, of the newest answer the texture stands for, or a lower one, as it may be newer than counted. */
         private long uploadedNumber;
         private int place = Messages.CANVAS_NONE;
@@ -248,7 +222,6 @@ public final class GameScreen {
                 }
                 texture.upload(pixels, newHead.width(), newHead.height());
                 head = newHead;
-                bytesShown += pixels.remaining();
             });
             // The view link's reader keeps one picture waiting, so a shared one taken here is the newer.
             CanvasShared shared = share.take(view.canvasShare());
