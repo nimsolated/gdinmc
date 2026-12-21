@@ -91,6 +91,9 @@ Minecraft sends the game the full opaque cubes that have an open side in a box 4
 most 20,000, and the game adds them as boxes that only cast shadows. Minecraft scans the box again when you move 8 blocks or more
 from its centre or a block in it changes, at most 4 times a second. Only full cubes cast: slabs, stairs, glass and leaves don't.
 
+With occlusion culling on in the game's project settings, the game asks for the same cubes whatever its lights and builds an
+occluder from them, at most twice a second, so Godot skips drawing what Minecraft's blocks hide.
+
 With Iris and a shader pack on, the pack draws the world in passes of its own that would cover the game's picture. GDinMC then draws
 the picture over the finished frame instead. Minecraft's blocks still hide the game, but the game gets none of the pack's light,
 shadows or effects, and GDinMC says so once in chat.
@@ -677,6 +680,9 @@ Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Li
 `-Pgdinmc.renderer=mobile` does the same on Mobile. CI runs all three: the Forward+ and Mobile runs draw the games with Mesa's
 software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
+`-Pgdinmc.occlusion=on` `[P]` turns occlusion culling on in the test project, and the run checks that the stone wall hides the
+sample's ShadowTarget from Godot's culling. CI leaves it out: under its software rendering Godot's culling took from 2 seconds to
+more than 90 to see a new occluder.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 

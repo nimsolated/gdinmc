@@ -169,6 +169,8 @@ func _make_depth_viewport() -> void:
 	_depth_material = ShaderMaterial.new()
 	_depth.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
 	_depth.positional_shadow_atlas_size = 0
+	# What Minecraft's blocks hide needs no depth either.
+	_depth.use_occlusion_culling = _picture.use_occlusion_culling
 	# Godot's own environment would tone map and fog the packed distances. Plain clear colour and linear keep the bytes whole.
 	_depth_camera.environment = Environment.new()
 	_depth_camera.attributes = CameraAttributesPractical.new()

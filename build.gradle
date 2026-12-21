@@ -53,6 +53,9 @@ neoForge {
             systemProperty 'gdinmc.testProject', testProjectDir.absolutePath
             // -Pgdinmc.renderer=forward_plus runs the games on Forward+, where they share their pictures on the GPU on Windows and Linux.
             systemProperty 'gdinmc.testRenderer', findProperty('gdinmc.renderer') ?: ''
+            // [P] -Pgdinmc.occlusion=on turns occlusion culling on in the test project, and the run checks that Minecraft's blocks hide
+            // what is behind them from Godot's culling.
+            systemProperty 'gdinmc.testOcclusion', findProperty('gdinmc.occlusion') ?: ''
             programArgument '--width'
             programArgument '1280'
             programArgument '--height'
@@ -195,9 +198,15 @@ var prepareTestProject = tasks.register('prepareTestProject', Sync) {
         exclude 'test/**', 'reports/**', 'addons/gdUnit4/**', 'addons/gdinmc_bridge/**', '.godot/**'
         filesMatching('project.godot') {
             // [P] -Pgdinmc.msaa=on draws the games with MSAA 4x at half their 3D resolution, where their depth comes out differently.
-            var msaa = findProperty('gdinmc.msaa') == 'on'
+            var settings = []
+            if (findProperty('gdinmc.msaa') == 'on') {
+                settings += ['anti_aliasing/quality/msaa_3d=2', 'scaling_3d/scale=0.5']
+            }
+            if (findProperty('gdinmc.occlusion') == 'on') {
+                settings += 'occlusion_culling/use_occlusion_culling=true'
+            }
             filter { String line ->
-                line.contains('gdinmc_bridge') ? null : msaa && line == '[rendering]' ? line + '\n\nanti_aliasing/quality/msaa_3d=2\nscaling_3d/scale=0.5' : line
+                line.contains('gdinmc_bridge') ? null : settings && line == '[rendering]' ? line + '\n\n' + settings.join('\n') : line
             }
         }
     }

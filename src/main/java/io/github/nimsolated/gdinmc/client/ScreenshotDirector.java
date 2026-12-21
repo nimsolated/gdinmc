@@ -114,6 +114,17 @@ public final class ScreenshotDirector {
      * The marker is a body with no shape, so the game sends its transform.
      */
     private static final float ORIGIN_SCALE = 0.28f;
+    /** {@code -Pgdinmc.occlusion=on} turns Godot's occlusion culling on in the test project, and the run checks it with the wall. */
+    private static final boolean OCCLUSION = "on".equals(System.getProperty("gdinmc.testOcclusion"));
+    /** The scale of the sample's Culled marker, which rises by 1 while Godot's occlusion culling hides objects behind Minecraft's blocks. */
+    private static final float CULLED_SCALE = 0.65f;
+    /** The Culled marker stands 2 blocks over the game's origin, and 3 once it has risen. */
+    private static final double CULLED_RISEN = 2.5;
+    /**
+     * How long the run waits for the wall's change to reach Godot's occlusion culling. Godot builds its occluders on a thread, and
+     * under CI's software rendering the culling view drew the change 16.6 seconds after the game built the occluder.
+     */
+    private static final int TICKS_FOR_THE_OCCLUDER = 1800;
     /** The field of view the run starts at: Minecraft's default. */
     private static final int RUN_FOV = 70;
     /** How near the panel's centre the game's origin must be. */
@@ -291,8 +302,9 @@ public final class ScreenshotDirector {
             case CHECKING_THE_LIT_TARGET -> {
                 pixelAt = inGame(SHADOW_TARGET);
                 // Game 0's first picture comes in this phase.
-                if (waitUntil(grey(pixel) && brightness(pixel) >= LIT, "the ShadowLamp to light the ShadowTarget, whose pixel is %s"
-                        .formatted(colour(pixel)), TICKS_FOR_THE_FIRST_PICTURE)) {
+                if (waitUntil(grey(pixel) && brightness(pixel) >= LIT && !culledWhereChecked(),
+                        "the ShadowLamp to light the ShadowTarget, whose pixel is %s%s".formatted(colour(pixel), culledText()),
+                        TICKS_FOR_THE_FIRST_PICTURE)) {
                     litPixel = pixel;
                     runCommands(minecraft, List.of(wall("minecraft:stone")));
                     enter(Phase.CHECKING_THE_SHADOW);
@@ -300,8 +312,9 @@ public final class ScreenshotDirector {
             }
             case CHECKING_THE_SHADOW -> {
                 pixelAt = inGame(SHADOW_TARGET);
-                if (waitUntil(2 * brightness(pixel) <= brightness(litPixel), "a stone wall's shadow on the ShadowTarget, lit %s, now %s"
-                        .formatted(colour(litPixel), colour(pixel)))) {
+                if (waitUntil(2 * brightness(pixel) <= brightness(litPixel) && (!OCCLUSION || culled()),
+                        "a stone wall's shadow on the ShadowTarget, lit %s, now %s%s".formatted(colour(litPixel), colour(pixel), culledText()),
+                        OCCLUSION ? TICKS_FOR_THE_OCCLUDER : TICKS_TO_WAIT_FOR_GODOT)) {
                     shadowPixel = pixel;
                     pendingShot = "casters_wall.png";
                     wallGone = false;
@@ -315,10 +328,14 @@ public final class ScreenshotDirector {
                     runCommands(minecraft, List.of(wall("minecraft:air")));
                     wallGone = true;
                 }
-                if (waitUntil(wallGone && grey(pixel) && 4 * brightness(pixel) >= 3 * brightness(litPixel),
-                        "the ShadowTarget lit again without the wall, lit %s, now %s".formatted(colour(litPixel), colour(pixel)))) {
+                if (waitUntil(wallGone && grey(pixel) && 4 * brightness(pixel) >= 3 * brightness(litPixel) && !culledWhereChecked(),
+                        "the ShadowTarget lit again without the wall, lit %s, now %s%s".formatted(colour(litPixel), colour(pixel),
+                                culledText()), OCCLUSION ? TICKS_FOR_THE_OCCLUDER : TICKS_TO_WAIT_FOR_GODOT)) {
                     LOGGER.info("[screenshots] Minecraft's stone wall darkened the game's ShadowTarget from {} to {}, and without it the"
                             + " target is lit again at {}", colour(litPixel), colour(shadowPixel), colour(pixel));
+                    if (OCCLUSION) {
+                        LOGGER.info("[screenshots] Godot's occlusion culling hid the ShadowTarget behind the wall and drew it again without");
+                    }
                     pixelAt = null;
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
@@ -460,6 +477,23 @@ public final class ScreenshotDirector {
             }
         }
         return -1;
+    }
+
+    /** Whether game 0's Culled marker has risen. */
+    private static boolean culled() {
+        double[] marker = markerPlace(0, CULLED_SCALE);
+        double[] origin = markerPlace(0, ORIGIN_SCALE);
+        return marker != null && origin != null && marker[1] - origin[1] > CULLED_RISEN;
+    }
+
+    /** Whether the run checks occlusion culling and game 0's Culled marker has risen. */
+    private static boolean culledWhereChecked() {
+        return OCCLUSION && culled();
+    }
+
+    /** What a failed wait says of the Culled marker, on a run that checks it. */
+    private static String culledText() {
+        return OCCLUSION ? ", and the Culled marker is " + (culled() ? "up" : "down") : "";
     }
 
     /** How many games have sent the sample's Origin marker, each in its own slot. */
