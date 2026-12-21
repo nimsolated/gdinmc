@@ -11,8 +11,11 @@ import io.github.nimsolated.gdinmc.game.Queries;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.CanvasFrameHead;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasShared;
 import io.github.nimsolated.gdinmc.protocol.Messages.SharePool;
 import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
+import io.github.nimsolated.gdinmc.protocol.Messages.Shared;
+import io.github.nimsolated.gdinmc.protocol.Messages.ViewShared;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewBounds;
 import io.github.nimsolated.gdinmc.protocol.Messages.ViewFrameHead;
 import java.io.EOFException;
@@ -361,6 +364,8 @@ public final class GameLink implements AutoCloseable {
                     }
                     ByteBuffer pixels = view.canvas.next(head.pixelBytes());
                     EditorSession.readFully(view.channel, pixels);
+                    // Newer than a 2D waiting in a shared slot, which goes back first.
+                    view.canvasShare.slots.giveBackWaiting();
                     view.canvas.publish(pixels.flip(), head);
                     continue;
                 }
@@ -382,17 +387,30 @@ public final class GameLink implements AutoCloseable {
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.SHARE_STATE && payloadLength <= Messages.MAX_SHARE_STATE_BYTES) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
-                    view.shareState = Messages.decodeShareState(boundsBytes.flip());
+                    ShareState state = Messages.decodeShareState(boundsBytes.flip());
+                    view.poolLink(state.pool()).state = state;
                     continue;
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.SHARE_POOL && payloadLength <= Messages.MAX_SHARE_POOL_BYTES) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
-                    view.sharePool = Messages.decodeSharePool(boundsBytes.flip());
+                    SharePool pool = Messages.decodeSharePool(boundsBytes.flip());
+                    view.poolLink(pool.pool()).sharePool = pool;
                     continue;
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_SHARED && payloadLength <= Messages.MAX_VIEW_SHARED_BYTES) {
                     EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
-                    view.sharedPictures.arrive(Messages.decodeViewShared(boundsBytes.flip()));
+                    ViewShared shared = Messages.decodeViewShared(boundsBytes.flip());
+                    // Only this thread writes it.
+                    view.newestSharedView = Math.max(view.newestSharedView, shared.view());
+                    view.worldShare.slots.arrive(shared);
+                    continue;
+                }
+                if (header.get(Messages.LENGTH_BYTES) == Messages.CANVAS_SHARED && payloadLength <= Messages.MAX_CANVAS_SHARED_BYTES) {
+                    EditorSession.readFully(view.channel, boundsBytes.clear().limit(payloadLength));
+                    CanvasShared shared = Messages.decodeCanvasShared(boundsBytes.flip());
+                    view.canvasShare.slots.arrive(shared);
+                    // It answers a FRAME_CREDIT, as a CANVAS_FRAME does. A pool's first only proves the pool and never shows.
+                    view.canvas.countSharedAnswer(shared.digest().length == 0);
                     continue;
                 }
                 if (header.get(Messages.LENGTH_BYTES) == Messages.VIEW_BOUNDS && payloadLength >= Messages.VIEW_BOUNDS_HEAD_BYTES
@@ -574,10 +592,10 @@ public final class GameLink implements AutoCloseable {
         /** Whether the game captures the mouse, and its pointer's shape, as it last said; it says nothing until either changes. */
         private volatile boolean mouseCaptured;
         private volatile int cursorShape;
-        private volatile @Nullable ShareState shareState;
-        private volatile @Nullable SharePool sharePool;
-        private final PictureSlots sharedPictures = new PictureSlots(
-                shared -> send(Messages.encodeSlotReturn(shared.generation(), shared.slot())));
+        private final PoolLink<ViewShared> worldShare = new PoolLink<>(Messages.POOL_WORLD);
+        private final PoolLink<CanvasShared> canvasShare = new PoolLink<>(Messages.POOL_CANVAS);
+        /** The newest VIEW a shared picture answered, or -1. */
+        private volatile int newestSharedView = -1;
 
         private View(SocketChannel channel, long window, long process) {
             this.channel = channel;
@@ -618,19 +636,27 @@ public final class GameLink implements AutoCloseable {
             return canvasPlace;
         }
 
-        /** The game's answer to the mod's SHARE_OFFER, or null before it answers. */
-        public @Nullable ShareState shareState() {
-            return shareState;
+        /** The pool the game shares its world's pictures through. */
+        public ShareLink<ViewShared> worldShare() {
+            return worldShare;
         }
 
-        /** The game's pool of shared images, or null before it makes one. */
-        public @Nullable SharePool sharePool() {
-            return sharePool;
+        /** The pool the game shares its 2D over Minecraft's screen through. */
+        public ShareLink<CanvasShared> canvasShare() {
+            return canvasShare;
         }
 
-        /** The pictures the game put into its pool's slots. */
-        public PictureSlots sharedPictures() {
-            return sharedPictures;
+        /** The newest VIEW a shared picture answered, or -1. */
+        public int newestSharedView() {
+            return newestSharedView;
+        }
+
+        private PoolLink<?> poolLink(int pool) throws ProtocolException {
+            return switch (pool) {
+                case Messages.POOL_WORLD -> worldShare;
+                case Messages.POOL_CANVAS -> canvasShare;
+                default -> throw new ProtocolException("The game's view link named pool %d".formatted(pool));
+            };
         }
 
         /** What the game draws, as its newest VIEW_BOUNDS gave it, or null before the first. */
@@ -653,6 +679,50 @@ public final class GameLink implements AutoCloseable {
                 }
             } catch (IOException e) {
                 EditorSession.closeQuietly(channel);
+            }
+        }
+
+        /** One of the game's pools, which the view link's reader fills. */
+        private final class PoolLink<T extends Shared> implements ShareLink<T> {
+
+            private final int pool;
+            private volatile @Nullable ShareState state;
+            private volatile @Nullable SharePool sharePool;
+            private final PictureSlots<T> slots;
+
+            private PoolLink(int pool) {
+                this.pool = pool;
+                this.slots = new PictureSlots<>(shared -> send(Messages.encodeSlotReturn(pool, shared.generation(), shared.slot())));
+            }
+
+            @Override
+            public int pool() {
+                return pool;
+            }
+
+            @Override
+            public @Nullable ShareState shareState() {
+                return state;
+            }
+
+            @Override
+            public @Nullable SharePool sharePool() {
+                return sharePool;
+            }
+
+            @Override
+            public PictureSlots<T> sharedPictures() {
+                return slots;
+            }
+
+            @Override
+            public void send(ByteBuffer message) {
+                View.this.send(message);
+            }
+
+            @Override
+            public long process() {
+                return process;
             }
         }
     }

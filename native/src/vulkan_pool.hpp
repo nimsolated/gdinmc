@@ -16,16 +16,17 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 #include <vector>
 
-// [P] A game's shared images on Vulkan: for each slot a colour and a depth image, whose memory Minecraft's GL imports by its file
-// descriptor, and the fences that say when the GPU has finished a copy.
+// [P] A game's shared images on Vulkan: for each slot an image in each of the pool's formats, whose memory Minecraft's GL imports
+// by its file descriptor, and the fences that say when the GPU has finished a copy.
 class VulkanPool {
 public:
     // Makes the pool on Godot's own device, or returns null and says why in failure.
-    [[nodiscard]] static std::unique_ptr<VulkanPool> m_create(godot::RenderingDevice &device, int slots, int width, int height,
-            godot::String &failure);
+    [[nodiscard]] static std::unique_ptr<VulkanPool> m_create(godot::RenderingDevice &device, int slots,
+            std::span<const godot::RenderingDevice::DataFormat> formats, int width, int height, godot::String &failure);
     // The device UUID, then the driver UUID, of Godot's GPU, as GL_EXT_memory_object_fd gives Minecraft's. Empty, with the reason in
     // failure, when Godot's GPU cannot export memory as file descriptors.
     [[nodiscard]] static godot::PackedByteArray m_adapterId(godot::RenderingDevice &device, godot::String &failure);

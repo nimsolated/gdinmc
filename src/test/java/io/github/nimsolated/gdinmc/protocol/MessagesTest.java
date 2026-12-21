@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -170,8 +171,9 @@ class MessagesTest {
     @Test
     void shareOfferAndShareStateMatchTheExamples() throws ProtocolException {
         assertArrayEquals(examples.get("share_offer"),
-                bytes(Messages.encodeShareOffer(5, Messages.SHARE_D3D12, HexFormat.of().parseHex("c385010000000000"), 1280, 720)));
-        assertEquals(new Messages.ShareState(false, "no RenderingDevice"), Messages.decodeShareState(payload("share_state")));
+                bytes(Messages.encodeShareOffer(Messages.POOL_CANVAS, 5, Messages.SHARE_D3D12, HexFormat.of().parseHex("c385010000000000"),
+                        1280, 720)));
+        assertEquals(new Messages.ShareState(Messages.POOL_CANVAS, false, "no RenderingDevice"), Messages.decodeShareState(payload("share_state")));
         ByteBuffer payload = payload("share_state");
         assertThrows(ProtocolException.class, () -> Messages.decodeShareState(payload.slice(0, payload.remaining() - 1)));
         assertThrows(ProtocolException.class, () -> Messages.decodeShareState(ByteBuffer.allocate(2)));
@@ -180,11 +182,13 @@ class MessagesTest {
     @Test
     void thePoolsMessagesMatchTheExamples() throws ProtocolException {
         Messages.SharePool pool = Messages.decodeSharePool(payload("share_pool"));
+        assertEquals(Messages.POOL_WORLD, pool.pool());
         assertEquals(5, pool.generation());
         assertEquals(1280, pool.width());
         assertEquals(720, pool.height());
         assertEquals(3735552, pool.memoryBytes());
         assertArrayEquals(new long[] {0x1a4, 0x1a8}, pool.handles());
+        assertEquals(1, pool.slots());
         ByteBuffer poolPayload = payload("share_pool");
         assertThrows(ProtocolException.class, () -> Messages.decodeSharePool(poolPayload.slice(0, poolPayload.remaining() - 1)));
         Messages.ViewShared shared = Messages.decodeViewShared(payload("view_shared"));
@@ -197,8 +201,14 @@ class MessagesTest {
         assertEquals(31, shared.digest()[31]);
         ByteBuffer sharedPayload = payload("view_shared");
         assertThrows(ProtocolException.class, () -> Messages.decodeViewShared(sharedPayload.slice(0, sharedPayload.remaining() - 1)));
-        assertArrayEquals(examples.get("share_result"), bytes(Messages.encodeShareResult(5, false, "GL read other bytes")));
-        assertArrayEquals(examples.get("slot_return"), bytes(Messages.encodeSlotReturn(5, 3)));
+        Messages.CanvasShared canvas = Messages.decodeCanvasShared(payload("canvas_shared"));
+        assertEquals(List.of(5, 2, 3, 4, 2, 1, 1280, 720), List.of(canvas.generation(), canvas.slot(), canvas.x(), canvas.y(), canvas.width(),
+                canvas.height(), canvas.windowWidth(), canvas.windowHeight()));
+        assertArrayEquals(shared.digest(), canvas.digest());
+        ByteBuffer canvasPayload = payload("canvas_shared");
+        assertThrows(ProtocolException.class, () -> Messages.decodeCanvasShared(canvasPayload.slice(0, canvasPayload.remaining() - 1)));
+        assertArrayEquals(examples.get("share_result"), bytes(Messages.encodeShareResult(Messages.POOL_CANVAS, 5, false, "GL read other bytes")));
+        assertArrayEquals(examples.get("slot_return"), bytes(Messages.encodeSlotReturn(Messages.POOL_CANVAS, 5, 3)));
     }
 
     @Test

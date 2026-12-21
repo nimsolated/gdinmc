@@ -2,17 +2,15 @@ package io.github.nimsolated.gdinmc.client;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
-import io.github.nimsolated.gdinmc.editor.GameLink;
-import io.github.nimsolated.gdinmc.game.PictureSlots;
+import io.github.nimsolated.gdinmc.editor.ShareLink;
 import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.SharePool;
 import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
-import io.github.nimsolated.gdinmc.protocol.Messages.ViewShared;
+import io.github.nimsolated.gdinmc.protocol.Messages.Shared;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.EXTMemoryObject;
 import org.lwjgl.opengl.EXTMemoryObjectFD;
@@ -28,15 +26,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * [P] One game's side of sharing its pictures on the GPU (ADR 0009). Once the game's view joins, Minecraft offers the image handles
- * its GL imports, the id of the GPU it draws on and the largest picture it asks for. A game that can share makes a pool of images,
- * which Minecraft pulls from the game's process and imports. The pool's first picture also comes over the view link with a SHA-256 of
- * its bytes: Minecraft reads the slot back once and answers whether the two match, so a driver that imports garbage falls back to the
- * view link by itself. Then the game puts its pictures into the pool's slots, and a slot goes back once Minecraft is done drawing from
- * it. Once a new window size has held for {@link #RESIZE_SETTLE_NANOS}, Minecraft offers again with the next generation, and the game
- * replaces its pool. Lives on the render thread, with the game's {@code ShownGame}.
+ * [P] Minecraft's side of one pool that shares a game's pictures on the GPU (ADR 0009): its world's, or its 2D's over the screen. Once
+ * the game's view joins, Minecraft offers the image handles its GL imports, the id of the GPU it draws on and the largest picture it
+ * asks for. A game that can share makes a pool of images, which Minecraft pulls from the game's process and imports. The pool's first
+ * picture carries a SHA-256 of its bytes: Minecraft reads the slot back once and answers whether the two match, so a driver that
+ * imports garbage falls back to the view link by itself. Then the game puts its pictures into the pool's slots, and a slot goes back
+ * once Minecraft is done drawing from it. Once a new window size has held for {@link #RESIZE_SETTLE_NANOS}, Minecraft offers again with
+ * the next generation, and the game replaces its pool. Lives on the render thread, with the game's {@code ShownGame} or its 2D's
+ * {@code Canvas}.
  */
-final class SharedPictures {
+final class SharedPictures<T extends Shared> {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SharedPictures.class);
     private static final int UUID_BYTES = 16;
@@ -59,6 +58,10 @@ final class SharedPictures {
     }
 
     private final int slot;
+    /** What the pool shares, for the log. */
+    private final String what;
+    /** The GL format of each image in a slot. */
+    private final int[] formats;
     /** Counts the offers to the game, 0 before the first. The wire carries it modulo 256. */
     private int generation;
     /** Sharing is off, or Minecraft's GL imports nothing, so the game is never offered. */
@@ -72,69 +75,85 @@ final class SharedPictures {
     private boolean answerLogged;
     private @Nullable SharePool imported;
     private Proof proof = Proof.WAITING;
-    /** Each slot's colour, then its depth: the memory objects and the textures made from them. */
+    /** Each slot's images in turn, one in each of {@link #formats}: the memory objects and the textures made from them. */
     private int[] memoryObjects = new int[0];
     private int[] textures = new int[0];
     /** The shared picture the screen shows, or null. */
-    private @Nullable ViewShared shown;
+    private @Nullable T shown;
     /** The pool went while the screen showed one of its pictures. */
     private boolean shownFreed;
     private long picturesShared;
     /** The GL textures, memory objects and syncs this game's pool holds. */
     private int objects;
 
-    SharedPictures(int slot) {
+    private SharedPictures(int slot, String what, int... formats) {
         this.slot = slot;
+        this.what = what;
+        this.formats = formats;
     }
 
-    /** Offers to share at the window's size, logs the game's first answer and gives back the slots GL is done with. */
-    void follow(GameLink.View view) {
-        offer(view);
-        ShareState state = view.shareState();
+    /** The pool for the world's pictures of the game in {@code slot}: each slot a colour and the distances as floats. */
+    static SharedPictures<Messages.ViewShared> world(int slot) {
+        return new SharedPictures<>(slot, "pictures", GL11.GL_RGBA8, GL30.GL_R32F);
+    }
+
+    /** The pool for the 2D over the screen of the game in {@code slot}: each slot a colour. */
+    static SharedPictures<Messages.CanvasShared> canvas(int slot) {
+        return new SharedPictures<>(slot, "2D", GL11.GL_RGBA8);
+    }
+
+    /**
+     * Offers to share pictures of up to {@code width}x{@code height}, logs the game's first answer and gives back the slots GL is done
+     * with.
+     */
+    void follow(ShareLink<T> link, int width, int height) {
+        offer(link, width, height);
+        ShareState state = link.shareState();
         if (state != null && !answerLogged) {
             answerLogged = true;
             if (state.shared()) {
-                LOGGER.info("Game {} makes a pool to share its pictures on the GPU", slot);
+                LOGGER.info("Game {} makes a pool to share its {} on the GPU", slot, what);
             } else {
-                LOGGER.info("Game {} sends its pictures over its view link: {}", slot, state.reason());
+                LOGGER.info("Game {} sends its {} over its view link: {}", slot, what, state.reason());
             }
         }
-        view.sharedPictures().giveBackLeft(SharedPictures::signalled, this::deleteSync);
+        link.sharedPictures().giveBackLeft(SharedPictures::signalled, this::deleteSync);
     }
 
     /**
      * The newest picture in a slot since the last frame that may show, or null. It imports the pool of the newest offer first, in place
-     * of the one before. A pool's first picture is only read for the proof, as the same picture came over the view link. A picture that
-     * cannot show goes back at once, and one of a pool a newer one replaced goes nowhere, as the game freed that pool.
+     * of the one before. A pool's first picture is only read for the proof: the world's came over the view link too, and the 2D keeps
+     * its last picture until the next. A picture that cannot show goes back at once, and one of a pool a newer one replaced goes nowhere,
+     * as the game freed that pool.
      */
-    @Nullable ViewShared take(GameLink.View view) {
-        ViewShared shared = view.sharedPictures().takeNew();
+    @Nullable T take(ShareLink<T> link) {
+        T shared = link.sharedPictures().takeNew();
         // After the picture: a pool's SHARE_POOL comes before its pictures, so this sees the pool of any picture taken.
-        SharePool pool = view.sharePool();
+        SharePool pool = link.sharePool();
         if (pool != null && pool != imported && pool.generation() == (generation & 0xFF)) {
-            free(view);
+            free(link);
             imported = pool;
             proof = Proof.WAITING;
-            importPool(view, pool);
+            importPool(link, pool);
         }
         if (shared == null || imported == null || shared.generation() != imported.generation()) {
             return null;
         }
-        if (proof == Proof.PASSED && shared.slot() < textures.length / 2) {
+        if (proof == Proof.PASSED && shared.slot() < slots()) {
             return shared;
         }
         if (proof == Proof.WAITING) {
-            prove(view, shared);
+            prove(link, shared);
         }
-        view.send(Messages.encodeSlotReturn(shared.generation(), shared.slot()));
+        link.send(Messages.encodeSlotReturn(link.pool(), shared.generation(), shared.slot()));
         return null;
     }
 
     /** The screen shows {@code shared}, or null for a picture that came over the view link; a slot it no longer shows leaves. */
-    void show(GameLink.View view, @Nullable ViewShared shared) {
+    void show(ShareLink<T> link, @Nullable T shared) {
         if (shown != null && shown != shared) {
             // Every draw from the slot is in GL's queue before the sync, so it signals once GL is done with the slot.
-            view.sharedPictures().leave(shown, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            link.sharedPictures().leave(shown, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
             count(1);
         }
         if (shared != null && shared != shown) {
@@ -150,12 +169,13 @@ final class SharedPictures {
         return freed;
     }
 
-    int colourTexture(int slot) {
-        return textures[2 * slot];
+    /** The texture of a slot's {@code image}, in the order of the pool's formats. */
+    int texture(int slot, int image) {
+        return textures[formats.length * slot + image];
     }
 
-    int depthTexture(int slot) {
-        return textures[2 * slot + 1];
+    private int slots() {
+        return textures.length / formats.length;
     }
 
     Proof proof() {
@@ -170,6 +190,16 @@ final class SharedPictures {
     /** The width of the pool's images, or 0 without one, for the client test run. */
     int poolWidth() {
         return imported == null || textures.length == 0 ? 0 : imported.width();
+    }
+
+    /** The height of the pool's images, or 0 without one. */
+    int poolHeight() {
+        return imported == null || textures.length == 0 ? 0 : imported.height();
+    }
+
+    /** Whether Minecraft has offered the game this pool, or knows it never will. */
+    boolean offered() {
+        return generation > 0 || neverOffered;
     }
 
     /** Whether the screen shows a shared picture, for the client test run. */
@@ -188,9 +218,9 @@ final class SharedPictures {
     }
 
     /** Frees the pool's GL objects, when the game ends or a newer pool comes. Its slots go nowhere. */
-    void free(@Nullable GameLink.View view) {
-        if (view != null) {
-            view.sharedPictures().forget(this::deleteSync);
+    void free(@Nullable ShareLink<T> link) {
+        if (link != null) {
+            link.sharedPictures().forget(this::deleteSync);
         }
         for (int texture : textures) {
             if (texture != 0) {
@@ -211,19 +241,16 @@ final class SharedPictures {
     }
 
     /**
-     * Offers to share at the window's size, and again with the next generation once a new size has held for
-     * {@link #RESIZE_SETTLE_NANOS}. Not after a failed import or proof, or once the game said it cannot share.
+     * Offers to share at the given size, and again with the next generation once a new size has held for {@link #RESIZE_SETTLE_NANOS}.
+     * Not after a failed import or proof, or once the game said it cannot share.
      */
-    private void offer(GameLink.View view) {
+    private void offer(ShareLink<T> link, int width, int height) {
         if (neverOffered) {
             return;
         }
-        var target = Minecraft.getInstance().getMainRenderTarget();
-        int width = GameViewRenderer.fullPictureSize(target.width);
-        int height = GameViewRenderer.fullPictureSize(target.height);
         if (generation == 0) {
             if (!sharingOn()) {
-                LOGGER.info("Sharing pictures on the GPU is off, so game {} sends them over its view link", slot);
+                LOGGER.info("Sharing pictures on the GPU is off, so game {} sends its {} over its view link", slot, what);
                 neverOffered = true;
                 return;
             }
@@ -233,7 +260,7 @@ final class SharedPictures {
                 return;
             }
         } else {
-            ShareState state = view.shareState();
+            ShareState state = link.shareState();
             if (proof == Proof.FAILED || state != null && !state.shared() || width == offeredWidth && height == offeredHeight) {
                 wantedWidth = 0;
                 return;
@@ -252,7 +279,7 @@ final class SharedPictures {
         offeredWidth = width;
         offeredHeight = height;
         wantedWidth = 0;
-        view.send(Messages.encodeShareOffer(generation & 0xFF, offerKinds, offerAdapter, width, height));
+        link.send(Messages.encodeShareOffer(link.pool(), generation & 0xFF, offerKinds, offerAdapter, width, height));
     }
 
     /**
@@ -298,14 +325,18 @@ final class SharedPictures {
         LOGGER.info("Minecraft's GL imports no shared images, so the games send their pictures over their view links");
     }
 
-    private void importPool(GameLink.View view, SharePool pool) {
+    private void importPool(ShareLink<T> link, SharePool pool) {
+        if (pool.images() != formats.length) {
+            fail(link, "The game's pool holds %d images a slot, not %d".formatted(pool.images(), formats.length));
+            return;
+        }
         // findOffer offered only the kind this GL imports, so the game's pool is of that kind.
         boolean d3d12 = offerKinds == Messages.SHARE_D3D12;
         long[] pulled;
         try {
-            pulled = d3d12 ? NativeHandles.pullWindows(view.process(), pool.handles()) : NativeHandles.pullLinux(view.process(), pool.handles());
+            pulled = d3d12 ? NativeHandles.pullWindows(link.process(), pool.handles()) : NativeHandles.pullLinux(link.process(), pool.handles());
         } catch (IOException e) {
-            fail(view, "Minecraft could not pull the game's image handles: " + e.getMessage());
+            fail(link, "Minecraft could not pull the game's image handles: " + e.getMessage());
             return;
         }
         int importError = GL11.GL_NO_ERROR;
@@ -336,16 +367,15 @@ final class SharedPictures {
                 textures[image] = GlStateManager._genTexture();
                 count(1);
                 GlStateManager._bindTexture(textures[image]);
-                // A slot's depth keeps each pixel's distance as a float.
-                int format = image % 2 == 0 ? GL11.GL_RGBA8 : GL30.GL_R32F;
-                EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, format, pool.width(), pool.height(), memoryObjects[image], 0);
+                EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, formats[image % formats.length], pool.width(), pool.height(),
+                        memoryObjects[image], 0);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
                 GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             }
             GlStateManager._bindTexture(0);
             int error = importError != GL11.GL_NO_ERROR ? importError : GL11.glGetError();
             if (error != GL11.GL_NO_ERROR) {
-                fail(view, "Minecraft's GL refused the game's images with error 0x%x".formatted(error));
+                fail(link, "Minecraft's GL refused the game's images with error 0x%x".formatted(error));
             }
         } finally {
             if (d3d12) {
@@ -358,10 +388,10 @@ final class SharedPictures {
     }
 
     /** Reads the first picture's slot back and compares it with the digest of the same picture's bytes as the game read them. */
-    private void prove(GameLink.View view, ViewShared shared) {
+    private void prove(ShareLink<T> link, T shared) {
         SharePool pool = imported;
-        if (shared.digest().length != Messages.SHARE_DIGEST_BYTES || shared.slot() >= textures.length / 2) {
-            fail(view, "The game's first shared picture carried no digest");
+        if (shared.digest().length != Messages.SHARE_DIGEST_BYTES || shared.slot() >= slots()) {
+            fail(link, "The game's first shared picture carried no digest");
             return;
         }
         MessageDigest sha;
@@ -377,11 +407,12 @@ final class SharedPictures {
             GlStateManager._pixelStore(GL11.GL_PACK_ROW_LENGTH, 0);
             GlStateManager._pixelStore(GL11.GL_PACK_SKIP_ROWS, 0);
             GlStateManager._pixelStore(GL11.GL_PACK_SKIP_PIXELS, 0);
-            for (int texture : new int[] {colourTexture(shared.slot()), depthTexture(shared.slot())}) {
-                GlStateManager._bindTexture(texture);
-                boolean depth = texture == depthTexture(shared.slot());
-                // Both are 4 bytes a pixel: the colour's RGBA8 and the depth's one float.
-                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, depth ? GL11.GL_RED : GL11.GL_RGBA, depth ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixels);
+            for (int image = 0; image < formats.length; image++) {
+                GlStateManager._bindTexture(texture(shared.slot(), image));
+                boolean floats = formats[image] == GL30.GL_R32F;
+                // Every format is 4 bytes a pixel: a colour's RGBA8 and the distances' one float.
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, floats ? GL11.GL_RED : GL11.GL_RGBA, floats ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE,
+                        pixels);
                 // The picture fills the slot's top left, and GL's first row is the slot's top, as Godot's is.
                 for (int row = 0; row < shared.height(); row++) {
                     sha.update(pixels.slice(row * rowBytes, shared.width() * 4));
@@ -392,20 +423,20 @@ final class SharedPictures {
             MemoryUtil.memFree(pixels);
         }
         if (!MessageDigest.isEqual(sha.digest(), shared.digest())) {
-            fail(view, "Minecraft's GL read other bytes than the game's first picture");
+            fail(link, "Minecraft's GL read other bytes than the game's first picture");
             return;
         }
         proof = Proof.PASSED;
-        view.send(Messages.encodeShareResult(pool.generation(), true, ""));
-        LOGGER.info("Game {} shares its pictures on the GPU: {} slots of {}x{}, and its first picture read back right", slot,
-                textures.length / 2, pool.width(), pool.height());
+        link.send(Messages.encodeShareResult(link.pool(), pool.generation(), true, ""));
+        LOGGER.info("Game {} shares its {} on the GPU: {} slots of {}x{}, and its first picture read back right", slot, what, slots(),
+                pool.width(), pool.height());
     }
 
-    private void fail(GameLink.View view, String reason) {
+    private void fail(ShareLink<T> link, String reason) {
         proof = Proof.FAILED;
-        view.send(Messages.encodeShareResult(imported.generation(), false, reason));
-        LOGGER.warn("Game {} sends its pictures over its view link: {}", slot, reason);
-        free(view);
+        link.send(Messages.encodeShareResult(link.pool(), imported.generation(), false, reason));
+        LOGGER.warn("Game {} sends its {} over its view link: {}", slot, what, reason);
+        free(link);
     }
 
     private void deleteSync(long sync) {

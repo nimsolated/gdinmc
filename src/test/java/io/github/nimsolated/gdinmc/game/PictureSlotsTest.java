@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class PictureSlotsTest {
 
     private final List<Integer> returned = new ArrayList<>();
-    private final PictureSlots slots = new PictureSlots(shared -> returned.add(shared.slot()));
+    private final PictureSlots<ViewShared> slots = new PictureSlots<>(shared -> returned.add(shared.slot()));
 
     @Test
     void aNewerPictureSendsBackTheSlotOfOneNeverTaken() {
@@ -22,7 +22,6 @@ class PictureSlotsTest {
         assertEquals(List.of(0), returned);
         assertEquals(1, slots.takeNew().slot());
         assertNull(slots.takeNew());
-        assertEquals(5, slots.newestView());
     }
 
     @Test

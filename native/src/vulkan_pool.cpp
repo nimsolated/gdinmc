@@ -23,6 +23,18 @@ constexpr std::uint64_t NANOSECONDS_PER_MILLISECOND = 1'000'000;
     return godot::vformat("%s failed with VkResult %d", call, static_cast<int64_t>(result));
 }
 
+// The formats a pool takes: a picture's colour, and its distances as floats. UNDEFINED for any other.
+[[nodiscard]] VkFormat vkFormat(RenderingDevice::DataFormat format) {
+    switch (format) {
+    case RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM:
+        return VK_FORMAT_R8G8B8A8_UNORM;
+    case RenderingDevice::DATA_FORMAT_R32_SFLOAT:
+        return VK_FORMAT_R32_SFLOAT;
+    default:
+        return VK_FORMAT_UNDEFINED;
+    }
+}
+
 template <typename Handle>
 [[nodiscard]] Handle driverResource(RenderingDevice &device, RenderingDevice::DriverResource resource) {
     return std::bit_cast<Handle>(device.get_driver_resource(resource, RID(), 0));
@@ -98,7 +110,8 @@ godot::PackedByteArray VulkanPool::m_adapterId(RenderingDevice &device, String &
     return bytes;
 }
 
-std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int slots, int width, int height, String &failure) {
+std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int slots, std::span<const RenderingDevice::DataFormat> formats,
+        int width, int height, String &failure) {
     std::unique_ptr<VulkanPool> pool(new VulkanPool(device));
     // First, so the destructor can flush whatever a failure below leaves.
     pool->m_flush_buffer = device.storage_buffer_create(4);
@@ -134,15 +147,19 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    // A slot's colour, then its depth, which keeps each pixel's distance as a float.
-    constexpr VkFormat FORMATS[] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_SFLOAT};
-    constexpr RenderingDevice::DataFormat DATA_FORMATS[] = {RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice::DATA_FORMAT_R32_SFLOAT};
+    for (const RenderingDevice::DataFormat format : formats) {
+        if (vkFormat(format) == VK_FORMAT_UNDEFINED) {
+            failure = godot::vformat("A pool cannot share images in data format %d", static_cast<int64_t>(format));
+            return nullptr;
+        }
+    }
 
-    pool->m_images.resize(static_cast<std::size_t>(2 * slots));
+    pool->m_images.resize(static_cast<std::size_t>(slots) * formats.size());
     const Functions &vk = pool->m_vk;
     for (std::size_t index = 0; index < pool->m_images.size(); ++index) {
         Image &image = pool->m_images[index];
-        info.format = FORMATS[index % 2];
+        const RenderingDevice::DataFormat format = formats[index % formats.size()];
+        info.format = vkFormat(format);
         VkResult result = vk.m_createImage(pool->m_vk_device, &info, nullptr, &image.m_image);
         if (result != VK_SUCCESS) {
             failure = vkFailure("vkCreateImage", result);
@@ -184,7 +201,7 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
         }
         // SHARE_POOL carries one size for every image.
         if (pool->m_memory_bytes != 0 && pool->m_memory_bytes != static_cast<std::int64_t>(requirements.size)) {
-            failure = "The game's GPU sizes a depth image unlike a colour image";
+            failure = "The game's GPU sizes the pool's images unlike each other";
             return nullptr;
         }
         pool->m_memory_bytes = static_cast<std::int64_t>(requirements.size);
@@ -199,7 +216,7 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
             return nullptr;
         }
         image.m_fd = UniqueFd(fd);
-        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, DATA_FORMATS[index % 2],
+        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, format,
                 RenderingDevice::TEXTURE_SAMPLES_1, RenderingDevice::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT,
                 std::bit_cast<std::uint64_t>(image.m_image), static_cast<std::uint64_t>(width), static_cast<std::uint64_t>(height), 1, 1, 1);
         if (!image.m_texture.is_valid()) {

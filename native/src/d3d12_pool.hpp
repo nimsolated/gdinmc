@@ -12,15 +12,16 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
-// [P] A game's shared images on D3D12: for each slot a colour and a depth image, which Godot copies into and Minecraft's GL
-// imports by their NT handles, and the fence that says when the GPU has finished a copy.
+// [P] A game's shared images on D3D12: for each slot an image in each of the pool's formats, which Godot copies into and
+// Minecraft's GL imports by their NT handles, and the fence that says when the GPU has finished a copy.
 class D3d12Pool {
 public:
     // Makes the pool on Godot's own device, or returns null and says why in failure.
-    [[nodiscard]] static std::unique_ptr<D3d12Pool> m_create(godot::RenderingDevice &device, int slots, int width, int height,
-            godot::String &failure);
+    [[nodiscard]] static std::unique_ptr<D3d12Pool> m_create(godot::RenderingDevice &device, int slots,
+            std::span<const godot::RenderingDevice::DataFormat> formats, int width, int height, godot::String &failure);
 
     D3d12Pool(const D3d12Pool &) = delete;
     D3d12Pool &operator=(const D3d12Pool &) = delete;

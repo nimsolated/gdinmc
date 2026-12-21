@@ -134,7 +134,8 @@ Controls, 16 pixels wider on each side for shadows and outlines, so a Control th
 It sends the whole window instead while any visible CanvasItem of its window is not a Control, has a material, has a script with
 its own `_draw`, or has a `draw` connection, and while an embedded window is open. A picture whose box and pixels are as in the
 last one goes out as a short answer with no pixels, and after three of those in a row Minecraft asks for 10 pictures a second
-until one changes.
+until one changes. A game that shares its pictures on the GPU shares its 2D over your screen the same way, in images of its own, so
+none of its pixels cross the connection. On the panel the 2D still comes over the connection.
 
 You collide with each of the game's bodies at its newest transform.
 
@@ -618,12 +619,14 @@ shape, so the game sends its transform. In each game the marker, at the game's (
 Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Each game must answer Minecraft's offer to
 share its pictures, and on Compatibility, which has no RenderingDevice, it must say so. Both games' pictures must then show. On
 Forward+ and Mobile on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read back right.
-Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. The run then logs the
-pictures a second, how many came shared, and the time from a camera to the frame that shows its picture. On Forward+ and Mobile a shared
+Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. Then the sample's
+`HudLabel` must show its orange over the screen, on Forward+ and Mobile from a picture of game 0's 2D shared on the GPU. The run then logs the
+pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and how many pictures of
+game 0's 2D came shared and the bytes the 2D sent over the connection. On Forward+ and Mobile a shared
 picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer
 measures again at 1920x1080. On Forward+ and Mobile both games must share again at that size, and again once the window is back at 1280x720.
 Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep sharing, and
-only game 1's shared GL objects may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
+only game 1's shared GL objects, of its world and its 2D, may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
 leaves no body, picture or shared GL object behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
