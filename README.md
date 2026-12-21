@@ -681,7 +681,8 @@ Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Li
 software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
 `-Pgdinmc.occlusion=on` `[P]` turns occlusion culling on in the test project, and the run checks that the stone wall hides the
-sample's ShadowTarget from Godot's culling. CI's Forward+ run uses it.
+sample's ShadowTarget from Godot's culling. CI leaves it out: under its software rendering Godot's culling took from 2 seconds to
+more than 90 to see a new occluder.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 
