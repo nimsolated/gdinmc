@@ -617,28 +617,14 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture arrives in Focus at the window's size, read back from the Editor Monitor's texture. On Forward+ and
-Mobile the editor must then share its pictures on the GPU, its first must read back right and the Editor Monitor must show them. The
-run grows the window to 1920x1080, logs the editor's pictures a second there over 10 seconds, none of which may come over the
-editor's connection while it shares, and shrinks it back. `F9` makes the test probe stop keeping the editor busy, and once the
-editor sends nothing for 20 ticks, `F10` adds an x to the probe's text field. That one frame's picture must arrive, shared on a run
-that shares. A picture asked for as Watching asks must then come over the connection and become JPEG tiles within the limit. Then
+until the editor's picture arrives in Focus at the window's size, read back from the Editor Monitor's texture. Then
 `F5` in the editor starts the game in two instances, as the test project's Run Instances asks. The editor drops an `F5` during its first scan of the fresh project or while
 it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
-Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it. Each game must answer Minecraft's offer to
-share its pictures, and on Compatibility, which has no RenderingDevice, it must say so. Both games' pictures must then show. On
-Forward+ and Mobile on Windows and Linux each game must share its pictures on the GPU, and its first shared picture must read back right.
-Game 0's `Origin` marker must show its pink in front of a block, and a block in front of it must hide it. Then the sample's
-`HudLabel` must show its orange over the screen, on Forward+ and Mobile from a picture of game 0's 2D shared on the GPU. The run then logs the
-pictures a second, how many came shared, and the time from a camera to the frame that shows its picture, and how many pictures of
-game 0's 2D came shared and the bytes the 2D sent over the connection. On Forward+ and Mobile a shared
-picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer
-measures again at 1920x1080. On Forward+ and Mobile both games must share again at that size, and again once the window is back at 1280x720.
-Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep sharing, and
-only game 1's shared GL objects, of its world and its 2D, and the editor's may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
-leaves no body, picture or shared GL object of theirs behind, and `project.godot` holds no game autoload afterwards. Last,
+Editor Monitor's panel where it floated at rest at Play, game 1's 16 blocks east of it.
+Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
+leaves no body or picture behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8, of milestone 9's merged work and of the work merged between them are in the file's git history and come back when that
@@ -671,15 +657,15 @@ with every answer to their regions 20 ticks late, and a ball dropped from 5 bloc
 game's step while sneaking and walking off it otherwise; and a game's blocks gone with their chunks 600 blocks away and back with
 them, then the server's chunk count held still; the 2D's bytes
 a second and the HUD's orange over the screen with the sky round it; both games quiet at Minecraft's master volume 0 and aloud at
-1; and the Environment a game lit, full at noon and dimmed at midnight. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+1; the Environment a game lit, full at noon and dimmed at midnight; and sharing on the GPU: the editor's pictures shared at
+1920x1080 and on an idle editor, a JPEG for Viewers from an editor that shares, the games' answers to the offer and their first
+pictures read back, the `Origin` marker and a block in front of it on a shared picture, the `HudLabel` from a shared 2D, the
+pictures a second and their delay, the games' new pools after a resize, and a killed game's GL objects gone. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures.
-`-Pgdinmc.d3d12=off` `[P]` starts the games on Windows with the test project's own driver, Vulkan, so they must say that
-Minecraft's OpenGL cannot take their images.
 `-Pgdinmc.renderer=mobile` does the same on Mobile. CI runs all three: the Forward+ and Mobile runs draw the games with Mesa's
 software Vulkan, whose images Mesa's software OpenGL imports.
-`-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.
 `-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
