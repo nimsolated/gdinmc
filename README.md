@@ -95,11 +95,12 @@ whose objects fill more than 64 cells sends one box round them all, and then dra
 
 When the game draws on Minecraft's GPU with D3D12 on Windows or Vulkan on Linux, the picture does not leave the GPU
 ([ADR 0009](docs/adr/0009-a-native-library-shares-the-game-view.md)). The game copies it into images Minecraft's OpenGL reads where
-they are, instead of reading it back and sending it over its connection. Godot draws with Vulkan on Windows unless the project
-says otherwise, so set Project Settings, Rendering, Rendering Device, Driver.windows to `d3d12` for this. On Linux Godot's default
+they are, instead of reading it back and sending it over its connection. On Windows GDinMC starts a Forward+ or Mobile game with
+D3D12 when Minecraft's OpenGL takes D3D12 images, whatever driver the project sets. The client config `drawGamesWithD3D12` `[P]`,
+on by default, turns that off for a game that looks wrong on D3D12 or a GPU without it. On Linux Godot's default
 Vulkan shares, and Minecraft pulls the game's images with `pidfd_getfd`, which needs Linux 5.6 or newer and
 `kernel.yama.ptrace_scope` at 0 or 1, as most distributions set it. It works on Forward+ and Mobile. On Compatibility, Vulkan on
-Windows and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
+Windows, which only `drawGamesWithD3D12` off leaves, and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
 before. When you resize Minecraft's window, the game makes new images for the new size once the size has
 held for a moment, and the pictures come over the connection until then. Minecraft's log says which way each game's pictures come,
 and why. Turn off Share game pictures on
@@ -498,7 +499,7 @@ handles' properties, the keys that `get_block` and `get_light` give, the limits 
 `set_block`, the handles' setters, `damage`, `merge_saved_data`, `can_write`, `run_command`, `can_run_commands`, `get_value`,
 `set_value`, `can_use_values`, `ValueSide`, `write_failed` and its reasons, the limits of changes, commands and paths, the server
 configs `serverValues`, `readOtherPlayers`, `gameWrites`, `writePermissionLevel`, `writeOtherPlayers`, `commandPermissionLevel`,
-`serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, the client config `allowGameWrites`,
+`serverPathLevel`, `serverPaths` and its entries' format, and `clientPaths` and its values, the client configs `allowGameWrites` and `drawGamesWithD3D12`,
 `get_brightness`, `light_environment`, the Bridge's `depth_effect.gd` and `colour_pass.gd`, and the sample's `noop_effect.gd`.
 
 ## Watching
@@ -660,6 +661,8 @@ a second and the HUD's orange over the screen with the sky round it; both games 
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures.
+`-Pgdinmc.d3d12=off` `[P]` starts the games on Windows with the test project's own driver, Vulkan, so they must say that
+Minecraft's OpenGL cannot take their images.
 `-Pgdinmc.renderer=mobile` does the same on Mobile. CI runs all three: the Forward+ and Mobile runs draw the games with Mesa's
 software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.share=off` holds back Minecraft's offer to share, so the same run measures the pictures over the connection.

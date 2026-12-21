@@ -102,15 +102,19 @@ public final class EditorSession implements AutoCloseable {
         }
     }
 
-    /** Listens, starts Godot on the project and waits for its Bridge on another thread. */
-    public static EditorSession start(Path godotExecutable, Path project, Path logFile, boolean testRun) throws IOException {
+    /**
+     * Listens, starts Godot on the project and waits for its Bridge on another thread. With {@code gamesDrawWithD3D12} the games
+     * that draw with a RenderingDevice use D3D12.
+     */
+    public static EditorSession start(Path godotExecutable, Path project, Path logFile, boolean testRun, boolean gamesDrawWithD3D12)
+            throws IOException {
         byte[] secret = new byte[16];
         new SecureRandom().nextBytes(secret);
         EditorSession session = new EditorSession(HexFormat.of().formatHex(secret));
         try {
             session.project = project;
             session.process = GodotLauncher.launch(godotExecutable, project, session.port(), session.gameLink.port(), session.token,
-                    logFile, testRun);
+                    logFile, testRun, gamesDrawWithD3D12);
         } catch (IOException e) {
             session.close();
             throw e;

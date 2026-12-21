@@ -23,8 +23,16 @@ class GodotLauncherTest {
     @Test
     void theEditorAndItsGamesGetBothPortsAndTheToken() {
         Map<String, String> environment = new HashMap<>();
-        GodotLauncher.putConnection(environment, 4000, 4001, "abc", false);
+        GodotLauncher.putConnection(environment, 4000, 4001, "abc", false, false);
         assertEquals(Map.of("GDINMC_PORT", "4000", "GDINMC_GAME_PORT", "4001", "GDINMC_TOKEN", "abc"), environment);
+    }
+
+    @Test
+    void gamesThatShareWithD3D12AreToldTheDriver() {
+        Map<String, String> environment = new HashMap<>();
+        GodotLauncher.putConnection(environment, 4000, 4001, "abc", true, true);
+        assertEquals("d3d12", environment.get("GDINMC_SHARE_DRIVER"));
+        assertEquals("1", environment.get("GDINMC_TEST"));
     }
 
     @Test
