@@ -184,13 +184,18 @@ public final class GameViewRenderer {
         event.getProjectionMatrix().get(PROJECTION);
         event.getModelViewMatrix().get(MODEL_VIEW);
         Vec3 camera = event.getCamera().getPosition();
+        UploadBuffers.deleteRetired();
         for (ShownGame game : GAMES) {
             GameLink.View view = game == null ? null : game.game.view();
             if (view != null && view.isOpen()) {
                 game.follow(minecraft, view);
                 var target = minecraft.getMainRenderTarget();
-                game.share.follow(view.worldShare(), fullPictureSize(target.width), fullPictureSize(target.height));
+                int fullWidth = fullPictureSize(target.width);
+                int fullHeight = fullPictureSize(target.height);
+                game.share.follow(view.worldShare(), fullWidth, fullHeight);
                 game.ask(minecraft, view, camera);
+                // Colour and depth, 4 bytes a pixel each.
+                game.lendUploadBuffers(view, 8L * fullWidth * fullHeight);
                 game.take(view);
             }
         }
@@ -275,6 +280,8 @@ public final class GameViewRenderer {
         private final SharedPictures<ViewShared> share;
         private @Nullable EditorTexture colour;
         private @Nullable EditorTexture depth;
+        /** The mapped buffers lent to the view link's reader while its pictures come, or null where GL cannot keep them mapped. */
+        private @Nullable UploadBuffers uploads;
         /**
          * The VIEW the shown picture answers, or -1 before the first, its textures, whether its depth holds floats, as a shared one
          * does, or the view link's packed bytes, and its size, which may fill only part of them.
@@ -402,10 +409,33 @@ public final class GameViewRenderer {
             return any;
         }
 
+        /** Lends {@code view}'s reader mapped buffers that hold {@code bytes}, and takes back the ones GL is done with. */
+        private void lendUploadBuffers(GameLink.View view, long bytes) {
+            if (uploads == null) {
+                return;
+            }
+            if (uploads.pictures() != view.pictures()) {
+                uploads.free();
+                uploads = null;
+                return;
+            }
+            uploads.update(bytes);
+        }
+
+        private void freeUploadBuffers() {
+            if (uploads != null) {
+                uploads.free();
+                uploads = null;
+            }
+        }
+
         /** Shows the newest picture that came since the last frame, over the view link or in a slot, with the pose it was drawn for. */
         private void take(GameLink.View view) {
             view.pictures().takeNew((picture, head) -> {
                 if (head.view() <= shownView) {
+                    if (uploads != null) {
+                        uploads.unread(picture);
+                    }
                     return;
                 }
                 if (colour == null) {
@@ -413,8 +443,19 @@ public final class GameViewRenderer {
                     depth = new EditorTexture();
                 }
                 int bytes = head.pictureBytes();
-                colour.upload(picture, head.width(), head.height());
-                depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
+                int buffer = uploads == null ? 0 : uploads.bufferOf(picture);
+                if (buffer != 0) {
+                    colour.uploadFrom(buffer, 0, head.width(), head.height());
+                    depth.uploadFrom(buffer, bytes, head.width(), head.height());
+                    uploads.read(picture);
+                } else {
+                    colour.upload(picture, head.width(), head.height());
+                    depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
+                    if (uploads == null && UploadBuffers.available()) {
+                        // Made only once pictures come over the view link, as a game that shares sends none.
+                        uploads = new UploadBuffers(view.pictures());
+                    }
+                }
                 share.show(view.worldShare(), null);
                 show(head.view(), colour.getId(), depth.getId(), false, head.width(), head.height());
             });
@@ -433,6 +474,7 @@ public final class GameViewRenderer {
             }
             share.show(view.worldShare(), shared);
             show(shared.view(), share.texture(shared.slot(), 0), share.texture(shared.slot(), 1), true, shared.width(), shared.height());
+            freeUploadBuffers();
         }
 
         private void show(int view, int colourTexture, int depthTexture, boolean depthIsFloat, int width, int height) {
@@ -450,6 +492,7 @@ public final class GameViewRenderer {
                 colour.releaseId();
                 depth.releaseId();
             }
+            freeUploadBuffers();
             GameLink.View view = game.view();
             share.free(view == null ? null : view.worldShare());
         }

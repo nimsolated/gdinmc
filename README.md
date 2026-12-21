@@ -101,7 +101,8 @@ on by default, turns that off for a game that looks wrong on D3D12 or a GPU with
 Vulkan shares, and Minecraft pulls the game's images with `pidfd_getfd`, which needs Linux 5.6 or newer and
 `kernel.yama.ptrace_scope` at 0 or 1, as most distributions set it. It works on Forward+ and Mobile. On Compatibility, Vulkan on
 Windows, which only `drawGamesWithD3D12` off leaves, and macOS, and when Minecraft and the game draw on different GPUs or drivers, the picture comes over the connection as
-before. When you resize Minecraft's window, the game makes new images for the new size once the size has
+before. Minecraft then reads it into buffers its OpenGL keeps mapped, where OpenGL 4.4 or `ARB_buffer_storage` allows, so its
+render thread uploads each picture without copying it. When you resize Minecraft's window, the game makes new images for the new size once the size has
 held for a moment, and the pictures come over the connection until then. Minecraft's log says which way each game's pictures come,
 and why. Turn off Share game pictures on
 the GPU in Mods, GDinMC, Config if a driver shows them wrong.
