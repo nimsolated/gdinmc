@@ -3,7 +3,7 @@
 # name = hex of the whole message, length prefix included
 
 # HELLO, protocol 15, token "abc123", editor window 0x000a0b2c
-hello = 15000000010f00000006006162633132332c0b0a0000000000
+hello = 15000000011000000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
@@ -50,9 +50,9 @@ view_frame = 1d00000006070000000200000001000000ff00008000ff00ff0a0b0c00ffffff00
 share_offer = 110000007101050108c3850100000000000005d002
 # SHARE_STATE about the 2D's pool (1), not shared, as the game has no RenderingDevice
 share_state = 1700000009010012006e6f2052656e646572696e67446576696365
-# SHARE_POOL for the world's pool (0), generation 5, 1280x720 images of 3735552 bytes each, one slot of two images: colour handle
-# 0x1a4, depth handle 0x1a8
-share_pool = 210000000a00050005d00200003900000000000102a401000000000000a801000000000000
+# SHARE_POOL for the world's pool (0), generation 5, 1280x720 images, one slot of two images: a colour image takes 3735552 bytes
+# and a depth image 3997696, the colour handle is 0x1a4 and the depth handle 0x1a8
+share_pool = 290000000a00050005d0020102000039000000000000003d0000000000a401000000000000a801000000000000
 # VIEW_SHARED, view 7 in slot 2 of generation 5 at 640x360, with the digest 000102...1f
 view_shared = 2c0000000b0700000005028002680120000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 # CANVAS_SHARED, a 2x1 rect at 3, 4 of a 1280x720 window in slot 2 of generation 5, the pool's first, so with the digest

@@ -31,8 +31,8 @@ public:
 
     // Each slot's colour handle, then its depth handle, as numbers in this process.
     [[nodiscard]] godot::PackedInt64Array m_handles() const;
-    // What GL's import of one image asks for, which differs by adapter.
-    [[nodiscard]] std::int64_t m_memoryBytes() const { return m_memory_bytes; }
+    // What GL's import of an image in each format asks for, which differs by adapter and format.
+    [[nodiscard]] godot::PackedInt64Array m_memoryBytes() const { return m_memory_bytes; }
     // The RenderingDevice texture of image 2 * slot (colour) or 2 * slot + 1 (depth).
     [[nodiscard]] godot::RID m_texture(int image) const { return m_images[static_cast<std::size_t>(image)].m_texture; }
     // Called once the frame that carries a copy is submitted: the returned value passes when the GPU has run it.
@@ -54,7 +54,7 @@ private:
     godot::RenderingDevice &m_device;
     ID3D12CommandQueue *m_queue = nullptr;
     std::vector<Image> m_images;
-    std::int64_t m_memory_bytes = 0;
+    godot::PackedInt64Array m_memory_bytes;
     Microsoft::WRL::ComPtr<ID3D12Fence> m_fence;
     std::uint64_t m_fence_value = 0;
     UniqueHandle m_fence_event;

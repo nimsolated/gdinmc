@@ -24,6 +24,13 @@ namespace {
     }
 }
 
+// Godot draws into each image. Intel's GL reads an R32F image that may only be a render target in another layout than Intel's D3D12
+// gives it, and in the same layout once it may be an unordered access view too. That changes its size, so each format has its own.
+[[nodiscard]] D3D12_RESOURCE_FLAGS resourceFlags(DXGI_FORMAT format) {
+    return format == DXGI_FORMAT_R32_FLOAT ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                           : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+}
+
 } // namespace
 
 std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slots, std::span<const RenderingDevice::DataFormat> formats,
@@ -46,21 +53,16 @@ std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slot
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
-    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     for (const RenderingDevice::DataFormat format : formats) {
         desc.Format = dxgiFormat(format);
         if (desc.Format == DXGI_FORMAT_UNKNOWN) {
             failure = godot::vformat("A pool cannot share images in data format %d", static_cast<int64_t>(format));
             return nullptr;
         }
+        desc.Flags = resourceFlags(desc.Format);
         D3D12_RESOURCE_ALLOCATION_INFO allocation;
         d3d12->GetResourceAllocationInfo(&allocation, 0, 1, &desc);
-        // SHARE_POOL carries one size for every image.
-        if (pool->m_memory_bytes != 0 && pool->m_memory_bytes != static_cast<std::int64_t>(allocation.SizeInBytes)) {
-            failure = "The game's GPU sizes the pool's images unlike each other";
-            return nullptr;
-        }
-        pool->m_memory_bytes = static_cast<std::int64_t>(allocation.SizeInBytes);
+        pool->m_memory_bytes.push_back(static_cast<std::int64_t>(allocation.SizeInBytes));
     }
 
     pool->m_images.resize(static_cast<std::size_t>(slots) * formats.size());
@@ -68,6 +70,7 @@ std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slot
         Image &image = pool->m_images[index];
         const RenderingDevice::DataFormat format = formats[index % formats.size()];
         desc.Format = dxgiFormat(format);
+        desc.Flags = resourceFlags(desc.Format);
         // Godot takes an outside texture to be in RENDER_TARGET state.
         HRESULT result = d3d12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_SHARED, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
                 IID_PPV_ARGS(&image.m_resource));

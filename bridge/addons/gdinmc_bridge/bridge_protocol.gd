@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 15
+const PROTOCOL_VERSION := 16
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -201,17 +201,19 @@ static func encode_share_state(pool: int, shared: bool, reason: String) -> Packe
 	return _message(MessageType.SHARE_STATE, payload.data_array)
 
 
-## [param handles] holds each slot's [param images] handles in turn. Each image takes [param memory_bytes] of memory.
-static func encode_share_pool(pool: int, generation: int, size: Vector2i, memory_bytes: int, images: int,
+## [param handles] holds each slot's images in turn, one in each format. [param memory_bytes] holds what an image in each format
+## takes, as the formats' sizes may differ.
+static func encode_share_pool(pool: int, generation: int, size: Vector2i, memory_bytes: PackedInt64Array,
 		handles: PackedInt64Array) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
 	payload.put_u8(pool)
 	payload.put_u8(generation)
 	payload.put_u16(size.x)
 	payload.put_u16(size.y)
-	payload.put_u64(memory_bytes)
-	payload.put_u8(handles.size() / images)
-	payload.put_u8(images)
+	payload.put_u8(handles.size() / memory_bytes.size())
+	payload.put_u8(memory_bytes.size())
+	for bytes in memory_bytes:
+		payload.put_u64(bytes)
 	for handle in handles:
 		payload.put_u64(handle)
 	return _message(MessageType.SHARE_POOL, payload.data_array)

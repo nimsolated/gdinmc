@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 15;
+    public static final int PROTOCOL_VERSION = 16;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -123,7 +123,7 @@ public final class Messages {
     public static final int MAX_POOL_SLOTS = 8;
     /** A SHA-256, which a pool's first VIEW_SHARED carries. */
     public static final int SHARE_DIGEST_BYTES = 32;
-    public static final int MAX_SHARE_POOL_BYTES = 1 + 1 + 2 + 2 + 8 + 1 + 1 + MAX_POOL_IMAGES * 8 * MAX_POOL_SLOTS;
+    public static final int MAX_SHARE_POOL_BYTES = 1 + 1 + 2 + 2 + 1 + 1 + MAX_POOL_IMAGES * 8 * (1 + MAX_POOL_SLOTS);
     public static final int MAX_VIEW_SHARED_BYTES = 4 + 1 + 1 + 2 + 2 + 1 + SHARE_DIGEST_BYTES;
     public static final int MAX_CANVAS_SHARED_BYTES = 1 + 1 + 24 + 1 + SHARE_DIGEST_BYTES;
     public static final int MAX_FRAME_SHARED_BYTES = 1 + 1 + 8 + 1 + SHARE_DIGEST_BYTES;
@@ -205,13 +205,17 @@ public final class Messages {
     }
 
     /**
-     * A game's {@code pool} for the offer of {@code generation}: its slots' images are {@code width}x{@code height}, each in
-     * {@code memoryBytes}, and {@code handles} holds each slot's {@code images} handles in turn.
+     * A game's {@code pool} for the offer of {@code generation}: its slots' images are {@code width}x{@code height}, one in each format.
+     * {@code memoryBytes} holds what an image in each format takes, and {@code handles} holds each slot's handles in turn.
      */
-    public record SharePool(int pool, int generation, int width, int height, long memoryBytes, int images, long[] handles) {
+    public record SharePool(int pool, int generation, int width, int height, long[] memoryBytes, long[] handles) {
+
+        public int images() {
+            return memoryBytes.length;
+        }
 
         public int slots() {
-            return handles.length / images;
+            return handles.length / memoryBytes.length;
         }
     }
 
@@ -536,26 +540,32 @@ public final class Messages {
     /** Reads a SHARE_POOL payload, the bytes after the type byte. */
     public static SharePool decodeSharePool(ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 16) {
+        if (payload.remaining() < 8) {
             throw new ProtocolException("SHARE_POOL is too short");
         }
         int pool = Byte.toUnsignedInt(payload.get());
         int generation = Byte.toUnsignedInt(payload.get());
         int width = Short.toUnsignedInt(payload.getShort());
         int height = Short.toUnsignedInt(payload.getShort());
-        long memoryBytes = payload.getLong();
         int slots = Byte.toUnsignedInt(payload.get());
         int images = Byte.toUnsignedInt(payload.get());
-        if (slots < 1 || slots > MAX_POOL_SLOTS || images < 1 || images > MAX_POOL_IMAGES || payload.remaining() != images * 8 * slots
-                || width < 1 || height < 1 || memoryBytes < 1) {
+        if (slots < 1 || slots > MAX_POOL_SLOTS || images < 1 || images > MAX_POOL_IMAGES
+                || payload.remaining() != images * 8 * (1 + slots) || width < 1 || height < 1) {
             throw new ProtocolException("SHARE_POOL of %d slots of %d images at %dx%d does not match the message".formatted(slots, images,
                     width, height));
+        }
+        long[] memoryBytes = new long[images];
+        for (int i = 0; i < memoryBytes.length; i++) {
+            memoryBytes[i] = payload.getLong();
+            if (memoryBytes[i] < 1) {
+                throw new ProtocolException("SHARE_POOL gives an image no memory");
+            }
         }
         long[] handles = new long[images * slots];
         for (int i = 0; i < handles.length; i++) {
             handles[i] = payload.getLong();
         }
-        return new SharePool(pool, generation, width, height, memoryBytes, images, handles);
+        return new SharePool(pool, generation, width, height, memoryBytes, handles);
     }
 
     /** Reads a VIEW_SHARED payload, the bytes after the type byte. */

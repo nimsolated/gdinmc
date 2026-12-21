@@ -199,12 +199,14 @@ std::unique_ptr<VulkanPool> VulkanPool::m_create(RenderingDevice &device, int sl
             failure = vkFailure("vkBindImageMemory", result);
             return nullptr;
         }
-        // SHARE_POOL carries one size for every image.
-        if (pool->m_memory_bytes != 0 && pool->m_memory_bytes != static_cast<std::int64_t>(requirements.size)) {
-            failure = "The game's GPU sizes the pool's images unlike each other";
+        // SHARE_POOL carries one size for each format.
+        const auto bytes = static_cast<std::int64_t>(requirements.size);
+        if (index < formats.size()) {
+            pool->m_memory_bytes.push_back(bytes);
+        } else if (pool->m_memory_bytes[static_cast<int64_t>(index % formats.size())] != bytes) {
+            failure = "The game's GPU sizes the pool's images of one format unlike each other";
             return nullptr;
         }
-        pool->m_memory_bytes = static_cast<std::int64_t>(requirements.size);
         VkMemoryGetFdInfoKHR exporting{};
         exporting.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
         exporting.memory = image.m_memory;

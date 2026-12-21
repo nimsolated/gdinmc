@@ -47,6 +47,8 @@ final class SharedPictures<T extends Shared> {
     private static int offerKinds;
     private static byte @Nullable [] offerAdapter;
     private static boolean offerFound;
+    /** The handle type Minecraft's GL takes a D3D12 image's NT handle as, found at the first import. */
+    private static int win32HandleType = EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT;
 
     /** How far the pool got. */
     enum Proof {
@@ -358,11 +360,13 @@ final class SharedPictures<T extends Shared> {
                 count(1);
                 EXTMemoryObject.glMemoryObjectParameteriEXT(memoryObjects[image], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
                 if (d3d12) {
-                    EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObjects[image], pool.memoryBytes(),
-                            EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT, pulled[image]);
+                    int error = importWin32(memoryObjects[image], pool.memoryBytes()[image % formats.length], pulled[image]);
+                    if (importError == GL11.GL_NO_ERROR) {
+                        importError = error;
+                    }
                 } else {
-                    EXTMemoryObjectFD.glImportMemoryFdEXT(memoryObjects[image], pool.memoryBytes(), EXTMemoryObjectFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT,
-                            (int) pulled[image]);
+                    EXTMemoryObjectFD.glImportMemoryFdEXT(memoryObjects[image], pool.memoryBytes()[image % formats.length],
+                            EXTMemoryObjectFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT, (int) pulled[image]);
                     int error = GL11.glGetError();
                     if (error == GL11.GL_NO_ERROR) {
                         // A successful import gives the descriptor to GL, which closes it.
@@ -392,6 +396,23 @@ final class SharedPictures<T extends Shared> {
                 NativeHandles.closeLinux(pulled);
             }
         }
+    }
+
+    /**
+     * Imports a D3D12 image's NT handle. Intel's GL refuses it as a D3D12 resource with GL_INVALID_ENUM and takes it as an opaque
+     * Win32 handle, so after one refusal every import goes that way.
+     */
+    private static int importWin32(int memoryObject, long bytes, long handle) {
+        EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObject, bytes, win32HandleType, handle);
+        int error = GL11.glGetError();
+        if (error == GL11.GL_INVALID_ENUM && win32HandleType == EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D12_RESOURCE_EXT) {
+            // A command that raises an error does nothing else, so the memory object is still empty.
+            win32HandleType = EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT;
+            LOGGER.info("Minecraft's GL takes the games' D3D12 images as opaque Win32 handles");
+            EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memoryObject, bytes, win32HandleType, handle);
+            error = GL11.glGetError();
+        }
+        return error;
     }
 
     /** Reads the first picture's slot back and compares it with the digest of the same picture's bytes as the game read them. */

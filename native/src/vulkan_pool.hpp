@@ -38,8 +38,8 @@ public:
 
     // Each slot's colour file descriptor, then its depth one, as numbers in this process.
     [[nodiscard]] godot::PackedInt64Array m_handles() const;
-    // What GL's import of one image asks for: its dedicated allocation's size.
-    [[nodiscard]] std::int64_t m_memoryBytes() const { return m_memory_bytes; }
+    // What GL's import of an image in each format asks for: its dedicated allocation's size.
+    [[nodiscard]] godot::PackedInt64Array m_memoryBytes() const { return m_memory_bytes; }
     // The RenderingDevice texture of image 2 * slot (colour) or 2 * slot + 1 (depth).
     [[nodiscard]] godot::RID m_texture(int image) const { return m_images[static_cast<std::size_t>(image)].m_texture; }
     // Called on the render thread once the frame that carries a copy is submitted: the returned value passes when the GPU has run it.
@@ -98,7 +98,7 @@ private:
     VkDevice m_vk_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
     std::vector<Image> m_images;
-    std::int64_t m_memory_bytes = 0;
+    godot::PackedInt64Array m_memory_bytes;
     // Reading it back starts a frame and waits for Godot's GPU work.
     godot::RID m_flush_buffer;
     // Guards the fences, which the render thread adds and the waiting thread destroys once they signalled.

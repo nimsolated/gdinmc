@@ -187,7 +187,8 @@ class MessagesTest {
         assertEquals(5, pool.generation());
         assertEquals(1280, pool.width());
         assertEquals(720, pool.height());
-        assertEquals(3735552, pool.memoryBytes());
+        assertArrayEquals(new long[] {3735552, 3997696}, pool.memoryBytes());
+        assertEquals(2, pool.images());
         assertArrayEquals(new long[] {0x1a4, 0x1a8}, pool.handles());
         assertEquals(1, pool.slots());
         ByteBuffer poolPayload = payload("share_pool");

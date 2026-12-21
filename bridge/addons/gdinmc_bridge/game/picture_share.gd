@@ -96,8 +96,7 @@ func answer(offer: Dictionary) -> Array[PackedByteArray]:
 	_worker = Thread.new()
 	_worker.start(_wait_for_gpu)
 	return [BridgeProtocol.encode_share_state(_pool_id, true, ""),
-			BridgeProtocol.encode_share_pool(_pool_id, _generation, _pool_size, pool[&"memory_bytes"], _formats.size(),
-					pool[&"handles"])]
+			BridgeProtocol.encode_share_pool(_pool_id, _generation, _pool_size, pool[&"memory_bytes"], pool[&"handles"])]
 
 
 ## What the library says of the game's renderer: its [code]backend[/code], [code]kind[/code] and [code]adapter[/code] id, or a

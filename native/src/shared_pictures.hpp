@@ -36,8 +36,8 @@ public:
     // cannot share.
     [[nodiscard]] godot::Dictionary m_describe() const;
     // Makes the pool, replacing any earlier one, with an image in each of formats, RenderingDevice data formats, for each slot: its
-    // "handles" (each slot's images in the formats' order), "memory_bytes" for each image and "textures" (RenderingDevice RIDs in
-    // the same order), or a "reason" it could not.
+    // "handles" (each slot's images in the formats' order), "memory_bytes" for an image in each format and "textures"
+    // (RenderingDevice RIDs in the same order), or a "reason" it could not.
     [[nodiscard]] godot::Dictionary m_createPool(int slots, godot::Vector2i size, const godot::PackedInt32Array &formats);
     // Called once the frame that carries a copy is submitted. The value passes when the GPU has run the copy.
     [[nodiscard]] std::int64_t m_markSubmitted();

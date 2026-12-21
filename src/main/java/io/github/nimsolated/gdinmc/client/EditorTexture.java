@@ -55,12 +55,21 @@ public final class EditorTexture extends AbstractTexture {
     void copyFrom(int source, int width, int height) {
         RenderSystem.assertOnRenderThread();
         if (width != this.width || height != this.height) {
-            TextureUtil.prepareImage(getId(), 0, width, height);
-            setFilter(linear, false);
-            this.width = width;
-            this.height = height;
+            reallocate(width, height);
         }
         GL43C.glCopyImageSubData(source, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, getId(), GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+    }
+
+    /**
+     * Leaves the texture bound. Its format is GL_RGBA8 because Intel's GL copies with glCopyImageSubData only into a sized format, and
+     * prepareImage gives GL_RGBA.
+     */
+    private void reallocate(int width, int height) {
+        TextureUtil.prepareImage(getId(), 0, width, height);
+        GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, null);
+        setFilter(linear, false);
+        this.width = width;
+        this.height = height;
     }
 
     /** Copies a top-row-first RGBA8 picture in. Reallocates only when the editor's size changed. */
@@ -75,10 +84,7 @@ public final class EditorTexture extends AbstractTexture {
     public void uploadPart(ByteBuffer rgba, int pictureWidth, int pictureHeight, int x, int y, int width, int height) {
         RenderSystem.assertOnRenderThread();
         if (pictureWidth != this.width || pictureHeight != this.height) {
-            TextureUtil.prepareImage(getId(), 0, pictureWidth, pictureHeight);
-            setFilter(linear, false);
-            this.width = pictureWidth;
-            this.height = pictureHeight;
+            reallocate(pictureWidth, pictureHeight);
         } else {
             bind();
         }
