@@ -100,6 +100,11 @@ public final class ScreenshotDirector {
     private static final int TICKS_BEFORE_PLAYING_AGAIN = 100;
     /** How long the run waits for the games after its first F5. CI's editor has shown its loading dialog 24 seconds after its first picture. */
     private static final int TICKS_TO_START_THE_GAMES = 2400;
+    /**
+     * How long the run waits for game 0's first picture. With CI's software rendering a game's first picture, which compiles its
+     * shaders, came 18 seconds after its bodies once and took longer than 20 the next time.
+     */
+    private static final int TICKS_FOR_THE_FIRST_PICTURE = 1800;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
@@ -285,8 +290,9 @@ public final class ScreenshotDirector {
             }
             case CHECKING_THE_LIT_TARGET -> {
                 pixelAt = inGame(SHADOW_TARGET);
+                // Game 0's first picture comes in this phase.
                 if (waitUntil(grey(pixel) && brightness(pixel) >= LIT, "the ShadowLamp to light the ShadowTarget, whose pixel is %s"
-                        .formatted(colour(pixel)))) {
+                        .formatted(colour(pixel)), TICKS_FOR_THE_FIRST_PICTURE)) {
                     litPixel = pixel;
                     runCommands(minecraft, List.of(wall("minecraft:stone")));
                     enter(Phase.CHECKING_THE_SHADOW);
