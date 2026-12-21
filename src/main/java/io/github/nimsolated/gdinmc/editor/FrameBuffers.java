@@ -56,11 +56,16 @@ public final class FrameBuffers<M> {
      * waiting here, which then no longer waits.
      */
     void countSharedAnswer(boolean shows) {
+        if (shows) {
+            supersede();
+        }
+        received.incrementAndGet();
+    }
+
+    /** Reader thread only: a newer picture came another way, so the one waiting here no longer waits for {@link #takeNew}. */
+    void supersede() {
         synchronized (lock) {
-            if (shows) {
-                frontNew = false;
-            }
-            received.incrementAndGet();
+            frontNew = false;
         }
     }
 
@@ -98,21 +103,5 @@ public final class FrameBuffers<M> {
 
     public long received() {
         return received.get();
-    }
-
-    /** For the client test run: whether the newest picture's first {@code bytes} hold more than one colour. */
-    public boolean newestHasMoreThanOneColour(int bytes) {
-        synchronized (lock) {
-            if (front == null) {
-                return false;
-            }
-            int first = front.getInt(0);
-            for (int i = 0; i + 4 <= Math.min(bytes, front.limit()); i += 4 * 97) {
-                if (front.getInt(i) != first) {
-                    return true;
-                }
-            }
-            return false;
-        }
     }
 }

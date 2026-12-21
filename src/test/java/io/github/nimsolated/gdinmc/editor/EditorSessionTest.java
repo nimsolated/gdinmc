@@ -3,6 +3,7 @@ package io.github.nimsolated.gdinmc.editor;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nimsolated.gdinmc.protocol.Messages;
@@ -99,6 +100,41 @@ class EditorSessionTest {
                 bridge.read(received);
             }
             assertEquals(expected, received.flip(), "the credits up to the limit and one window rectangle, nothing more");
+        }
+    }
+
+    @Test
+    void theNewerOfASharedPictureAndAFrameWinsAndPictureBytesAreAskedForOneAtATime() throws Exception {
+        try (EditorSession session = listening(); SocketChannel bridge = connect(session)) {
+            bridge.write(Messages.encodeHello(new Hello(Messages.PROTOCOL_VERSION, TOKEN, 0)));
+            waitFor(() -> session.state() == EditorSession.State.CONNECTED);
+
+            bridge.write(Messages.encodeFrameHeader(new FrameSize(1, 1)));
+            bridge.write(ByteBuffer.wrap(new byte[] {1, 2, 3, 4}));
+            bridge.write(frameShared(2));
+            waitFor(() -> session.framesReceived() == 2);
+            assertEquals(1, session.bytePicturesReceived());
+            assertEquals(new FrameSize(640, 360), session.latestFrameSize());
+            assertFalse(session.uploadLatestFrame((rgba, width, height) -> { }), "the shared picture is newer");
+            assertEquals(2, session.sharedPictures().takeNew().slot());
+
+            bridge.write(frameShared(3));
+            bridge.write(Messages.encodeFrameHeader(new FrameSize(1, 1)));
+            bridge.write(ByteBuffer.wrap(new byte[] {1, 2, 3, 4}));
+            waitFor(() -> session.framesReceived() == 4);
+            assertTrue(session.uploadLatestFrame((rgba, width, height) -> { }), "the frame is newer");
+            assertNull(session.sharedPictures().takeNew(), "the frame gave slot 3 back");
+
+            session.requestPictureBytes();
+            session.requestPictureBytes();
+            ByteBuffer expected = ByteBuffer.allocate(64);
+            expected.put(Messages.encodeSlotReturn(Messages.POOL_EDITOR, 5, 3)).put(Messages.encodeFrameBytesCredit()).flip();
+            ByteBuffer received = ByteBuffer.allocate(expected.remaining() + 1);
+            long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+            while (received.position() < expected.remaining() && System.currentTimeMillis() < deadline) {
+                bridge.read(received);
+            }
+            assertEquals(expected, received.flip(), "slot 3 back and one bytes credit until a frame answers it");
         }
     }
 
@@ -209,6 +245,12 @@ class EditorSessionTest {
     private static ByteBuffer mouseMode(boolean captured) {
         return ByteBuffer.allocate(Messages.HEADER_BYTES + 1).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(2).put(Messages.MOUSE_MODE).put((byte) (captured ? 1 : 0)).flip();
+    }
+
+    /** A FRAME_SHARED of the editor's 640x360 picture in {@code slot} of generation 5's pool, without a digest. */
+    private static ByteBuffer frameShared(int slot) {
+        return ByteBuffer.allocate(Messages.HEADER_BYTES + 11).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12).put(Messages.FRAME_SHARED).put((byte) 5).put((byte) slot).putInt(640).putInt(360).put((byte) 0).flip();
     }
 
     private static EditorSession listening() throws IOException {

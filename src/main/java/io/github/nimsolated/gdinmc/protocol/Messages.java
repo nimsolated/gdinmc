@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 14;
+    public static final int PROTOCOL_VERSION = 15;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -68,6 +68,11 @@ public final class Messages {
      * window. A pool's first carries the SHA-256 of its rows, which the mod checks before it shows the slot.
      */
     public static final byte CANVAS_SHARED = 13;
+    /**
+     * [P] On the editor's link: the editor's picture for a FRAME_CREDIT, copied into the top left of a slot of the editor's pool. A
+     * pool's first carries the SHA-256 of its rows, which the mod checks before it uses the slot.
+     */
+    public static final byte FRAME_SHARED = 14;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -101,12 +106,19 @@ public final class Messages {
     public static final int POOL_WORLD = 0;
     /** [P] A game's pool for its 2D over Minecraft's screen: a colour image in each slot. */
     public static final int POOL_CANVAS = 1;
+    /** [P] The editor's pool for its pictures: a colour image in each slot. */
+    public static final int POOL_EDITOR = 2;
     /** The most images a slot holds. */
     public static final int MAX_POOL_IMAGES = 2;
     /** [P] On a view link: whether the mod imported the game's pool and read its first picture right, and if not, why. */
     public static final byte SHARE_RESULT = 114;
     /** [P] On a view link: the mod no longer reads a slot of the pool, so the game may copy into it again. */
     public static final byte SLOT_RETURN = 115;
+    /**
+     * [P] On the editor's link: a FRAME_CREDIT whose picture comes as a FRAME even while the editor shares its pictures, as Watching
+     * encodes its bytes.
+     */
+    public static final byte FRAME_BYTES_CREDIT = 116;
     /** The most slots a SHARE_POOL holds. */
     public static final int MAX_POOL_SLOTS = 8;
     /** A SHA-256, which a pool's first VIEW_SHARED carries. */
@@ -114,6 +126,7 @@ public final class Messages {
     public static final int MAX_SHARE_POOL_BYTES = 1 + 1 + 2 + 2 + 8 + 1 + 1 + MAX_POOL_IMAGES * 8 * MAX_POOL_SLOTS;
     public static final int MAX_VIEW_SHARED_BYTES = 4 + 1 + 1 + 2 + 2 + 1 + SHARE_DIGEST_BYTES;
     public static final int MAX_CANVAS_SHARED_BYTES = 1 + 1 + 24 + 1 + SHARE_DIGEST_BYTES;
+    public static final int MAX_FRAME_SHARED_BYTES = 1 + 1 + 8 + 1 + SHARE_DIGEST_BYTES;
     /** The longest SHARE_STATE payload the mod reads: a pool, a flag and a short reason. */
     public static final int MAX_SHARE_STATE_BYTES = 1 + 1 + 2 + 512;
 
@@ -218,6 +231,10 @@ public final class Messages {
 
     /** A picture for a VIEW in a slot of the world's pool. */
     public record ViewShared(int view, int generation, int slot, int width, int height, byte[] digest) implements Shared {
+    }
+
+    /** The editor's picture in a slot of the editor's pool. */
+    public record FrameShared(int generation, int slot, int width, int height, byte[] digest) implements Shared {
     }
 
     /** The game's 2D in a slot of the 2D's pool, which shows at {@code x}, {@code y} of a window of {@code windowWidth}x{@code windowHeight}. */
@@ -356,6 +373,10 @@ public final class Messages {
 
     public static ByteBuffer encodeFrameCredit() {
         return message(FRAME_CREDIT, 0).flip();
+    }
+
+    public static ByteBuffer encodeFrameBytesCredit() {
+        return message(FRAME_BYTES_CREDIT, 0).flip();
     }
 
     public static ByteBuffer encodeWindowRect(WindowRect rect) {
@@ -556,6 +577,26 @@ public final class Messages {
         byte[] digest = new byte[digestBytes];
         payload.get(digest);
         return new ViewShared(view, generation, slot, width, height, digest);
+    }
+
+    /** Reads a FRAME_SHARED payload, the bytes after the type byte. */
+    public static FrameShared decodeFrameShared(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < 11) {
+            throw new ProtocolException("FRAME_SHARED is too short");
+        }
+        int generation = Byte.toUnsignedInt(payload.get());
+        int slot = Byte.toUnsignedInt(payload.get());
+        int width = payload.getInt();
+        int height = payload.getInt();
+        int digestBytes = Byte.toUnsignedInt(payload.get());
+        if ((digestBytes != 0 && digestBytes != SHARE_DIGEST_BYTES) || payload.remaining() != digestBytes || width < 1 || height < 1) {
+            throw new ProtocolException("FRAME_SHARED of %dx%d with a %d-byte digest does not match the message".formatted(width, height,
+                    digestBytes));
+        }
+        byte[] digest = new byte[digestBytes];
+        payload.get(digest);
+        return new FrameShared(generation, slot, width, height, digest);
     }
 
     /** Reads a CANVAS_SHARED payload, the bytes after the type byte. */

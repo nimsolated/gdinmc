@@ -77,7 +77,7 @@ final class PictureEncoder {
      * encoded for these limits.
      */
     boolean encode(EditorSession session, PictureSize maxSize, int maxBytes, Predicate<Picture> send) {
-        long newest = session.framesReceived();
+        long newest = session.bytePicturesReceived();
         // A credit with other limits takes the same frame again: an idle editor may draw no other, and the server may hold no picture
         // it can send under them.
         if (busy || newest == 0

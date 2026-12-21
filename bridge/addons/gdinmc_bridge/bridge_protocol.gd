@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 14
+const PROTOCOL_VERSION := 15
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -30,11 +30,11 @@ enum MessageType {
 	VIEW_BOUNDS = 7,
 	## On a view link: where Minecraft shows the game's 2D, a [enum CanvasPlace], so it asks for pictures of it only while some is seen.
 	CANVAS_PLACE = 8,
-	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares the pictures of the offer's pool on the GPU and,
-	## if not, why.
+	## [P] On a view link or the editor's link: the game's or the editor's answer to a SHARE_OFFER, whether it shares the pictures
+	## of the offer's pool on the GPU and, if not, why.
 	SHARE_STATE = 9,
-	## [P] On a view link: the game's pool of shared images, an image for each of the pool's formats in each slot, sized for the
-	## largest picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports.
+	## [P] On a view link or the editor's link: the pool of shared images, an image for each of the pool's formats in each slot, sized for the
+	## largest picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the sender's process and imports.
 	## It carries its offer's generation, as do the messages about it, so each side drops one about a pool a newer offer
 	## replaced. Every share message names its pool, a [enum PoolId].
 	SHARE_POOL = 10,
@@ -48,6 +48,9 @@ enum MessageType {
 	## [P] On a view link: the game's 2D for a FRAME_CREDIT, copied into a slot of the 2D's pool in its top left, and where it
 	## sits in the window. A pool's first carries the SHA-256 of its rows, which Minecraft checks before it shows the slot.
 	CANVAS_SHARED = 13,
+	## [P] On the editor's link: the editor's picture for a FRAME_CREDIT, copied into a slot of the editor's pool in its top
+	## left. A pool's first carries the SHA-256 of its rows, which Minecraft checks before it shows the slot.
+	FRAME_SHARED = 14,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -63,13 +66,19 @@ enum MessageType {
 	GAME_SUSPEND = 111,
 	## On a view link: where the game's world camera stands for its next picture, and how it sees.
 	VIEW = 112,
-	## [P] On a view link: the image handles Minecraft's GL imports, as [enum ShareKind] bits, and the id of the GPU it draws on.
+	## [P] On a view link or the editor's link: the image handles Minecraft's GL imports, as [enum ShareKind] bits, and the id
+	## of the GPU it draws on.
 	## Minecraft offers again, with the next generation, when its window's size changes.
 	SHARE_OFFER = 113,
-	## [P] On a view link: whether Minecraft imported the game's pool and read its first picture right, and if not, why.
+	## [P] On a view link or the editor's link: whether Minecraft imported the pool and read its first picture right, and if
+	## not, why.
 	SHARE_RESULT = 114,
-	## [P] On a view link: Minecraft no longer reads a slot of the pool, so the game may copy into it again.
+	## [P] On a view link or the editor's link: Minecraft no longer reads a slot of the pool, so the game or the editor may copy
+	## into it again.
 	SLOT_RETURN = 115,
+	## [P] On the editor's link: a FRAME_CREDIT whose picture comes as a FRAME even while the editor shares its pictures, as
+	## Minecraft needs its bytes for the JPEGs that other players see.
+	FRAME_BYTES_CREDIT = 116,
 }
 
 ## The image handles a SHARE_OFFER says Minecraft's GL imports: a D3D12 resource's NT handle, whose adapter id is the GPU's
@@ -83,6 +92,7 @@ enum ShareKind {
 enum PoolId {
 	WORLD = 0,
 	CANVAS = 1,
+	EDITOR = 2,
 }
 ## The longest adapter id a SHARE_OFFER carries.
 const MAX_ADAPTER_ID_BYTES := 32
@@ -234,6 +244,18 @@ static func encode_canvas_shared(generation: int, slot: int, rect: Rect2i, windo
 	return _message(MessageType.CANVAS_SHARED, payload.data_array)
 
 
+## [param size] is the picture's, in the slot's top left. [param digest] is empty but for a pool's first picture.
+static func encode_frame_shared(generation: int, slot: int, size: Vector2i, digest: PackedByteArray) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u8(generation)
+	payload.put_u8(slot)
+	payload.put_u32(size.x)
+	payload.put_u32(size.y)
+	payload.put_u8(digest.size())
+	payload.put_data(digest)
+	return _message(MessageType.FRAME_SHARED, payload.data_array)
+
+
 static func encode_frame_credit() -> PackedByteArray:
 	return _message(MessageType.FRAME_CREDIT, PackedByteArray())
 
@@ -279,7 +301,7 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() != FRAME_HEADER_BYTES + width * height * 4:
 				return {}
 			return {&"type": type, &"size": Vector2i(width, height), &"pixels": message.slice(FRAME_HEADER_BYTES)}
-		MessageType.FRAME_CREDIT, MessageType.QUIT_REQUEST, MessageType.STOP_GAME:
+		MessageType.FRAME_CREDIT, MessageType.FRAME_BYTES_CREDIT, MessageType.QUIT_REQUEST, MessageType.STOP_GAME:
 			if message.size() != HEADER_BYTES:
 				return {}
 			return {&"type": type}

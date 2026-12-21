@@ -12,6 +12,7 @@ const GameDebugger := preload("game_debugger.gd")
 const GameRun := preload("game_run.gd")
 const InputInjector := preload("input_injector.gd")
 const MinecraftExport := preload("minecraft_export.gd")
+const PictureShare := preload("game/picture_share.gd")
 const TestProbe := preload("test_probe.gd")
 const WindowFollower := preload("window_follower.gd")
 const WindowPlacement := preload("window_placement.gd")
@@ -24,6 +25,8 @@ const TEST_SCENE := "res://sample/main.tscn"
 
 var _connection: BridgeConnection
 var _frame_capture: FrameCapture
+## Shares the editor's pictures on the GPU once Minecraft offers. Only then does the editor load the native library.
+var _picture_share: PictureShare
 var _game_debugger: GameDebugger
 var _input_injector := InputInjector.new()
 var _minecraft_export := MinecraftExport.new()
@@ -76,6 +79,9 @@ func _enter_tree() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	_pace()
 	_frame_capture = FrameCapture.new(get_viewport(), _connection)
+	_picture_share = PictureShare.new(_connection.send, BridgeProtocol.PoolId.EDITOR)
+	_frame_capture.share = _picture_share
+	_frame_capture.use_share = true
 	_frame_capture.start()
 	if OS.get_environment("GDINMC_TEST") == "1":
 		_test_probe = TestProbe.new()
@@ -95,6 +101,9 @@ func _exit_tree() -> void:
 	if _frame_capture:
 		_frame_capture.stop()
 		_frame_capture = null
+	if _picture_share:
+		_picture_share.close()
+		_picture_share = null
 	if _connection:
 		_connection.close()
 		_connection = null
@@ -138,12 +147,22 @@ func _focused_sleep_usec() -> int:
 
 func _on_message_received(message: Dictionary) -> void:
 	match message[&"type"]:
-		BridgeProtocol.MessageType.FRAME_CREDIT:
+		BridgeProtocol.MessageType.FRAME_CREDIT, BridgeProtocol.MessageType.FRAME_BYTES_CREDIT:
 			if _test_scene_pending:
 				_test_scene_pending = false
 				EditorInterface.open_scene_from_path(TEST_SCENE)
 				EditorInterface.set_main_screen_editor("3D")
-			_frame_capture.add_credit()
+			_frame_capture.add_credit(message[&"type"] == BridgeProtocol.MessageType.FRAME_BYTES_CREDIT)
+		BridgeProtocol.MessageType.SHARE_OFFER:
+			if message[&"pool"] == BridgeProtocol.PoolId.EDITOR:
+				_connection.send_all(_picture_share.answer(message))
+		BridgeProtocol.MessageType.SHARE_RESULT:
+			if message[&"pool"] == BridgeProtocol.PoolId.EDITOR:
+				_picture_share.take_result(message)
+		BridgeProtocol.MessageType.SLOT_RETURN:
+			if message[&"pool"] == BridgeProtocol.PoolId.EDITOR:
+				_picture_share.return_slot(message[&"generation"], message[&"slot"])
+				_frame_capture.slot_returned()
 		BridgeProtocol.MessageType.WINDOW_RECT:
 			_minecraft_window = message[&"rect"]
 			WindowFollower.apply(get_window(), _minecraft_window)
@@ -169,6 +188,7 @@ func _on_message_received(message: Dictionary) -> void:
 
 func _on_connection_lost() -> void:
 	_frame_capture.stop()
+	_picture_share.close()
 	# Minecraft can no longer finish a freelook or a drag, and the player needs the window back.
 	_input_injector.release_buttons()
 	DisplayServer.window_set_vsync_mode(_vsync_mode)

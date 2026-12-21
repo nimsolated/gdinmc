@@ -13,6 +13,7 @@ import io.github.nimsolated.gdinmc.editor.EditorSession;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel.Spot;
 import io.github.nimsolated.gdinmc.monitor.MonitorPlacement;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameShared;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -185,6 +186,24 @@ public final class EditorMonitor {
         }
     }
 
+    /**
+     * Copies the newest picture the editor shared on the GPU into {@code texture}, after the one that came over the connection, as the
+     * connection's reader keeps only the newer of the two waiting.
+     */
+    private static void takeShared(Minecraft minecraft, EditorSession session, EditorTexture texture) {
+        SharedPictures<FrameShared> share = EditorSessions.share(session);
+        var target = minecraft.getMainRenderTarget();
+        // The editor's window has Minecraft's size.
+        share.follow(session, target.width, target.height);
+        FrameShared shared = share.take(session);
+        if (shared != null) {
+            texture.copyFrom(share.texture(shared.slot(), 0), shared.width(), shared.height());
+            // The slot goes back once GL has made the copy.
+            share.show(session, shared);
+            share.show(session, null);
+        }
+    }
+
     /** Places this frame's panel, asks for a frame while it is in view, and puts the panel's depth in. False when there is none. */
     private static boolean place(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -224,7 +243,13 @@ public final class EditorMonitor {
                     ? MonitorPlacement.pictureDivisor(width, ClientConfig.MONITOR_DISTANCE.get(), 1.0 / event.getProjectionMatrix().m00())
                     : 1);
             session.uploadLatestFrame(texture::upload);
+            // The session drops what it sends before the Bridge connects, the offer included.
+            if (EditorTexture.copiesTextures() && session.state() == EditorSession.State.CONNECTED) {
+                takeShared(minecraft, session, texture);
+            }
             session.requestFrame();
+        } else if (session.state() == EditorSession.State.ENDED) {
+            EditorSessions.freeShare();
         }
         writeDepth(event, panel);
         return true;

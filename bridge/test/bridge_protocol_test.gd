@@ -20,7 +20,7 @@ func test_hello_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_hello("abc123", 0x000a0b2c)).is_equal(_examples["hello"])
 	var hello := BridgeProtocol.decode(_examples["hello"])
 	assert_int(hello[&"type"]).is_equal(BridgeProtocol.MessageType.HELLO)
-	assert_int(hello[&"version"]).is_equal(14)
+	assert_int(hello[&"version"]).is_equal(15)
 	assert_str(hello[&"token"]).is_equal("abc123")
 	assert_int(hello[&"editor_window"]).is_equal(0x000a0b2c)
 
@@ -97,6 +97,7 @@ func test_the_pool_s_messages_match_the_examples() -> void:
 	assert_array(BridgeProtocol.encode_view_shared(7, 5, 2, Vector2i(640, 360), digest)).is_equal(_examples["view_shared"])
 	assert_array(BridgeProtocol.encode_canvas_shared(5, 2, Rect2i(3, 4, 2, 1), Vector2i(1280, 720), digest)).is_equal(
 			_examples["canvas_shared"])
+	assert_array(BridgeProtocol.encode_frame_shared(5, 2, Vector2i(640, 360), digest)).is_equal(_examples["frame_shared"])
 	var result := BridgeProtocol.decode(_examples["share_result"])
 	assert_int(result[&"type"]).is_equal(BridgeProtocol.MessageType.SHARE_RESULT)
 	assert_int(result[&"pool"]).is_equal(BridgeProtocol.PoolId.CANVAS)
@@ -114,6 +115,8 @@ func test_the_pool_s_messages_match_the_examples() -> void:
 func test_frame_credit_matches_the_example() -> void:
 	assert_array(BridgeProtocol.encode_frame_credit()).is_equal(_examples["frame_credit"])
 	assert_int(BridgeProtocol.decode(_examples["frame_credit"])[&"type"]).is_equal(BridgeProtocol.MessageType.FRAME_CREDIT)
+	assert_int(BridgeProtocol.decode(_examples["frame_bytes_credit"])[&"type"]).is_equal(
+			BridgeProtocol.MessageType.FRAME_BYTES_CREDIT)
 
 
 func test_window_rect_matches_the_example() -> void:

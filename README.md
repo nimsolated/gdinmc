@@ -106,6 +106,12 @@ held for a moment, and the pictures come over the connection until then. Minecra
 and why. Turn off Share game pictures on
 the GPU in Mods, GDinMC, Config if a driver shows them wrong.
 
+The editor's picture stays on the GPU the same way. Under `drawGamesWithD3D12` GDinMC starts the editor with D3D12 too, unless the
+project draws on Compatibility. The Bridge loads the native library into the editor only once Minecraft offers to share, and the
+Editor Monitor copies each shared picture into its own texture, which needs OpenGL 4.3 or `ARB_copy_image`. When every image is
+still in Minecraft's hands, the editor's next picture waits for one rather than coming over the connection. While the editor
+shares, Watching asks it for one picture at a time over the connection, for the JPEGs your Viewers see.
+
 The picture arrives a few frames after the camera moved. Minecraft moves each of its pixels, by its distance, to where the camera
 sees it now, so the game stays in place as you turn and walk. A moving game object still trails by those frames. A fast turn can
 show a strip with no picture at the screen's edge until the next picture comes. Where you step aside and see what an object hid,
@@ -611,8 +617,13 @@ sides read the example messages in `bridge/test/protocol_examples.txt` and `brid
 Downloads Godot 4.8 into `runs/godot/` once, set up to keep its settings and project list there. Copies the Bridge's sample
 project, without the Bridge, to `runs/shots/project/`. Then it starts the client in its own game folder (`runs/shots`), opens a
 flat test world, writes the test Godot's project list and lets `ScreenshotDirector` press `G`, add the Bridge when asked and wait
-until the editor's picture arrives in Focus at the window's size. Then `F5` in the editor starts the game in two
-instances, as the test project's Run Instances asks. The editor drops an `F5` during its first scan of the fresh project or while
+until the editor's picture arrives in Focus at the window's size, read back from the Editor Monitor's texture. On Forward+ and
+Mobile the editor must then share its pictures on the GPU, its first must read back right and the Editor Monitor must show them. The
+run grows the window to 1920x1080, logs the editor's pictures a second there over 10 seconds, none of which may come over the
+editor's connection while it shares, and shrinks it back. `F9` makes the test probe stop keeping the editor busy, and once the
+editor sends nothing for 20 ticks, `F10` adds an x to the probe's text field. That one frame's picture must arrive, shared on a run
+that shares. A picture asked for as Watching asks must then come over the connection and become JPEG tiles within the limit. Then
+`F5` in the editor starts the game in two instances, as the test project's Run Instances asks. The editor drops an `F5` during its first scan of the fresh project or while
 it still shows its loading dialog, so every 100 ticks the run presses `F5` again while no game plays and `project.godot` holds no
 game autoload, which the Bridge writes at every Play the editor takes. It waits up to 2400 ticks for the games. Then it waits for the sample's `Origin` marker in each, a body with no
 shape, so the game sends its transform. In each game the marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the
@@ -626,8 +637,8 @@ game 0's 2D came shared and the bytes the 2D sent over the connection. On Forwar
 picture must show then, or within 90 seconds after, as CI's software rendering can starve the games. A run that picks a renderer
 measures again at 1920x1080. On Forward+ and Mobile both games must share again at that size, and again once the window is back at 1280x720.
 Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep sharing, and
-only game 1's shared GL objects, of its world and its 2D, may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
-leaves no body, picture or shared GL object behind, and `project.godot` holds no game autoload afterwards. Last,
+only game 1's shared GL objects, of its world and its 2D, and the editor's may be left. Then `G` brings Focus back, which does not pause the games. `F8` stops both games and
+leaves no body, picture or shared GL object of theirs behind, and `project.godot` holds no game autoload afterwards. Last,
 it asks the editor to quit, checks that the connection reports a normal close, and closes the game.
 
 `ScreenshotDirector` holds only the checks of the work in progress, so a run stays short. The checks of milestones 1 to 8, of milestone 9's merged work and of the work merged between them are in the file's git history and come back when that
@@ -658,7 +669,7 @@ for the player; three commands' result, emerald block and failure text; the play
 tooltips through paths on the client; and keepInventory through a path on the server. Milestone 9's: the games' bodies at rest
 with every answer to their regions 20 ticks late, and a ball dropped from 5 blocks among them; the Owner stopping at the edge of a
 game's step while sneaking and walking off it otherwise; and a game's blocks gone with their chunks 600 blocks away and back with
-them, then the server's chunk count held still; the editor's pictures a second at 1920x1080 with 8 in flight; the 2D's bytes
+them, then the server's chunk count held still; the 2D's bytes
 a second and the HUD's orange over the screen with the sky round it; both games quiet at Minecraft's master volume 0 and aloud at
 1; and the Environment a game lit, full at noon and dimmed at midnight. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 

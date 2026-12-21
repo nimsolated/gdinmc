@@ -28,6 +28,7 @@ const POOL_SLOTS := 4
 const POOL_FORMATS: Dictionary[int, Array] = {
 	BridgeProtocol.PoolId.WORLD: [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R32_SFLOAT],
 	BridgeProtocol.PoolId.CANVAS: [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM],
+	BridgeProtocol.PoolId.EDITOR: [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM],
 }
 ## [P] How long one wait for the GPU lasts, so a lost device cannot hold the worker.
 const GPU_WAIT_MSEC := 100
@@ -142,6 +143,17 @@ func prove(images: Array[PackedByteArray]) -> void:
 	_state = State.AWAITING_RESULT
 
 
+## Whether copies wait for the next frame to carry them to the GPU.
+func has_unsubmitted() -> bool:
+	return not _unsubmitted.is_empty()
+
+
+## Whether the editor's pool shares and lends every slot. The editor's picture then waits for a slot, as the socket would read it
+## back.
+func is_full() -> bool:
+	return _pool_id == BridgeProtocol.PoolId.EDITOR and _state == State.SHARING and not _slots.has_free()
+
+
 ## Hands the copies recorded before the frame just drawn to the worker, as that frame carried them to the GPU.
 func submit_copies() -> void:
 	if _unsubmitted.is_empty():
@@ -230,12 +242,16 @@ func _wait_for_gpu() -> void:
 			if _is_stopping():
 				return
 		var shared: Dictionary = job[&"shared"]
-		if _pool_id == BridgeProtocol.PoolId.WORLD:
-			_send.call(BridgeProtocol.encode_view_shared(shared[&"view"], job[&"generation"], job[&"slot"], shared[&"size"],
-					job[&"digest"]))
-		else:
-			_send.call(BridgeProtocol.encode_canvas_shared(job[&"generation"], job[&"slot"], shared[&"rect"],
-					shared[&"window_size"], job[&"digest"]))
+		match _pool_id:
+			BridgeProtocol.PoolId.WORLD:
+				_send.call(BridgeProtocol.encode_view_shared(shared[&"view"], job[&"generation"], job[&"slot"], shared[&"size"],
+						job[&"digest"]))
+			BridgeProtocol.PoolId.CANVAS:
+				_send.call(BridgeProtocol.encode_canvas_shared(job[&"generation"], job[&"slot"], shared[&"rect"],
+						shared[&"window_size"], job[&"digest"]))
+			BridgeProtocol.PoolId.EDITOR:
+				_send.call(BridgeProtocol.encode_frame_shared(job[&"generation"], job[&"slot"], shared[&"window_size"],
+						job[&"digest"]))
 
 
 func _is_stopping() -> bool:

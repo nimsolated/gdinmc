@@ -5,7 +5,8 @@ extends RefCounted
 ## draws nothing new, so it sends nothing either. The mod may ask for half-size
 ## pictures, which the GPU shrinks before they are read. A game's 2D sends only the rect
 ## that [member region] gives, and says so when it did not change. While [member use_share] is
-## on, the rect goes into a slot of [member share]'s pool on the GPU instead.
+## on, the picture goes into a slot of [member share]'s pool on the GPU instead, except
+## for a credit that asks for its bytes.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
@@ -16,8 +17,9 @@ const MAX_FLUSHES := 8
 ## For a game's 2D: gives the rect of the viewport that may hold some, and makes each picture a CANVAS_FRAME of only that rect.
 ## Empty for the editor, which sends its whole picture as a FRAME.
 var region := Callable()
-## For a game's 2D: the pool its pictures go into while [member use_share] is on. The capture hands it the copies it recorded once
-## the frame that carries them is drawn, before it records more, as a game's view hands its own pool the world's.
+## The pool the pictures go into while [member use_share] is on: the editor's, or a game's for its 2D. The capture hands it the
+## copies it recorded once the frame that carries them is drawn, before it records more, as a game's view hands its own pool the
+## world's.
 var share: PictureShare
 var use_share := false
 
@@ -30,6 +32,8 @@ var _device_texture := RID()
 var _device_texture_size := Vector2i.ZERO
 var _device_texture_is_rgba8 := false
 var _credits := 0
+## Credits among [member _credits] whose picture goes over the connection even while [member share] shares.
+var _bytes_credits := 0
 ## The editor drew a picture the mod has not had yet. True at first, so the first credit gets one.
 var _unsent_picture := true
 var _stopped := false
@@ -105,8 +109,17 @@ func set_divisor(divisor: int) -> void:
 	_behind = true
 
 
-func add_credit() -> void:
+## A slot of [member share]'s pool came back, so a picture that waited for one goes now.
+func slot_returned() -> void:
+	if _unsent_picture and _credits > 0:
+		_capture()
+
+
+## A credit [param for_bytes] asks for a picture over the connection.
+func add_credit(for_bytes := false) -> void:
 	_credits += 1
+	if for_bytes:
+		_bytes_credits += 1
 	# The last picture stays in the viewport's texture, so it can go out now without a redraw.
 	if _unsent_picture:
 		_capture()
@@ -115,7 +128,7 @@ func add_credit() -> void:
 ## Runs every main loop iteration. An editor that stopped drawing would hold back its last
 ## pictures, which the player would see only after the next change. So once the editor has
 ## stopped drawing, the Bridge draws the same picture again: once to bring the small picture
-## up to date, and while reads are out.
+## up to date, and while reads are out or copies wait for a frame to carry them to the GPU.
 func flush_reads() -> void:
 	# Checked a main loop iteration late: an editor that is drawing brings its reads back itself, and
 	# has_changed() misses the redraws that Godot queues for later in this iteration.
@@ -128,7 +141,7 @@ func flush_reads() -> void:
 		_catching_up = true
 		RenderingServer.force_draw(false)
 		_catching_up = false
-	elif _pending_reads > 0 and _flushes < MAX_FLUSHES:
+	elif (_pending_reads > 0 or share and share.has_unsubmitted()) and _flushes < MAX_FLUSHES:
 		_flushes += 1
 		_flushing = true
 		RenderingServer.force_draw(false)
@@ -153,7 +166,13 @@ func _on_frame_post_draw() -> void:
 
 
 func _capture() -> void:
+	var for_bytes := _bytes_credits > 0
+	if share and use_share and not for_bytes and share.is_full():
+		# The picture waits in the viewport's texture until Minecraft gives a slot back.
+		_unsent_picture = true
+		return
 	_credits -= 1
+	_bytes_credits = maxi(_bytes_credits - 1, 0)
 	_unsent_picture = false
 	var source: Viewport = _small_picture if _divisor == 2 else _viewport
 	if _device and _device_texture_ready(source):
@@ -161,7 +180,7 @@ func _capture() -> void:
 		# arrives a few frames later and costs the editor's frame nothing.
 		var size := _device_texture_size
 		var rect := _rect_in(size)
-		if share and use_share and region.is_valid() and _put_in_pool(source, size, rect):
+		if share and use_share and not for_bytes and _put_in_pool(source, size, rect):
 			return
 		var texture := _device_texture if rect.size == size else _copy_region(rect)
 		_pending_reads += 1
@@ -187,11 +206,13 @@ func _capture() -> void:
 
 ## Copies [param rect] of [param source]'s picture of [param size] into a slot of [member share]'s pool, and returns whether that
 ## answered the credit. The pool's first picture is read at once for its digest, which must be known before the frame that
-## carries the copy is drawn. It goes only into the slot, which the mod shows once the digest matches.
+## carries the copy is drawn. It goes only into the slot, and the mod reads it there for the proof and never shows it.
 func _put_in_pool(source: Viewport, size: Vector2i, rect: Rect2i) -> bool:
 	var route := share.copy([source.get_texture().get_rid()], rect.position, rect.size, {&"rect": rect, &"window_size": size})
 	if route == PictureShare.Route.SOCKET:
 		return false
+	# A new copy may need a flush of its own, for an editor that stops drawing.
+	_flushes = 0
 	if route == PictureShare.Route.PROOF:
 		share.prove([_device.texture_get_data(_device_texture if rect.size == size else _copy_region(rect), 0)])
 	# The mod shows the slot, or nothing new, so the next picture on the socket goes whole.

@@ -8,7 +8,9 @@ import java.nio.ByteBuffer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL43C;
 import org.lwjgl.system.MemoryUtil;
 
 /** The editor's picture on the GPU. The texture manager owns it and frees it when the game closes. */
@@ -39,6 +41,26 @@ public final class EditorTexture extends AbstractTexture {
             this.linear = linear;
             setFilter(linear, false);
         }
+    }
+
+    /** Whether Minecraft's GL copies between textures, as {@link #copyFrom} does: core in OpenGL 4.3, else ARB_copy_image. */
+    static boolean copiesTextures() {
+        return GL.getCapabilities().glCopyImageSubData != 0;
+    }
+
+    /**
+     * Copies the top left {@code width}x{@code height} of {@code source}, an RGBA8 texture, in on the GPU. Reallocates only when the
+     * picture's size changed.
+     */
+    void copyFrom(int source, int width, int height) {
+        RenderSystem.assertOnRenderThread();
+        if (width != this.width || height != this.height) {
+            TextureUtil.prepareImage(getId(), 0, width, height);
+            setFilter(linear, false);
+            this.width = width;
+            this.height = height;
+        }
+        GL43C.glCopyImageSubData(source, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, getId(), GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
     }
 
     /** Copies a top-row-first RGBA8 picture in. Reallocates only when the editor's size changed. */

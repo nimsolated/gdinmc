@@ -2,12 +2,14 @@
 # both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, protocol 14, token "abc123", editor window 0x000a0b2c
-hello = 15000000010e00000006006162633132332c0b0a0000000000
+# HELLO, protocol 15, token "abc123", editor window 0x000a0b2c
+hello = 15000000010f00000006006162633132332c0b0a0000000000
 # FRAME, 2x1, pixels ff000080 00ff00ff
 frame = 11000000020200000001000000ff00008000ff00ff
 # FRAME_CREDIT
 frame_credit = 0100000065
+# FRAME_BYTES_CREDIT
+frame_bytes_credit = 0100000074
 # WINDOW_RECT, x -8, y 23, 1920x1080
 window_rect = 1100000066f8ffffff170000008007000038040000
 # KEY, the key at US W (87) labelled Z (90) on the player's layout, unicode "Z" (90), no location, pressed and echo, Shift held
@@ -56,6 +58,9 @@ view_shared = 2c0000000b0700000005028002680120000102030405060708090a0b0c0d0e0f10
 # CANVAS_SHARED, a 2x1 rect at 3, 4 of a 1280x720 window in slot 2 of generation 5, the pool's first, so with the digest
 # 000102...1f
 canvas_shared = 3c0000000d05020300000004000000020000000100000000050000d002000020000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+# FRAME_SHARED, generation 5, slot 2, 640x360, and a 32-byte digest
+# 000102...1f
+frame_shared = 2c0000000e0502800200006801000020000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 # SHARE_RESULT about the 2D's pool (1), generation 5, failed, "GL read other bytes"
 share_result = 19000000720105001300474c2072656164206f74686572206279746573
 # SLOT_RETURN, slot 3 of the 2D's pool (1), generation 5

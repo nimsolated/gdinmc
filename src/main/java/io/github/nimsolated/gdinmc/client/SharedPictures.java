@@ -57,9 +57,10 @@ final class SharedPictures<T extends Shared> {
         FAILED
     }
 
-    private final int slot;
-    /** What the pool shares, for the log. */
+    /** Who shares, what and over which link they send it otherwise, for the log. */
+    private final String owner;
     private final String what;
+    private final String link;
     /** The GL format of each image in a slot. */
     private final int[] formats;
     /** Counts the offers to the game, 0 before the first. The wire carries it modulo 256. */
@@ -86,20 +87,26 @@ final class SharedPictures<T extends Shared> {
     /** The GL textures, memory objects and syncs this game's pool holds. */
     private int objects;
 
-    private SharedPictures(int slot, String what, int... formats) {
-        this.slot = slot;
+    private SharedPictures(String owner, String what, String link, int... formats) {
+        this.owner = owner;
         this.what = what;
+        this.link = link;
         this.formats = formats;
     }
 
     /** The pool for the world's pictures of the game in {@code slot}: each slot a colour and the distances as floats. */
     static SharedPictures<Messages.ViewShared> world(int slot) {
-        return new SharedPictures<>(slot, "pictures", GL11.GL_RGBA8, GL30.GL_R32F);
+        return new SharedPictures<>("Game " + slot, "pictures", "its view link", GL11.GL_RGBA8, GL30.GL_R32F);
     }
 
     /** The pool for the 2D over the screen of the game in {@code slot}: each slot a colour. */
     static SharedPictures<Messages.CanvasShared> canvas(int slot) {
-        return new SharedPictures<>(slot, "2D", GL11.GL_RGBA8);
+        return new SharedPictures<>("Game " + slot, "2D", "its view link", GL11.GL_RGBA8);
+    }
+
+    /** The pool for the editor's pictures: each slot a colour. */
+    static SharedPictures<Messages.FrameShared> editor() {
+        return new SharedPictures<>("The editor", "pictures", "its connection", GL11.GL_RGBA8);
     }
 
     /**
@@ -112,9 +119,9 @@ final class SharedPictures<T extends Shared> {
         if (state != null && !answerLogged) {
             answerLogged = true;
             if (state.shared()) {
-                LOGGER.info("Game {} makes a pool to share its {} on the GPU", slot, what);
+                LOGGER.info("{} makes a pool to share its {} on the GPU", owner, what);
             } else {
-                LOGGER.info("Game {} sends its {} over its view link: {}", slot, what, state.reason());
+                LOGGER.info("{} sends its {} over {}: {}", owner, what, this.link, state.reason());
             }
         }
         link.sharedPictures().giveBackLeft(SharedPictures::signalled, this::deleteSync);
@@ -250,7 +257,7 @@ final class SharedPictures<T extends Shared> {
         }
         if (generation == 0) {
             if (!sharingOn()) {
-                LOGGER.info("Sharing pictures on the GPU is off, so game {} sends its {} over its view link", slot, what);
+                LOGGER.info("{} sends its {} over {}, as sharing pictures on the GPU is off", owner, what, this.link);
                 neverOffered = true;
                 return;
             }
@@ -327,7 +334,7 @@ final class SharedPictures<T extends Shared> {
 
     private void importPool(ShareLink<T> link, SharePool pool) {
         if (pool.images() != formats.length) {
-            fail(link, "The game's pool holds %d images a slot, not %d".formatted(pool.images(), formats.length));
+            fail(link, "The pool holds %d images a slot, not %d".formatted(pool.images(), formats.length));
             return;
         }
         // findOffer offered only the kind this GL imports, so the game's pool is of that kind.
@@ -428,14 +435,14 @@ final class SharedPictures<T extends Shared> {
         }
         proof = Proof.PASSED;
         link.send(Messages.encodeShareResult(link.pool(), pool.generation(), true, ""));
-        LOGGER.info("Game {} shares its {} on the GPU: {} slots of {}x{}, and its first picture read back right", slot, what, slots(),
+        LOGGER.info("{} shares its {} on the GPU: {} slots of {}x{}, and its first picture read back right", owner, what, slots(),
                 pool.width(), pool.height());
     }
 
     private void fail(ShareLink<T> link, String reason) {
         proof = Proof.FAILED;
         link.send(Messages.encodeShareResult(link.pool(), imported.generation(), false, reason));
-        LOGGER.warn("Game {} sends its {} over its view link: {}", slot, what, reason);
+        LOGGER.warn("{} sends its {} over {}: {}", owner, what, this.link, reason);
         free(link);
     }
 

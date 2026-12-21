@@ -11,6 +11,13 @@ class ProjectGodotFileTest {
     private static final String BRIDGE = ProjectGodotFile.BRIDGE_PLUGIN;
 
     @Test
+    void theRenderingMethodIsReadFromItsSectionAndIsForwardPlusWhenUnset() {
+        assertEquals("gl_compatibility", ProjectGodotFile.renderingMethod(
+                "[rendering]\r\n\r\nrenderer/rendering_method=\"gl_compatibility\"\r\nrenderer/rendering_method.mobile=\"mobile\"\r\n"));
+        assertEquals("forward_plus", ProjectGodotFile.renderingMethod("[application]\n\nrenderer/rendering_method=\"mobile\"\n"));
+    }
+
+    @Test
     void theBridgeJoinsAListOfOtherPlugins() {
         String text = "[application]\n\nconfig/name=\"Game\"\n\n[editor_plugins]\n\nenabled=PackedStringArray(\"res://addons/gdUnit4/plugin.cfg\")\n";
         assertEquals("[application]\n\nconfig/name=\"Game\"\n\n[editor_plugins]\n\n"
