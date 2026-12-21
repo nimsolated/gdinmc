@@ -135,6 +135,14 @@ func test_a_world_of_its_own_is_left_out_of_view_bounds() -> void:
 	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.NOTHING, []))
 
 
+func test_a_mesh_that_only_casts_shadows_is_left_out_of_view_bounds() -> void:
+	var view: GameView = auto_free(GameView.new())
+	add_child(view)
+	var shadow := _box_at(self, Vector3.ZERO)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	assert_array(view._view_bounds()).is_equal(_bounds(BridgeProtocol.ViewBoundsKind.NOTHING, []))
+
+
 func test_a_sky_draws_everywhere() -> void:
 	var view: GameView = auto_free(GameView.new())
 	add_child(view)

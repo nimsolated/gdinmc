@@ -87,8 +87,9 @@ public final class ScreenshotDirector {
     private static final List<String> SETUP_COMMANDS = List.of("gamerule doDaylightCycle false", "gamerule doWeatherCycle false",
             "gamerule doMobSpawning false", "time set noon", "weather clear",
             // The sample's games change the world in every run, so the run clears what earlier runs left: gold, emerald and pigs
-            // in the two layers over the floor around the spawn, apples, effects and keepInventory.
-            "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~1 ~4 minecraft:air",
+            // in the two layers over the floor around the spawn, a stone wall that a failed run left above them, apples, effects
+            // and keepInventory.
+            "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "fill ~-24 ~ ~-12 ~24 ~3 ~4 minecraft:air",
             "effect clear @a", "item replace entity @a hotbar.8 with minecraft:air", "gamerule keepInventory false");
     private static final int TICKS_TO_WAIT_FOR_GODOT = 400;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
@@ -99,6 +100,11 @@ public final class ScreenshotDirector {
     private static final int TICKS_BEFORE_PLAYING_AGAIN = 100;
     /** How long the run waits for the games after its first F5. CI's editor has shown its loading dialog 24 seconds after its first picture. */
     private static final int TICKS_TO_START_THE_GAMES = 2400;
+    /**
+     * How long the run waits for game 0's first picture. With CI's software rendering a game's first picture, which compiles its
+     * shaders, came 18 seconds after its bodies once and took longer than 20 the next time.
+     */
+    private static final int TICKS_FOR_THE_FIRST_PICTURE = 1800;
     /** Facing north, the Placement turns the game by none of its quarter turns, so the game's axes are the world's. */
     private static final float START_YAW = 180f;
     /** The test project's Run Instances, which {@code prepareTestProject} in build.gradle writes. */
@@ -114,10 +120,21 @@ public final class ScreenshotDirector {
     private static final double ORIGIN_TOLERANCE = 1e-3;
     /** Facing north, the Owner's right is east, where game 1 sits this many blocks from game 0. */
     private static final int GAME_1_EAST = 16;
+    /** The middle of the face of the sample's ShadowTarget that its ShadowLamp lights, in game 0's space. */
+    private static final double[] SHADOW_TARGET = {4, -0.96, -5.46};
+    /** The middle block of a stone wall, 3 by 3 and one block thick, between the ShadowLamp and the ShadowTarget, in game 0's space. */
+    private static final double[] SHADOW_WALL = {4, 1.88, -4};
+    /** The least red, green and blue added up that counts as the ShadowTarget lit. */
+    private static final int LIT = 300;
+    /**
+     * The most red, green and blue may differ in the white ShadowTarget's pixel, so that something else passing in front of it, such as
+     * a dropped item, does not count as the target lit.
+     */
+    private static final int GREY = 40;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
-        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING,
-        DONE
+        STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_LIT_TARGET, CHECKING_THE_SHADOW,
+        CHECKING_THE_LIGHT_AGAIN, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING, DONE
     }
 
     private static Phase phase = Phase.WAITING_FOR_THE_GAME;
@@ -134,6 +151,13 @@ public final class ScreenshotDirector {
     private static float pitch;
     /** The centre of the Editor Monitor's panel where it floated at rest at Play. */
     private static double[] panelCentre;
+    /** A world point whose pixel the next frame reads into {@link #pixel}, or null. */
+    private static double[] pixelAt;
+    /** The last pixel read, red in the low byte as NativeImage gives it. Black before the first, which counts as unlit. */
+    private static int pixel;
+    private static int litPixel;
+    private static int shadowPixel;
+    private static boolean wallGone;
 
     private ScreenshotDirector() {
     }
@@ -260,6 +284,42 @@ public final class ScreenshotDirector {
                         .formatted(GAME_1_EAST))) {
                     LOGGER.info("[screenshots] Both games' origins sit at the panel's centre at Play, {}, game 1's {} blocks east of it",
                             at(panelCentre[0], panelCentre[1], panelCentre[2]), GAME_1_EAST);
+                    minecraft.options.hideGui = true;
+                    enter(Phase.CHECKING_THE_LIT_TARGET);
+                }
+            }
+            case CHECKING_THE_LIT_TARGET -> {
+                pixelAt = inGame(SHADOW_TARGET);
+                // Game 0's first picture comes in this phase.
+                if (waitUntil(grey(pixel) && brightness(pixel) >= LIT, "the ShadowLamp to light the ShadowTarget, whose pixel is %s"
+                        .formatted(colour(pixel)), TICKS_FOR_THE_FIRST_PICTURE)) {
+                    litPixel = pixel;
+                    runCommands(minecraft, List.of(wall("minecraft:stone")));
+                    enter(Phase.CHECKING_THE_SHADOW);
+                }
+            }
+            case CHECKING_THE_SHADOW -> {
+                pixelAt = inGame(SHADOW_TARGET);
+                if (waitUntil(2 * brightness(pixel) <= brightness(litPixel), "a stone wall's shadow on the ShadowTarget, lit %s, now %s"
+                        .formatted(colour(litPixel), colour(pixel)))) {
+                    shadowPixel = pixel;
+                    pendingShot = "casters_wall.png";
+                    wallGone = false;
+                    enter(Phase.CHECKING_THE_LIGHT_AGAIN);
+                }
+            }
+            case CHECKING_THE_LIGHT_AGAIN -> {
+                pixelAt = inGame(SHADOW_TARGET);
+                // Once the shadow's picture is taken.
+                if (!wallGone && pendingShot == null) {
+                    runCommands(minecraft, List.of(wall("minecraft:air")));
+                    wallGone = true;
+                }
+                if (waitUntil(wallGone && grey(pixel) && 4 * brightness(pixel) >= 3 * brightness(litPixel),
+                        "the ShadowTarget lit again without the wall, lit %s, now %s".formatted(colour(litPixel), colour(pixel)))) {
+                    LOGGER.info("[screenshots] Minecraft's stone wall darkened the game's ShadowTarget from {} to {}, and without it the"
+                            + " target is lit again at {}", colour(litPixel), colour(shadowPixel), colour(pixel));
+                    pixelAt = null;
                     // Play ended Focus, so G brings it back for F8.
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
@@ -334,11 +394,61 @@ public final class ScreenshotDirector {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
+        if (pixelAt != null) {
+            int[] at = new int[2];
+            if (GameViewRenderer.screenPixel(pixelAt[0], pixelAt[1], pixelAt[2], at)) {
+                try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                    pixel = frame.getPixelRGBA(Math.clamp(at[0], 0, frame.getWidth() - 1), Math.clamp(at[1], 0, frame.getHeight() - 1));
+                }
+            }
+            // One read a tick: a whole frame's readback is slow under CI's software rendering.
+            pixelAt = null;
+        }
         if (pendingShot != null) {
             Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
                     message -> LOGGER.info("[screenshots] {}", message.getString()));
             pendingShot = null;
         }
+    }
+
+    /** The world point at {@code point} in game 0's space, which faces north and so has the world's axes. */
+    private static double[] inGame(double[] point) {
+        return new double[] {panelCentre[0] + point[0], panelCentre[1] + point[1], panelCentre[2] + point[2]};
+    }
+
+    /** A command that fills the stone wall's blocks with {@code block}. */
+    private static String wall(String block) {
+        double[] middle = inGame(SHADOW_WALL);
+        int x = (int) Math.floor(middle[0]);
+        int y = (int) Math.floor(middle[1]);
+        int z = (int) Math.floor(middle[2]);
+        return "fill %d %d %d %d %d %d %s".formatted(x - 1, y, z - 1, x + 1, y, z + 1, block);
+    }
+
+    private static int brightness(int abgr) {
+        return red(abgr) + green(abgr) + blue(abgr);
+    }
+
+    private static boolean grey(int abgr) {
+        int most = Math.max(red(abgr), Math.max(green(abgr), blue(abgr)));
+        int least = Math.min(red(abgr), Math.min(green(abgr), blue(abgr)));
+        return most - least <= GREY;
+    }
+
+    private static int red(int abgr) {
+        return abgr & 0xFF;
+    }
+
+    private static int green(int abgr) {
+        return abgr >> 8 & 0xFF;
+    }
+
+    private static int blue(int abgr) {
+        return abgr >> 16 & 0xFF;
+    }
+
+    private static String colour(int abgr) {
+        return "rgb(%d, %d, %d)".formatted(red(abgr), green(abgr), blue(abgr));
     }
 
     /** The placed marker body of {@code bridge/sample/main.tscn} with {@code scale} on all three axes, or -1. */

@@ -380,6 +380,10 @@ func _view_bounds() -> PackedByteArray:
 	var cull_mask := game_camera.cull_mask if game_camera else 0xFFFFFFFF
 	_cell_boxes.clear()
 	for node: VisualInstance3D in _drawables:
+		# A shadows-only instance, such as Minecraft's cubes, draws no pixel of the picture.
+		if node is GeometryInstance3D \
+				and (node as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
 		if node.is_visible_in_tree() and (node.layers & cull_mask) != 0 and node.get_world_3d() == world:
 			var box := node.global_transform * node.get_aabb()
 			if not box.is_finite():

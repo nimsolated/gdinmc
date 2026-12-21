@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class GameMessages {
 
     /** The Bridge and the mod always come from the same jar, so this changes only when a message does, never within a milestone. */
-    public static final int GAME_PROTOCOL_VERSION = 11;
+    public static final int GAME_PROTOCOL_VERSION = 12;
 
     // Game to mod.
     public static final byte HELLO = 1;
@@ -31,6 +31,8 @@ public final class GameMessages {
     public static final byte VIEW_HELLO = 14;
     /** [P] The game's changes to Minecraft, as {@code writing.Actions} lays out a body of actions. */
     public static final byte ACTIONS = 15;
+    /** [P] Whether the game asks for CASTER_CUBES: one byte, 1 while its world holds a visible light with shadows, else 0. */
+    public static final byte CASTERS = 16;
 
     // Mod to game.
     public static final byte WELCOME = 101;
@@ -44,6 +46,8 @@ public final class GameMessages {
     public static final byte PLACEMENT = 109;
     /** [P] The results of the game's ACTIONS, as {@code writing.Actions} lays out a body of results. */
     public static final byte ACTION_RESULTS = 110;
+    /** [P] Minecraft's cubes round the camera that the game's lights' shadows meet, as the game's MultiMesh takes them. */
+    public static final byte CASTER_CUBES = 111;
 
     // ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order. GONE comes alone.
     public static final int SPAWN = 1;
@@ -150,6 +154,12 @@ public final class GameMessages {
     /** BLOCK_CELLS's shape id for a cell that holds no block any more. */
     public static final int NO_BLOCK = -1;
     private static final int OWNER_BYTES = 1 + 9 * Float.BYTES;
+    /**
+     * A cube of CASTER_CUBES is a MultiMesh's 3D transform: each row of its basis followed by that coordinate of the cube's centre in
+     * the game's space. At {@code SolidShell.MAX_CUBES} the message is 960,009 bytes, below the 2 MiB that the game's
+     * {@code game_connection.gd} takes in one message.
+     */
+    public static final int CASTER_CUBE_FLOATS = 12;
 
     /** Bounds what one message can make the mod allocate. A BODY with a large concave shape is the largest. */
     public static final int MAX_MESSAGE_BYTES = 1 << 26;
@@ -273,6 +283,18 @@ public final class GameMessages {
             throw new ProtocolException("The game's message type %d has %d bytes past its end".formatted(type, payload.remaining()));
         }
         return message;
+    }
+
+    /** Reads a CASTERS payload: whether the game asks for CASTER_CUBES. */
+    public static boolean decodeCasters(ByteBuffer payload) throws ProtocolException {
+        if (payload.remaining() != 1) {
+            throw new ProtocolException("The game's CASTERS has %d bytes, not 1".formatted(payload.remaining()));
+        }
+        byte asking = payload.get();
+        if (asking != 0 && asking != 1) {
+            throw new ProtocolException("The game's CASTERS says %d, neither 0 nor 1".formatted(asking));
+        }
+        return asking == 1;
     }
 
     /** Checks a TRANSFORMS payload and returns its entry count, leaving the payload at the first entry. */
@@ -446,6 +468,24 @@ public final class GameMessages {
      * A PLACEMENT message, which the game gets before any block: the world's block corner x, y, z its cells count from, where that
      * corner sits in the game's space, and the Owner's facing in quarter turns.
      */
+    /**
+     * A CASTER_CUBES message for the first {@code count} cubes of {@code cubes}, x, y and z each in the world's blocks, placed in the
+     * game's space by {@code placement}. Written into {@code reuse} when it is big enough, as BLOCK_CELLS is.
+     */
+    public static ByteBuffer encodeCasterCubes(ByteBuffer reuse, int[] cubes, int count, Placement placement) {
+        ByteBuffer message = message(reuse, CASTER_CUBES, 4 + count * CASTER_CUBE_FLOATS * Float.BYTES).putInt(count);
+        double[] cellOrigin = placement.cellOrigin();
+        int[] cell = new int[3];
+        for (int i = 0; i < count; i++) {
+            placement.blockToCell(cubes[i * 3], cubes[i * 3 + 1], cubes[i * 3 + 2], cell, 0);
+            // A full cube looks the same at every quarter turn, so the basis is always the identity.
+            message.putFloat(1f).putFloat(0f).putFloat(0f).putFloat((float) (cell[0] + cellOrigin[0] + 0.5));
+            message.putFloat(0f).putFloat(1f).putFloat(0f).putFloat((float) (cell[1] + cellOrigin[1] + 0.5));
+            message.putFloat(0f).putFloat(0f).putFloat(1f).putFloat((float) (cell[2] + cellOrigin[2] + 0.5));
+        }
+        return message.flip();
+    }
+
     public static ByteBuffer encodePlacement(int[] corner, double[] cellOrigin, int turns) {
         ByteBuffer message = message(PLACEMENT, PLACEMENT_BYTES).putInt(corner[0]).putInt(corner[1]).putInt(corner[2]);
         for (double value : cellOrigin) {

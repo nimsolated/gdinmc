@@ -86,6 +86,11 @@ lights and environment, not by Minecraft's daylight or block light. On Forward+ 
 from the depth it drew the picture with, once its own Compositor effects have run, and on Compatibility a second camera draws the
 world again for it.
 
+Minecraft's blocks cast shadows from the game's own lights. While the game's world holds a visible light with shadows on,
+Minecraft sends the game the full opaque cubes that have an open side in a box 48 blocks wide and 32 high round the camera, at
+most 20,000, and the game adds them as boxes that only cast shadows. Minecraft scans the box again when you move 8 blocks or more
+from its centre or a block in it changes, at most 4 times a second. Only full cubes cast: slabs, stairs, glass and leaves don't.
+
 With Iris and a shader pack on, the pack draws the world in passes of its own that would cover the game's picture. GDinMC then draws
 the picture over the finished frame instead. Minecraft's blocks still hide the game, but the game gets none of the pack's light,
 shadows or effects, and GDinMC says so once in chat.

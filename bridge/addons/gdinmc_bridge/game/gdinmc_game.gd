@@ -5,6 +5,7 @@ extends Node
 ## game: then it connects to Minecraft, shows the game's world there, and the game quits when the
 ## link fails. Not @tool: the editor must never run it.
 
+const BlockCasters := preload("block_casters.gd")
 const EntityBodies := preload("entity_bodies.gd")
 const GameBlocks := preload("game_blocks.gd")
 const GameConnection := preload("game_connection.gd")
@@ -20,6 +21,7 @@ var _connection: GameConnection
 ## Signals hold no reference to it, so this does.
 var _tracker: SceneTracker
 var _blocks: GameBlocks
+var _casters: BlockCasters
 var _volume: GameVolume
 ## Whether Minecraft's first WORLD came, with the first values the Minecraft classes read.
 var _has_values := false
@@ -52,6 +54,7 @@ func _exit_tree() -> void:
 		_connection = null
 	_tracker = null
 	_blocks = null
+	_casters = null
 	if _volume:
 		_volume.end()
 		_volume = null
@@ -71,6 +74,8 @@ func _on_message(message: Dictionary) -> void:
 				_blocks = GameBlocks.new(_connection)
 				_volume = GameVolume.new()
 				add_child(_blocks)
+				_casters = BlockCasters.new(_connection)
+				add_child(_casters)
 				var bodies := EntityBodies.new(_blocks)
 				add_child(bodies)
 				var world := MinecraftWorld.new(_connection, _blocks, bodies)
@@ -100,6 +105,9 @@ func _on_message(message: Dictionary) -> void:
 				if message[&"type"] == GameProtocol.MessageType.WORLD:
 					_has_values = true
 					_volume.follow(message[&"volume"])
+		GameProtocol.MessageType.CASTER_CUBES:
+			if _casters != null:
+				_casters.take(message)
 		_:
 			if _blocks != null:
 				_blocks.take(message)
