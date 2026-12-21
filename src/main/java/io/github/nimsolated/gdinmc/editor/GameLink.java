@@ -434,6 +434,8 @@ public final class GameLink implements AutoCloseable {
             reason = "The game stopped";
         } catch (IOException e) {
             reason = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+        } finally {
+            view.pictures.readerEnded();
         }
         EditorSession.closeQuietly(view.channel);
         LOGGER.info("A game's view link ended: {}", reason);
