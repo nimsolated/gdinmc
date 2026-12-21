@@ -21,11 +21,13 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
@@ -67,6 +69,8 @@ public final class GameViewRenderer {
     private static final ShownGame[] GAMES = new ShownGame[GameLink.MAX_GAMES];
 
     private static @Nullable ShaderInstance shader;
+    /** Whether the player was told this session that a shader pack keeps the games out of its light. */
+    private static boolean toldOfThePack;
     private static @Nullable Uniform gameNearFar;
     private static @Nullable Uniform minecraftDepth;
     private static @Nullable Uniform tanHalfFov;
@@ -173,11 +177,25 @@ public final class GameViewRenderer {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            draw(BLENDED_PASS, event);
+        RenderLevelStageEvent.Stage stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_ENTITIES && stage != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
+                && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
         }
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+        boolean shaderPack = ShaderPacks.inUse();
+        if (shaderPack && ShaderPacks.drawingShadows()) {
+            return;
+        }
+        if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            if (!shaderPack) {
+                draw(BLENDED_PASS, event);
+            }
+            return;
+        }
+        if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            if (shaderPack) {
+                drawOverThePack(event);
+            }
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -199,12 +217,37 @@ public final class GameViewRenderer {
                 game.take(view);
             }
         }
-        draw(SOLID_PASS, event);
+        if (!shaderPack) {
+            draw(SOLID_PASS, event);
+        }
     }
 
-    private static void draw(int drawnPass, RenderLevelStageEvent event) {
-        if (shader == null) {
+    /**
+     * A shader pack draws the world in passes of its own that cover whatever is drawn into it, so the pictures go over the finished
+     * frame instead, without the pack's light and effects. Minecraft's depth is still whole there, so blocks still hide the games.
+     */
+    private static void drawOverThePack(RenderLevelStageEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.getMainRenderTarget().bindWrite(true);
+        if (!draw(SOLID_PASS, event)) {
             return;
+        }
+        draw(BLENDED_PASS, event);
+        if (!toldOfThePack) {
+            toldOfThePack = true;
+            minecraft.gui.getChat().addMessage(Component.translatable("gdinmc.message.shader_pack"));
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        toldOfThePack = false;
+    }
+
+    /** Draws the shown games' pictures and returns whether any showed. */
+    private static boolean draw(int drawnPass, RenderLevelStageEvent event) {
+        if (shader == null) {
+            return false;
         }
         boolean began = false;
         for (ShownGame game : GAMES) {
@@ -241,6 +284,7 @@ public final class GameViewRenderer {
             RenderSystem.defaultBlendFunc();
             RenderSystem.enableCull();
         }
+        return began;
     }
 
     private static void begin(int drawnPass, RenderLevelStageEvent event) {

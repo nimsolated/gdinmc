@@ -86,6 +86,10 @@ lights and environment, not by Minecraft's daylight or block light. On Forward+ 
 from the depth it drew the picture with, once its own Compositor effects have run, and on Compatibility a second camera draws the
 world again for it.
 
+With Iris and a shader pack on, the pack draws the world in passes of its own that would cover the game's picture. GDinMC then draws
+the picture over the finished frame instead. Minecraft's blocks still hide the game, but the game gets none of the pack's light,
+shadows or effects, and GDinMC says so once in chat.
+
 The game draws only the part of the picture where its objects can show. Twenty times a second it sends Minecraft the boxes round
 the meshes, particle systems and fog volumes the picture's camera can draw, one box per 16-block cell of the game's space. Minecraft
 asks for the pixels those boxes cover on screen, 32 pixels wider on each side and rounded out to steps of 64 pixels. While every
