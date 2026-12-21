@@ -247,7 +247,8 @@ public final class GameViewRenderer {
             GameLink.View view = game == null ? null : game.game.view();
             if (view != null && view.isOpen()) {
                 game.follow(minecraft, view);
-                game.share.follow(view);
+                var target = minecraft.getMainRenderTarget();
+                game.share.follow(view.worldShare(), fullPictureSize(target.width), fullPictureSize(target.height));
                 game.ask(minecraft, view, camera);
                 game.take(view);
             }
@@ -330,7 +331,7 @@ public final class GameViewRenderer {
         private int nextView;
         private @Nullable WindowRect sentWindow;
         private boolean focusTakenBack;
-        private final SharedPictures share;
+        private final SharedPictures<ViewShared> share;
         private @Nullable EditorTexture colour;
         private @Nullable EditorTexture depth;
         /**
@@ -365,7 +366,7 @@ public final class GameViewRenderer {
         private ShownGame(GameLink.Game game, Placement placement, int slot) {
             this.game = game;
             this.placement = placement;
-            this.share = new SharedPictures(slot);
+            this.share = SharedPictures.world(slot);
             for (int i = 0; i < SENT_POSES; i++) {
                 sent[i] = new ViewPose();
             }
@@ -412,7 +413,7 @@ public final class GameViewRenderer {
                 answeredAtLeast = nextView - 1;
             }
             ViewFrameHead newest = view.pictures().newestMeta();
-            int answered = Math.max(Math.max(answeredAtLeast, newest == null ? -1 : newest.view()), view.sharedPictures().newestView());
+            int answered = Math.max(Math.max(answeredAtLeast, newest == null ? -1 : newest.view()), view.newestSharedView());
             if (nextView - 1 - answered >= VIEWS_IN_FLIGHT) {
                 return;
             }
@@ -479,10 +480,10 @@ public final class GameViewRenderer {
                 int bytes = head.pictureBytes();
                 colour.upload(picture, head.width(), head.height());
                 depth.upload(picture.slice(bytes, bytes), head.width(), head.height());
-                share.show(view, null);
+                share.show(view.worldShare(), null);
                 show(head.view(), colour.getId(), depth.getId(), false, head.width(), head.height());
             });
-            ViewShared shared = share.take(view);
+            ViewShared shared = share.take(view.worldShare());
             if (share.takeShownFreed()) {
                 // Nothing shows until the next picture, as the pool of the one shown is gone.
                 shownColour = 0;
@@ -492,11 +493,11 @@ public final class GameViewRenderer {
                 return;
             }
             if (shared.view() <= shownView) {
-                view.send(Messages.encodeSlotReturn(shared.generation(), shared.slot()));
+                view.send(Messages.encodeSlotReturn(Messages.POOL_WORLD, shared.generation(), shared.slot()));
                 return;
             }
-            share.show(view, shared);
-            show(shared.view(), share.colourTexture(shared.slot()), share.depthTexture(shared.slot()), true, shared.width(), shared.height());
+            share.show(view.worldShare(), shared);
+            show(shared.view(), share.texture(shared.slot(), 0), share.texture(shared.slot(), 1), true, shared.width(), shared.height());
         }
 
         private void show(int view, int colourTexture, int depthTexture, boolean depthIsFloat, int width, int height) {
@@ -516,7 +517,8 @@ public final class GameViewRenderer {
                 colour.releaseId();
                 depth.releaseId();
             }
-            share.free(game.view());
+            GameLink.View view = game.view();
+            share.free(view == null ? null : view.worldShare());
         }
     }
 }

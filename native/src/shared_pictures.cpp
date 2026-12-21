@@ -10,6 +10,7 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
 #ifdef _WIN32
@@ -28,6 +29,7 @@
 #endif
 
 #include <cstdint>
+#include <vector>
 
 using godot::Dictionary;
 using godot::RenderingDevice;
@@ -39,6 +41,8 @@ namespace {
 // bridge_protocol.gd's ShareKind.D3D12 and OPAQUE_FD.
 constexpr int SHARE_D3D12 = 1;
 constexpr int SHARE_OPAQUE_FD = 2;
+// Messages.MAX_POOL_IMAGES: the most images a slot holds.
+constexpr std::int64_t MAX_IMAGES_PER_SLOT = 2;
 
 #ifdef _WIN32
 // The LUID as GL_EXT_memory_object_win32 gives Minecraft's: the low part, then the high part, each little-endian.
@@ -67,14 +71,14 @@ GDinMCSharedPictures::~GDinMCSharedPictures() = default;
 
 void GDinMCSharedPictures::_bind_methods() {
     godot::ClassDB::bind_method(godot::D_METHOD("describe"), &GDinMCSharedPictures::m_describe);
-    godot::ClassDB::bind_method(godot::D_METHOD("create_pool", "slots", "size"), &GDinMCSharedPictures::m_createPool);
+    godot::ClassDB::bind_method(godot::D_METHOD("create_pool", "slots", "size", "formats"), &GDinMCSharedPictures::m_createPool);
     godot::ClassDB::bind_method(godot::D_METHOD("mark_submitted"), &GDinMCSharedPictures::m_markSubmitted);
     godot::ClassDB::bind_method(godot::D_METHOD("await_gpu", "value", "timeout_ms"), &GDinMCSharedPictures::m_awaitGpu);
     godot::ClassDB::bind_method(godot::D_METHOD("close_handles"), &GDinMCSharedPictures::m_closeHandles);
     godot::ClassDB::bind_method(godot::D_METHOD("close_pool"), &GDinMCSharedPictures::m_closePool);
 }
 
-Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
+Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size, const godot::PackedInt32Array &formats) {
     m_pool.reset();
     Dictionary made;
 #ifdef GDINMC_HAS_POOL
@@ -83,14 +87,23 @@ Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
         made["reason"] = "The game has no RenderingDevice";
         return made;
     }
+    if (formats.is_empty() || formats.size() > MAX_IMAGES_PER_SLOT) {
+        made["reason"] = godot::vformat("A pool cannot hold %d images a slot", formats.size());
+        return made;
+    }
+    std::vector<RenderingDevice::DataFormat> data_formats;
+    data_formats.reserve(static_cast<std::size_t>(formats.size()));
+    for (const std::int32_t format : formats) {
+        data_formats.push_back(static_cast<RenderingDevice::DataFormat>(format));
+    }
     String failure;
-    m_pool = SharedPool::m_create(*device, slots, size.x, size.y, failure);
+    m_pool = SharedPool::m_create(*device, slots, data_formats, size.x, size.y, failure);
     if (m_pool == nullptr) {
         made["reason"] = failure;
         return made;
     }
     godot::TypedArray<godot::RID> textures;
-    for (int image = 0; image < 2 * slots; ++image) {
+    for (int image = 0; image < slots * static_cast<int>(data_formats.size()); ++image) {
         textures.push_back(m_pool->m_texture(image));
     }
     made["handles"] = m_pool->m_handles();
@@ -99,6 +112,7 @@ Dictionary GDinMCSharedPictures::m_createPool(int slots, godot::Vector2i size) {
 #else
     (void)slots;
     (void)size;
+    (void)formats;
     made["reason"] = "The Bridge does not share pictures on this system";
 #endif
     return made;

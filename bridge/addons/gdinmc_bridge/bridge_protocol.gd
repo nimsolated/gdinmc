@@ -6,7 +6,7 @@ extends RefCounted
 ## byte uses GLFW's bits: Shift 1, Ctrl 2, Alt 4, Meta 8. Positions are window pixels.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const PROTOCOL_VERSION := 13
+const PROTOCOL_VERSION := 14
 const LENGTH_BYTES := 4
 const HEADER_BYTES := 5
 const FRAME_HEADER_BYTES := HEADER_BYTES + 8
@@ -30,11 +30,13 @@ enum MessageType {
 	VIEW_BOUNDS = 7,
 	## On a view link: where Minecraft shows the game's 2D, a [enum CanvasPlace], so it asks for pictures of it only while some is seen.
 	CANVAS_PLACE = 8,
-	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why.
+	## [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares the pictures of the offer's pool on the GPU and,
+	## if not, why.
 	SHARE_STATE = 9,
-	## [P] On a view link: the game's pool of shared images, a colour and a depth image for each slot, sized for the largest
-	## picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports. It
-	## carries its offer's generation, as do the messages about it, so each side drops one about a pool a newer offer replaced.
+	## [P] On a view link: the game's pool of shared images, an image for each of the pool's formats in each slot, sized for the
+	## largest picture the SHARE_OFFER asked for, and their handles, which Minecraft pulls from the game's process and imports.
+	## It carries its offer's generation, as do the messages about it, so each side drops one about a pool a newer offer
+	## replaced. Every share message names its pool, a [enum PoolId].
 	SHARE_POOL = 10,
 	## [P] On a view link: a picture for a VIEW that the game copied into a slot of its pool, which Minecraft shows from there
 	## until it returns the slot. A pool's first carries the SHA-256 of its colour and depth rows, which Minecraft checks against
@@ -43,6 +45,9 @@ enum MessageType {
 	## [P] On a view link: the game's 2D for a FRAME_CREDIT, only the rect of its window that may hold some. A zero size says the
 	## 2D is as in the last one.
 	CANVAS_FRAME = 12,
+	## [P] On a view link: the game's 2D for a FRAME_CREDIT, copied into a slot of the 2D's pool in its top left, and where it
+	## sits in the window. A pool's first carries the SHA-256 of its rows, which Minecraft checks before it shows the slot.
+	CANVAS_SHARED = 13,
 	FRAME_CREDIT = 101,
 	WINDOW_RECT = 102,
 	KEY = 103,
@@ -73,10 +78,18 @@ enum ShareKind {
 	D3D12 = 1,
 	OPAQUE_FD = 2,
 }
+## [P] Which of a game's pools a share message is about: the world's pictures, with a colour and a depth image in each slot, or
+## the 2D over Minecraft's screen, with a colour image.
+enum PoolId {
+	WORLD = 0,
+	CANVAS = 1,
+}
 ## The longest adapter id a SHARE_OFFER carries.
 const MAX_ADAPTER_ID_BYTES := 32
 ## The most slots a SHARE_POOL holds, as the mod reads them.
 const MAX_POOL_SLOTS := 8
+## The most images a slot holds.
+const MAX_POOL_IMAGES := 2
 ## A SHA-256, which a pool's first VIEW_SHARED carries.
 const SHARE_DIGEST_BYTES := 32
 
@@ -169,22 +182,26 @@ static func encode_canvas_place(place: int) -> PackedByteArray:
 	return _message(MessageType.CANVAS_PLACE, PackedByteArray([place]))
 
 
-## [param reason] says why the game does not share its pictures, and is empty when it does.
-static func encode_share_state(shared: bool, reason: String) -> PackedByteArray:
+## [param reason] says why the game does not share the pictures of [param pool], a [enum PoolId], and is empty when it does.
+static func encode_share_state(pool: int, shared: bool, reason: String) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
+	payload.put_u8(pool)
 	payload.put_u8(1 if shared else 0)
 	_put_string(payload, reason)
 	return _message(MessageType.SHARE_STATE, payload.data_array)
 
 
-## [param handles] holds each slot's colour handle, then its depth handle. Each image takes [param memory_bytes] of memory.
-static func encode_share_pool(generation: int, size: Vector2i, memory_bytes: int, handles: PackedInt64Array) -> PackedByteArray:
+## [param handles] holds each slot's [param images] handles in turn. Each image takes [param memory_bytes] of memory.
+static func encode_share_pool(pool: int, generation: int, size: Vector2i, memory_bytes: int, images: int,
+		handles: PackedInt64Array) -> PackedByteArray:
 	var payload := StreamPeerBuffer.new()
+	payload.put_u8(pool)
 	payload.put_u8(generation)
 	payload.put_u16(size.x)
 	payload.put_u16(size.y)
 	payload.put_u64(memory_bytes)
-	payload.put_u8(handles.size() / 2)
+	payload.put_u8(handles.size() / images)
+	payload.put_u8(images)
 	for handle in handles:
 		payload.put_u64(handle)
 	return _message(MessageType.SHARE_POOL, payload.data_array)
@@ -201,6 +218,20 @@ static func encode_view_shared(view: int, generation: int, slot: int, size: Vect
 	payload.put_u8(digest.size())
 	payload.put_data(digest)
 	return _message(MessageType.VIEW_SHARED, payload.data_array)
+
+
+## [param rect] is where the slot's top left sits in a window of [param window_size]. [param digest] is empty but for a pool's
+## first picture.
+static func encode_canvas_shared(generation: int, slot: int, rect: Rect2i, window_size: Vector2i,
+		digest: PackedByteArray) -> PackedByteArray:
+	var payload := StreamPeerBuffer.new()
+	payload.put_u8(generation)
+	payload.put_u8(slot)
+	for value in [rect.position.x, rect.position.y, rect.size.x, rect.size.y, window_size.x, window_size.y]:
+		payload.put_u32(value)
+	payload.put_u8(digest.size())
+	payload.put_data(digest)
+	return _message(MessageType.CANVAS_SHARED, payload.data_array)
 
 
 static func encode_frame_credit() -> PackedByteArray:
@@ -307,31 +338,34 @@ static func decode(message: PackedByteArray) -> Dictionary:
 				return {}
 			return {&"type": type, &"suspended": reader.get_u8() != 0}
 		MessageType.SHARE_OFFER:
-			if message.size() < HEADER_BYTES + 3:
+			if message.size() < HEADER_BYTES + 4:
 				return {}
+			var pool := reader.get_u8()
 			var generation := reader.get_u8()
 			var kinds := reader.get_u8()
 			var id_bytes := reader.get_u8()
-			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 3 + id_bytes + 4:
+			if id_bytes > MAX_ADAPTER_ID_BYTES or message.size() != HEADER_BYTES + 4 + id_bytes + 4:
 				return {}
-			var adapter := message.slice(HEADER_BYTES + 3, HEADER_BYTES + 3 + id_bytes)
-			reader.seek(HEADER_BYTES + 3 + id_bytes)
+			var adapter := message.slice(HEADER_BYTES + 4, HEADER_BYTES + 4 + id_bytes)
+			reader.seek(HEADER_BYTES + 4 + id_bytes)
 			var width := reader.get_u16()
-			return {&"type": type, &"generation": generation, &"kinds": kinds, &"adapter": adapter,
+			return {&"type": type, &"pool": pool, &"generation": generation, &"kinds": kinds, &"adapter": adapter,
 					&"size": Vector2i(width, reader.get_u16())}
 		MessageType.SHARE_RESULT:
-			if message.size() < HEADER_BYTES + 4:
+			if message.size() < HEADER_BYTES + 5:
 				return {}
+			var pool := reader.get_u8()
 			var generation := reader.get_u8()
 			var ok := reader.get_u8() != 0
-			if message.size() != HEADER_BYTES + 4 + message.decode_u16(HEADER_BYTES + 2):
+			if message.size() != HEADER_BYTES + 5 + message.decode_u16(HEADER_BYTES + 3):
 				return {}
-			return {&"type": type, &"generation": generation, &"ok": ok, &"reason": _get_string(reader)}
+			return {&"type": type, &"pool": pool, &"generation": generation, &"ok": ok, &"reason": _get_string(reader)}
 		MessageType.SLOT_RETURN:
-			if message.size() != HEADER_BYTES + 2:
+			if message.size() != HEADER_BYTES + 3:
 				return {}
+			var pool := reader.get_u8()
 			var generation := reader.get_u8()
-			return {&"type": type, &"generation": generation, &"slot": reader.get_u8()}
+			return {&"type": type, &"pool": pool, &"generation": generation, &"slot": reader.get_u8()}
 		MessageType.VIEW:
 			if message.size() != VIEW_BYTES:
 				return {}

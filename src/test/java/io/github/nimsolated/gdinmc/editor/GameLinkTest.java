@@ -69,7 +69,8 @@ class GameLinkTest {
             assertArrayEquals(colourThenDepth, received);
 
             // The 2D's rect at (3, 4) of 2x1 in a 1280x720 window, then an answer that says it did not change.
-            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("210000000c0300000004000000020000000100000000050000d0020000ff00008000ff00ff")));
+            String canvasFrame = "210000000c0300000004000000020000000100000000050000d0020000ff00008000ff00ff";
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex(canvasFrame)));
             byte[] canvas = new byte[8];
             waitFor(() -> events.game.view().canvas().takeNew((picture, head) -> {
                 assertEquals(new CanvasFrameHead(3, 4, 2, 1, 1280, 720), head);
@@ -80,9 +81,22 @@ class GameLinkTest {
             waitFor(() -> events.game.view().canvas().received() == 2);
             assertFalse(events.game.view().canvas().takeNew((picture, head) -> fail("an unchanged 2D brings no picture")));
 
-            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("16000000090012006e6f2052656e646572696e67446576696365")));
-            waitFor(() -> events.game.view().shareState() != null);
-            assertEquals(new Messages.ShareState(false, "no RenderingDevice"), events.game.view().shareState());
+            // A 2D shared in slot 2 is newer than the one waiting, and a 2D over the link after it sends the slot back.
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex(canvasFrame)));
+            // Generation 5, slot 2, the same rect and window, and no digest.
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("1c0000000d0502" + "03000000040000000200000001000000" + "00050000d0020000" + "00")));
+            waitFor(() -> events.game.view().canvas().received() == 4);
+            assertFalse(events.game.view().canvas().takeNew((picture, head) -> fail("the shared 2D replaced the one waiting")));
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex(canvasFrame)));
+            byte[] slotReturn = bytes(Messages.encodeSlotReturn(Messages.POOL_CANVAS, 5, 2));
+            assertArrayEquals(slotReturn, readBytes(view, slotReturn.length));
+            assertEquals(null, events.game.view().canvasShare().sharedPictures().takeNew());
+
+            view.write(ByteBuffer.wrap(HexFormat.of().parseHex("1700000009010012006e6f2052656e646572696e67446576696365")));
+            waitFor(() -> events.game.view().canvasShare().shareState() != null);
+            assertEquals(new Messages.ShareState(Messages.POOL_CANVAS, false, "no RenderingDevice"),
+                    events.game.view().canvasShare().shareState());
+            assertEquals(null, events.game.view().worldShare().shareState());
 
             ByteBuffer rect = Messages.encodeWindowRect(new Messages.WindowRect(1, 2, 3, 4));
             byte[] expected = bytes(rect.duplicate());

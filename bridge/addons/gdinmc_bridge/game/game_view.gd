@@ -8,7 +8,8 @@ extends Node
 ## the part of Minecraft's screen that shows it, through an off-centre frustum, or for no picture at all. The window's 2D, the
 ## game's HUD and UI, goes on the view link too, one picture for each FRAME_CREDIT, and a CANVAS_PLACE tells the mod where it shows.
 ## While the player controls the game, their keys and mouse come in on the view link, as they reach the editor in Focus. When
-## Minecraft offers to share the pictures on the GPU and the game can, they go through picture_share.gd's pool instead.
+## Minecraft offers to share the pictures on the GPU and the game can, they go through picture_share.gd's pool instead, and the 2D
+## over Minecraft's screen through a pool of its own.
 
 signal connection_lost
 
@@ -86,7 +87,9 @@ var _canvas_place := -1
 ## FRAME_CREDITs that came while the mod had no 2D to show, kept for when it has.
 var _held_credits := 0
 var _input_injector := InputInjector.new()
-var _picture_share := PictureShare.new(_link.send)
+var _picture_share := PictureShare.new(_link.send, BridgeProtocol.PoolId.WORLD)
+## The 2D's pool, which [member _canvas_capture] copies into while the 2D shows over Minecraft's screen.
+var _canvas_share := PictureShare.new(_link.send, BridgeProtocol.PoolId.CANVAS)
 ## What the mod last heard about the game's mouse capture. Before the first MOUSE_MODE it takes the mouse as free.
 var _reported_capture := false
 ## The pointer shape the mod last heard of. Before the first CURSOR_SHAPE it takes the arrow.
@@ -101,6 +104,7 @@ func start(port: int, token: String, game: int) -> Error:
 		return error
 	_canvas_capture = FrameCapture.new(get_tree().root, _link)
 	_canvas_capture.region = _canvas_rect
+	_canvas_capture.share = _canvas_share
 	_canvas_capture.start()
 	_link.message_received.connect(_on_message)
 	_link.connection_lost.connect(_on_connection_lost)
@@ -188,6 +192,7 @@ func _exit_tree() -> void:
 	if _canvas_capture:
 		_canvas_capture.stop()
 	_picture_share.close()
+	_canvas_share.close()
 	_free_depth_texture()
 	_link.close()
 
@@ -212,11 +217,27 @@ func _on_message(message: Dictionary) -> void:
 		BridgeProtocol.MessageType.MOUSE_RELATIVE:
 			_input_injector.mouse_relative(message, _mouse_captured())
 		BridgeProtocol.MessageType.SHARE_OFFER:
-			_link.send_all(_picture_share.answer(message))
+			var share := _share_of(message[&"pool"])
+			if share:
+				_link.send_all(share.answer(message))
 		BridgeProtocol.MessageType.SHARE_RESULT:
-			_picture_share.take_result(message)
+			var share := _share_of(message[&"pool"])
+			if share:
+				share.take_result(message)
 		BridgeProtocol.MessageType.SLOT_RETURN:
-			_picture_share.return_slot(message[&"generation"], message[&"slot"])
+			var share := _share_of(message[&"pool"])
+			if share:
+				share.return_slot(message[&"generation"], message[&"slot"])
+
+
+## The share of [param pool], a [enum BridgeProtocol.PoolId], or null for a pool this game has none of.
+func _share_of(pool: int) -> PictureShare:
+	match pool:
+		BridgeProtocol.PoolId.WORLD:
+			return _picture_share
+		BridgeProtocol.PoolId.CANVAS:
+			return _canvas_share
+	return null
 
 
 func _on_connection_lost() -> void:
@@ -421,6 +442,9 @@ func _place_canvas(place: int) -> void:
 		return
 	_canvas_place = place
 	_link.send(BridgeProtocol.encode_canvas_place(place))
+	# The mod draws a shared 2D only over its screen. The Editor Monitor's panel takes the 2D's bytes.
+	if _canvas_capture:
+		_canvas_capture.use_share = place == BridgeProtocol.CanvasPlace.SCREEN
 	# Over the screen Minecraft's world shows through where the 2D draws nothing. A 2D scene keeps its clear colour, as in
 	# its own window.
 	get_tree().root.transparent_bg = place != BridgeProtocol.CanvasPlace.PANEL
@@ -461,7 +485,8 @@ func _on_frame_post_draw() -> void:
 	if _colour_pass:
 		colour_picture = _colour_pass.run(colour_picture, _picture.size)
 	# A pool keeps the distances as floats. Only the renderers with the depth pass share, so Compatibility never needs them.
-	var route := _picture_share.copy(view, colour_picture, _distance_picture, _picture.size)
+	var route := _picture_share.copy([colour_picture, _distance_picture], Vector2i.ZERO, _picture.size,
+			{&"view": view, &"size": _picture.size})
 	if route == PictureShare.Route.SHARED:
 		return
 	# A ViewportTexture's RID is a proxy, which Compatibility reads as empty, so a viewport's picture is read through its texture.
@@ -473,5 +498,5 @@ func _on_frame_post_draw() -> void:
 		if image.get_format() != Image.FORMAT_RGBA8:
 			image.convert(Image.FORMAT_RGBA8)
 	if route == PictureShare.Route.PROOF:
-		_picture_share.prove(colour.get_data(), RenderingServer.texture_2d_get(_distance_picture).get_data())
+		_picture_share.prove([colour.get_data(), RenderingServer.texture_2d_get(_distance_picture).get_data()])
 	_link.send_all([BridgeProtocol.encode_view_frame_header(view, colour.get_size()), colour.get_data(), depth.get_data()])

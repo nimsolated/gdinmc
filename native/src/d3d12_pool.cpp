@@ -12,9 +12,22 @@ namespace {
     return godot::vformat("%s failed with 0x%08x", call, static_cast<int64_t>(static_cast<std::uint32_t>(result)));
 }
 
+// The formats a pool takes: a picture's colour, and its distances as floats. UNKNOWN for any other.
+[[nodiscard]] DXGI_FORMAT dxgiFormat(RenderingDevice::DataFormat format) {
+    switch (format) {
+    case RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM:
+        return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case RenderingDevice::DATA_FORMAT_R32_SFLOAT:
+        return DXGI_FORMAT_R32_FLOAT;
+    default:
+        return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
 } // namespace
 
-std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slots, int width, int height, String &failure) {
+std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slots, std::span<const RenderingDevice::DataFormat> formats,
+        int width, int height, String &failure) {
     auto *const d3d12 = reinterpret_cast<ID3D12Device *>(device.get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0));
     auto *const queue = reinterpret_cast<ID3D12CommandQueue *>(device.get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
     if (d3d12 == nullptr || queue == nullptr) {
@@ -34,25 +47,27 @@ std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slot
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    // A slot's colour, then its depth, which keeps each pixel's distance as a float.
-    constexpr DXGI_FORMAT FORMATS[] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT};
-    constexpr RenderingDevice::DataFormat DATA_FORMATS[] = {RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice::DATA_FORMAT_R32_SFLOAT};
-    for (const DXGI_FORMAT format : FORMATS) {
-        desc.Format = format;
+    for (const RenderingDevice::DataFormat format : formats) {
+        desc.Format = dxgiFormat(format);
+        if (desc.Format == DXGI_FORMAT_UNKNOWN) {
+            failure = godot::vformat("A pool cannot share images in data format %d", static_cast<int64_t>(format));
+            return nullptr;
+        }
         D3D12_RESOURCE_ALLOCATION_INFO allocation;
         d3d12->GetResourceAllocationInfo(&allocation, 0, 1, &desc);
         // SHARE_POOL carries one size for every image.
         if (pool->m_memory_bytes != 0 && pool->m_memory_bytes != static_cast<std::int64_t>(allocation.SizeInBytes)) {
-            failure = "The game's GPU sizes a depth image unlike a colour image";
+            failure = "The game's GPU sizes the pool's images unlike each other";
             return nullptr;
         }
         pool->m_memory_bytes = static_cast<std::int64_t>(allocation.SizeInBytes);
     }
 
-    pool->m_images.resize(static_cast<std::size_t>(2 * slots));
+    pool->m_images.resize(static_cast<std::size_t>(slots) * formats.size());
     for (std::size_t index = 0; index < pool->m_images.size(); ++index) {
         Image &image = pool->m_images[index];
-        desc.Format = FORMATS[index % 2];
+        const RenderingDevice::DataFormat format = formats[index % formats.size()];
+        desc.Format = dxgiFormat(format);
         // Godot takes an outside texture to be in RENDER_TARGET state.
         HRESULT result = d3d12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_SHARED, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
                 IID_PPV_ARGS(&image.m_resource));
@@ -67,7 +82,7 @@ std::unique_ptr<D3d12Pool> D3d12Pool::m_create(RenderingDevice &device, int slot
             return nullptr;
         }
         image.m_shared = UniqueHandle(shared);
-        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, DATA_FORMATS[index % 2],
+        image.m_texture = device.texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, format,
                 RenderingDevice::TEXTURE_SAMPLES_1, RenderingDevice::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT,
                 reinterpret_cast<std::uint64_t>(image.m_resource.Get()), static_cast<std::uint64_t>(width), static_cast<std::uint64_t>(height), 1, 1, 1);
         if (!image.m_texture.is_valid()) {

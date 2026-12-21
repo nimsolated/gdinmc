@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Messages {
 
-    public static final int PROTOCOL_VERSION = 13;
+    public static final int PROTOCOL_VERSION = 14;
     public static final int LENGTH_BYTES = 4;
     public static final int HEADER_BYTES = LENGTH_BYTES + 1;
     /** The width and height that open a FRAME payload, before its pixels. */
@@ -42,14 +42,15 @@ public final class Messages {
     /** On the Editor Monitor's panel, as the scene's root is a 2D or Control node. */
     public static final int CANVAS_PANEL = 2;
     /**
-     * [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares its pictures on the GPU and, if not, why. The mod logs
-     * the reason once and keeps reading VIEW_FRAMEs.
+     * [P] On a view link: the game's answer to a SHARE_OFFER, whether it shares the pictures of the offer's pool on the GPU and, if not,
+     * why. The mod logs the reason once and keeps reading the pictures that come over the view link.
      */
     public static final byte SHARE_STATE = 9;
     /**
-     * [P] On a view link: the game's pool of shared images, a colour and a depth image for each slot, sized for the largest picture the
-     * SHARE_OFFER asked for, and their handles in the game's process, which the mod pulls and imports. It carries its offer's generation,
-     * as do the VIEW_SHAREDs, SHARE_RESULT and SLOT_RETURNs about it, so each side drops a message about a pool a newer offer replaced.
+     * [P] On a view link: the game's pool of shared images, an image in each of the pool's formats for each slot, sized for the largest
+     * picture the SHARE_OFFER asked for, and their handles in the game's process, which the mod pulls and imports. It carries its offer's
+     * generation, as do the pictures, SHARE_RESULT and SLOT_RETURNs about it, so each side drops a message about a pool a newer offer
+     * replaced. Every share message names its pool, {@link #POOL_WORLD} or {@link #POOL_CANVAS}.
      */
     public static final byte SHARE_POOL = 10;
     /**
@@ -62,6 +63,11 @@ public final class Messages {
      * it is as in the last one.
      */
     public static final byte CANVAS_FRAME = 12;
+    /**
+     * [P] On a view link: the game's 2D for a FRAME_CREDIT, copied into the top left of a slot of the 2D's pool, and where it sits in the
+     * window. A pool's first carries the SHA-256 of its rows, which the mod checks before it shows the slot.
+     */
+    public static final byte CANVAS_SHARED = 13;
     public static final byte FRAME_CREDIT = 101;
     public static final byte WINDOW_RECT = 102;
     public static final byte KEY = 103;
@@ -91,6 +97,12 @@ public final class Messages {
     public static final int SHARE_OPAQUE_FD = 2;
     /** The longest adapter id a SHARE_OFFER carries. */
     public static final int MAX_ADAPTER_ID_BYTES = 32;
+    /** [P] A game's pool for its world's pictures: a colour and a depth image in each slot. */
+    public static final int POOL_WORLD = 0;
+    /** [P] A game's pool for its 2D over Minecraft's screen: a colour image in each slot. */
+    public static final int POOL_CANVAS = 1;
+    /** The most images a slot holds. */
+    public static final int MAX_POOL_IMAGES = 2;
     /** [P] On a view link: whether the mod imported the game's pool and read its first picture right, and if not, why. */
     public static final byte SHARE_RESULT = 114;
     /** [P] On a view link: the mod no longer reads a slot of the pool, so the game may copy into it again. */
@@ -99,10 +111,11 @@ public final class Messages {
     public static final int MAX_POOL_SLOTS = 8;
     /** A SHA-256, which a pool's first VIEW_SHARED carries. */
     public static final int SHARE_DIGEST_BYTES = 32;
-    public static final int MAX_SHARE_POOL_BYTES = 1 + 2 + 2 + 8 + 1 + 2 * 8 * MAX_POOL_SLOTS;
+    public static final int MAX_SHARE_POOL_BYTES = 1 + 1 + 2 + 2 + 8 + 1 + 1 + MAX_POOL_IMAGES * 8 * MAX_POOL_SLOTS;
     public static final int MAX_VIEW_SHARED_BYTES = 4 + 1 + 1 + 2 + 2 + 1 + SHARE_DIGEST_BYTES;
-    /** The longest SHARE_STATE payload the mod reads: a flag and a short reason. */
-    public static final int MAX_SHARE_STATE_BYTES = 1 + 2 + 512;
+    public static final int MAX_CANVAS_SHARED_BYTES = 1 + 1 + 24 + 1 + SHARE_DIGEST_BYTES;
+    /** The longest SHARE_STATE payload the mod reads: a pool, a flag and a short reason. */
+    public static final int MAX_SHARE_STATE_BYTES = 1 + 1 + 2 + 512;
 
     /** The view id, width and height that open a VIEW_FRAME payload, before its colour and depth. */
     public static final int VIEW_FRAME_HEAD_BYTES = 12;
@@ -145,8 +158,24 @@ public final class Messages {
     public record WindowRect(int x, int y, int width, int height) {
     }
 
+    /** Where a picture of a game's 2D sits in the game's window, and that window's size. */
+    public interface CanvasArea {
+
+        int x();
+
+        int y();
+
+        int width();
+
+        int height();
+
+        int windowWidth();
+
+        int windowHeight();
+    }
+
     /** Where a CANVAS_FRAME's pixels sit in the game's window, and that window's size. */
-    public record CanvasFrameHead(int x, int y, int width, int height, int windowWidth, int windowHeight) {
+    public record CanvasFrameHead(int x, int y, int width, int height, int windowWidth, int windowHeight) implements CanvasArea {
 
         public int pixelBytes() {
             return width * height * 4;
@@ -158,23 +187,42 @@ public final class Messages {
         }
     }
 
-    /** A game's answer to a SHARE_OFFER: {@code reason} says why it does not share, and is empty when it does. */
-    public record ShareState(boolean shared, String reason) {
+    /** A game's answer to a SHARE_OFFER for {@code pool}: {@code reason} says why it does not share, and is empty when it does. */
+    public record ShareState(int pool, boolean shared, String reason) {
     }
 
     /**
-     * A game's pool for the offer of {@code generation}: its slots' images are {@code width}x{@code height}, each in {@code memoryBytes},
-     * a colour then a depth handle each.
+     * A game's {@code pool} for the offer of {@code generation}: its slots' images are {@code width}x{@code height}, each in
+     * {@code memoryBytes}, and {@code handles} holds each slot's {@code images} handles in turn.
      */
-    public record SharePool(int generation, int width, int height, long memoryBytes, long[] handles) {
+    public record SharePool(int pool, int generation, int width, int height, long memoryBytes, int images, long[] handles) {
 
         public int slots() {
-            return handles.length / 2;
+            return handles.length / images;
         }
     }
 
-    /** A picture in a slot of the pool, in its top left {@code width}x{@code height}. {@code digest} is empty but for a pool's first. */
-    public record ViewShared(int view, int generation, int slot, int width, int height, byte[] digest) {
+    /** A picture in a slot of a pool, in its top left {@code width}x{@code height}. {@code digest} is empty but for a pool's first. */
+    public interface Shared {
+
+        int generation();
+
+        int slot();
+
+        int width();
+
+        int height();
+
+        byte[] digest();
+    }
+
+    /** A picture for a VIEW in a slot of the world's pool. */
+    public record ViewShared(int view, int generation, int slot, int width, int height, byte[] digest) implements Shared {
+    }
+
+    /** The game's 2D in a slot of the 2D's pool, which shows at {@code x}, {@code y} of a window of {@code windowWidth}x{@code windowHeight}. */
+    public record CanvasShared(int generation, int slot, int x, int y, int width, int height, int windowWidth, int windowHeight, byte[] digest)
+            implements Shared, CanvasArea {
     }
 
     /**
@@ -236,24 +284,25 @@ public final class Messages {
      * {@code width} and {@code height} are the largest picture the mod will ask for, which the pool's images take. {@code generation}
      * counts the offers to one game, modulo 256.
      */
-    public static ByteBuffer encodeShareOffer(int generation, int kinds, byte[] adapterId, int width, int height) {
+    public static ByteBuffer encodeShareOffer(int pool, int generation, int kinds, byte[] adapterId, int width, int height) {
         if (adapterId.length > MAX_ADAPTER_ID_BYTES) {
             throw new IllegalArgumentException("An adapter id of %d bytes".formatted(adapterId.length));
         }
-        ByteBuffer message = message(SHARE_OFFER, 3 + adapterId.length + 4);
-        message.put((byte) generation).put((byte) kinds).put((byte) adapterId.length).put(adapterId).putShort((short) width).putShort((short) height);
+        ByteBuffer message = message(SHARE_OFFER, 4 + adapterId.length + 4);
+        message.put((byte) pool).put((byte) generation).put((byte) kinds).put((byte) adapterId.length).put(adapterId).putShort((short) width)
+                .putShort((short) height);
         return message.flip();
     }
 
-    public static ByteBuffer encodeShareResult(int generation, boolean ok, String reason) {
+    public static ByteBuffer encodeShareResult(int pool, int generation, boolean ok, String reason) {
         byte[] text = reason.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer message = message(SHARE_RESULT, 2 + 2 + text.length);
-        message.put((byte) generation).put((byte) (ok ? 1 : 0)).putShort((short) text.length).put(text);
+        ByteBuffer message = message(SHARE_RESULT, 3 + 2 + text.length);
+        message.put((byte) pool).put((byte) generation).put((byte) (ok ? 1 : 0)).putShort((short) text.length).put(text);
         return message.flip();
     }
 
-    public static ByteBuffer encodeSlotReturn(int generation, int slot) {
-        return message(SLOT_RETURN, 2).put((byte) generation).put((byte) slot).flip();
+    public static ByteBuffer encodeSlotReturn(int pool, int generation, int slot) {
+        return message(SLOT_RETURN, 3).put((byte) pool).put((byte) generation).put((byte) slot).flip();
     }
 
     public static ByteBuffer encodeKey(Key key) {
@@ -450,38 +499,42 @@ public final class Messages {
         return payload.get() != 0;
     }
 
-    /** Reads a CANVAS_PLACE payload: one of {@link #CANVAS_NONE}, {@link #CANVAS_SCREEN} and {@link #CANVAS_PANEL}. */
     /** Reads a SHARE_STATE payload, the bytes after the type byte. */
     public static ShareState decodeShareState(ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 3 || payload.remaining() != 3 + Short.toUnsignedInt(payload.getShort(payload.position() + 1))) {
+        if (payload.remaining() < 4 || payload.remaining() != 4 + Short.toUnsignedInt(payload.getShort(payload.position() + 2))) {
             throw new ProtocolException("SHARE_STATE's reason length does not match the message");
         }
+        int pool = Byte.toUnsignedInt(payload.get());
         boolean shared = payload.get() != 0;
         byte[] reason = new byte[Short.toUnsignedInt(payload.getShort())];
         payload.get(reason);
-        return new ShareState(shared, new String(reason, StandardCharsets.UTF_8));
+        return new ShareState(pool, shared, new String(reason, StandardCharsets.UTF_8));
     }
 
     /** Reads a SHARE_POOL payload, the bytes after the type byte. */
     public static SharePool decodeSharePool(ByteBuffer payload) throws ProtocolException {
         payload.order(ByteOrder.LITTLE_ENDIAN);
-        if (payload.remaining() < 14) {
+        if (payload.remaining() < 16) {
             throw new ProtocolException("SHARE_POOL is too short");
         }
+        int pool = Byte.toUnsignedInt(payload.get());
         int generation = Byte.toUnsignedInt(payload.get());
         int width = Short.toUnsignedInt(payload.getShort());
         int height = Short.toUnsignedInt(payload.getShort());
         long memoryBytes = payload.getLong();
         int slots = Byte.toUnsignedInt(payload.get());
-        if (slots < 1 || slots > MAX_POOL_SLOTS || payload.remaining() != 2 * 8 * slots || width < 1 || height < 1 || memoryBytes < 1) {
-            throw new ProtocolException("SHARE_POOL of %d slots at %dx%d does not match the message".formatted(slots, width, height));
+        int images = Byte.toUnsignedInt(payload.get());
+        if (slots < 1 || slots > MAX_POOL_SLOTS || images < 1 || images > MAX_POOL_IMAGES || payload.remaining() != images * 8 * slots
+                || width < 1 || height < 1 || memoryBytes < 1) {
+            throw new ProtocolException("SHARE_POOL of %d slots of %d images at %dx%d does not match the message".formatted(slots, images,
+                    width, height));
         }
-        long[] handles = new long[2 * slots];
+        long[] handles = new long[images * slots];
         for (int i = 0; i < handles.length; i++) {
             handles[i] = payload.getLong();
         }
-        return new SharePool(generation, width, height, memoryBytes, handles);
+        return new SharePool(pool, generation, width, height, memoryBytes, images, handles);
     }
 
     /** Reads a VIEW_SHARED payload, the bytes after the type byte. */
@@ -505,6 +558,32 @@ public final class Messages {
         return new ViewShared(view, generation, slot, width, height, digest);
     }
 
+    /** Reads a CANVAS_SHARED payload, the bytes after the type byte. */
+    public static CanvasShared decodeCanvasShared(ByteBuffer payload) throws ProtocolException {
+        payload.order(ByteOrder.LITTLE_ENDIAN);
+        if (payload.remaining() < 27) {
+            throw new ProtocolException("CANVAS_SHARED is too short");
+        }
+        int generation = Byte.toUnsignedInt(payload.get());
+        int slot = Byte.toUnsignedInt(payload.get());
+        int x = payload.getInt();
+        int y = payload.getInt();
+        int width = payload.getInt();
+        int height = payload.getInt();
+        int windowWidth = payload.getInt();
+        int windowHeight = payload.getInt();
+        int digestBytes = Byte.toUnsignedInt(payload.get());
+        if ((digestBytes != 0 && digestBytes != SHARE_DIGEST_BYTES) || payload.remaining() != digestBytes || width < 1 || height < 1 || x < 0
+                || y < 0 || x > windowWidth - width || y > windowHeight - height) {
+            throw new ProtocolException("CANVAS_SHARED of %d, %d, %dx%d in a %dx%d window with a %d-byte digest does not match the message"
+                    .formatted(x, y, width, height, windowWidth, windowHeight, digestBytes));
+        }
+        byte[] digest = new byte[digestBytes];
+        payload.get(digest);
+        return new CanvasShared(generation, slot, x, y, width, height, windowWidth, windowHeight, digest);
+    }
+
+    /** Reads a CANVAS_PLACE payload: one of {@link #CANVAS_NONE}, {@link #CANVAS_SCREEN} and {@link #CANVAS_PANEL}. */
     public static int decodeCanvasPlace(ByteBuffer payload) throws ProtocolException {
         if (payload.remaining() != 1) {
             throw new ProtocolException("CANVAS_PLACE has the wrong length");

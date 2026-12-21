@@ -1,11 +1,13 @@
 extends RefCounted
 
 ## [P] Shares the game's pictures with Minecraft on the GPU when Minecraft offers to. The game makes a pool of images Minecraft's
-## GL imports, copies each picture into a free slot of it and says which with a VIEW_SHARED, sent by a worker thread once the GPU
-## has run the copy. What GDScript cannot do, reaching the renderer's GPU objects, is in the Bridge's optional native library
-## (ADR 0009). It loads only here, in a game, when an offer comes: the editor never loads it, so it never holds the file. A
-## pool's first picture also goes on the socket with a SHA-256 of its bytes, which Minecraft checks against what its GL reads.
-## Until Minecraft says the proof passed, and for good if it failed, pictures go on the socket. A newer offer, which Minecraft
+## GL imports, copies each picture into a free slot of it and says which with a VIEW_SHARED, or a CANVAS_SHARED for the 2D, sent by
+## a worker thread once the GPU has run the copy. A game has a pool for its world and one for its 2D, each its own PictureShare
+## with its own library object, and every message names its pool. What GDScript cannot do, reaching the renderer's GPU objects,
+## is in the Bridge's optional native library (ADR 0009). It loads only here, in a game, when an offer comes: the editor never
+## loads it, so it never holds the file. A pool's first picture carries a SHA-256 of its bytes, which Minecraft checks against
+## what its GL reads, and the world's also goes on the socket. Until Minecraft says the proof passed, and for good if it failed,
+## pictures go on the socket. A newer offer, which Minecraft
 ## sends when its window's size changes, replaces the pool, and its generation tells the messages about each pool apart.
 ## Minecraft sends a SLOT_RETURN or SHARE_RESULT about the pool it imported, which a newer offer may have replaced by the time it
 ## arrives, so those of another generation are dropped.
@@ -21,6 +23,12 @@ const LIBRARY_FILES: Dictionary[String, String] = {
 }
 ## [P] How many pictures the pool holds: one Minecraft shows, one it is letting go of and two on their way.
 const POOL_SLOTS := 4
+## Each pool's images in a slot, as RenderingDevice data formats: the world's colour and its distances as floats, and the 2D's
+## colour.
+const POOL_FORMATS: Dictionary[int, Array] = {
+	BridgeProtocol.PoolId.WORLD: [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R32_SFLOAT],
+	BridgeProtocol.PoolId.CANVAS: [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM],
+}
 ## [P] How long one wait for the GPU lasts, so a lost device cannot hold the worker.
 const GPU_WAIT_MSEC := 100
 
@@ -41,11 +49,14 @@ enum State {
 var _library: Object
 ## Sends one message from any thread.
 var _send: Callable
+## A [enum BridgeProtocol.PoolId].
+var _pool_id: int
+var _formats: PackedInt32Array
 var _state := State.NO_POOL
 ## The generation of the offer the pool answers.
 var _generation := 0
 var _pool_size := Vector2i.ZERO
-## Each slot's colour texture, then its depth texture.
+## Each slot's textures in turn, one in each of [member _formats].
 var _textures: Array[RID] = []
 var _slots: PictureSlots
 ## The copies recorded since the last frame was drawn. They go to the worker once the next frame, which carries them, is.
@@ -58,8 +69,11 @@ var _jobs: Array[Dictionary] = []
 var _stopping := false
 
 
-func _init(send: Callable) -> void:
+## [param pool_id] is a [enum BridgeProtocol.PoolId].
+func _init(send: Callable, pool_id: int) -> void:
 	_send = send
+	_pool_id = pool_id
+	_formats = PackedInt32Array(POOL_FORMATS[pool_id])
 
 
 ## The messages that answer [param offer], a decoded SHARE_OFFER: a SHARE_STATE, then a SHARE_POOL when the game shares.
@@ -68,10 +82,10 @@ func answer(offer: Dictionary) -> Array[PackedByteArray]:
 	var reason := reason_not_shared(offer, describe())
 	var pool := {}
 	if reason.is_empty():
-		pool = _library.create_pool(POOL_SLOTS, offer[&"size"])
+		pool = _library.create_pool(POOL_SLOTS, offer[&"size"], _formats)
 		reason = pool.get(&"reason", "")
 	if not reason.is_empty():
-		return [BridgeProtocol.encode_share_state(false, reason)]
+		return [BridgeProtocol.encode_share_state(_pool_id, false, reason)]
 	_generation = offer[&"generation"]
 	_pool_size = offer[&"size"]
 	_textures.assign(pool[&"textures"])
@@ -80,8 +94,9 @@ func answer(offer: Dictionary) -> Array[PackedByteArray]:
 	_stopping = false
 	_worker = Thread.new()
 	_worker.start(_wait_for_gpu)
-	return [BridgeProtocol.encode_share_state(true, ""),
-			BridgeProtocol.encode_share_pool(_generation, _pool_size, pool[&"memory_bytes"], pool[&"handles"])]
+	return [BridgeProtocol.encode_share_state(_pool_id, true, ""),
+			BridgeProtocol.encode_share_pool(_pool_id, _generation, _pool_size, pool[&"memory_bytes"], _formats.size(),
+					pool[&"handles"])]
 
 
 ## What the library says of the game's renderer: its [code]backend[/code], [code]kind[/code] and [code]adapter[/code] id, or a
@@ -99,30 +114,31 @@ func describe() -> Dictionary:
 	return _library.describe()
 
 
-## Copies the picture of [param view], [param colour] being its RGBA8 texture and [param depth] its distances as R32F, into a free
-## slot when the game shares and it fits, and says where it goes. A PROOF picture goes on the socket too, and its bytes to
-## [method prove].
-func copy(view: int, colour: RID, depth: RID, size: Vector2i) -> Route:
+## Copies the [param size] at [param from] of each of [param pictures], the RenderingServer's textures in [member _formats], into
+## the top left of a free slot when the game shares and it fits, and says where it goes. [param shared] says what the slot's message
+## tells Minecraft: a [code]view[/code] and its [code]size[/code] for the world, the [code]rect[/code] and the
+## [code]window_size[/code] for the 2D. A PROOF picture's bytes go to [method prove], and the world's go on the socket too.
+func copy(pictures: Array[RID], from: Vector2i, size: Vector2i, shared: Dictionary) -> Route:
 	if _state != State.PROVING and _state != State.SHARING or size.x > _pool_size.x or size.y > _pool_size.y:
 		return Route.SOCKET
 	var slot := _slots.take()
 	if slot < 0:
 		return Route.SOCKET
 	var device := RenderingServer.get_rendering_device()
-	for image in 2:
-		var source := RenderingServer.texture_get_rd_texture(colour if image == 0 else depth)
-		if device.texture_copy(source, _textures[2 * slot + image], Vector3.ZERO, Vector3.ZERO, Vector3(size.x, size.y, 1), 0, 0, 0,
-				0) != OK:
+	for image in _formats.size():
+		var source := RenderingServer.texture_get_rd_texture(pictures[image])
+		if device.texture_copy(source, _textures[_formats.size() * slot + image], Vector3(from.x, from.y, 0), Vector3.ZERO,
+				Vector3(size.x, size.y, 1), 0, 0, 0, 0) != OK:
 			_slots.give_back(slot)
 			return Route.SOCKET
-	_unsubmitted.append({&"view": view, &"generation": _generation, &"slot": slot, &"size": size, &"digest": PackedByteArray()})
+	_unsubmitted.append({&"generation": _generation, &"slot": slot, &"shared": shared, &"digest": PackedByteArray()})
 	return Route.PROOF if _state == State.PROVING else Route.SHARED
 
 
-## Gives the PROOF picture's [param colour] bytes, as the socket sends them, and its [param depth] floats' bytes, as its slot holds
-## them.
-func prove(colour: PackedByteArray, depth: PackedByteArray) -> void:
-	_unsubmitted.back()[&"digest"] = digest(colour, depth)
+## Gives the PROOF picture's bytes, one array for each of [member _formats]: the colour as the socket sends it, and the distances'
+## floats as the slot holds them.
+func prove(images: Array[PackedByteArray]) -> void:
+	_unsubmitted.back()[&"digest"] = digest(images)
 	_state = State.AWAITING_RESULT
 
 
@@ -192,16 +208,16 @@ static func reason_not_shared(offer: Dictionary, described: Dictionary) -> Strin
 	return ""
 
 
-## The SHA-256 a pool's first VIEW_SHARED carries: of the picture's colour bytes, then its depth floats' bytes.
-static func digest(colour: PackedByteArray, depth: PackedByteArray) -> PackedByteArray:
+## The SHA-256 a pool's first picture carries: of each of its [param images]' bytes in turn.
+static func digest(images: Array[PackedByteArray]) -> PackedByteArray:
 	var hashing := HashingContext.new()
 	hashing.start(HashingContext.HASH_SHA256)
-	hashing.update(colour)
-	hashing.update(depth)
+	for image in images:
+		hashing.update(image)
 	return hashing.finish()
 
 
-## On the worker: sends each copy's VIEW_SHARED once the GPU has run it.
+## On the worker: sends each copy's VIEW_SHARED or CANVAS_SHARED once the GPU has run it.
 func _wait_for_gpu() -> void:
 	while true:
 		_jobs_ready.wait()
@@ -213,8 +229,13 @@ func _wait_for_gpu() -> void:
 		while not _library.await_gpu(job[&"fence"], GPU_WAIT_MSEC):
 			if _is_stopping():
 				return
-		_send.call(BridgeProtocol.encode_view_shared(job[&"view"], job[&"generation"], job[&"slot"], job[&"size"],
-				job[&"digest"]))
+		var shared: Dictionary = job[&"shared"]
+		if _pool_id == BridgeProtocol.PoolId.WORLD:
+			_send.call(BridgeProtocol.encode_view_shared(shared[&"view"], job[&"generation"], job[&"slot"], shared[&"size"],
+					job[&"digest"]))
+		else:
+			_send.call(BridgeProtocol.encode_canvas_shared(job[&"generation"], job[&"slot"], shared[&"rect"],
+					shared[&"window_size"], job[&"digest"]))
 
 
 func _is_stopping() -> bool:

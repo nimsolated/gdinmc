@@ -51,6 +51,19 @@ public final class FrameBuffers<M> {
         received.incrementAndGet();
     }
 
+    /**
+     * Reader thread only: counts an answer that came in a slot shared on the GPU. One that {@code shows} is newer than the picture
+     * waiting here, which then no longer waits.
+     */
+    void countSharedAnswer(boolean shows) {
+        synchronized (lock) {
+            if (shows) {
+                frontNew = false;
+            }
+            received.incrementAndGet();
+        }
+    }
+
     /** Hands the newest picture to {@code sink} if one arrived since the last call. */
     public boolean takeNew(Sink<M> sink) {
         synchronized (lock) {

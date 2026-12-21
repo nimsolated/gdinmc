@@ -10,7 +10,8 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.editor.GameLink;
 import io.github.nimsolated.gdinmc.protocol.Messages;
-import io.github.nimsolated.gdinmc.protocol.Messages.CanvasFrameHead;
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasArea;
+import io.github.nimsolated.gdinmc.protocol.Messages.CanvasShared;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.GameRenderer;
@@ -22,11 +23,13 @@ import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.joml.Matrix4f;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
 
 /**
  * [P] Shows each game's 2D, its CanvasItems and UI as its root viewport draws them: over Minecraft's HUD while the scene's root is 3D,
  * or on the Editor Monitor's panel while it is a 2D or Control node. F1 hides the 2D over the screen with Minecraft's HUD. A game
- * sends only the part of its window that may hold some 2D, and says when it is as in its last picture. Render thread only.
+ * sends only the part of its window that may hold some 2D, and says when it is as in its last picture. Over the screen it shares the
+ * 2D on the GPU when it can (ADR 0009), in a pool of its own. Render thread only.
  */
 @EventBusSubscriber(modid = ModIdentity.MOD_ID, value = Dist.CLIENT)
 public final class GameScreen {
@@ -45,7 +48,7 @@ public final class GameScreen {
 
     static void start(int slot, GameLink.Game game) {
         end(slot);
-        GAMES[slot] = new Canvas(game);
+        GAMES[slot] = new Canvas(slot, game);
     }
 
     /** Frees the texture of the game in {@code slot}, at the game's ending. */
@@ -69,15 +72,31 @@ public final class GameScreen {
         return GAMES[slot] != null && GAMES[slot].shows(Messages.CANVAS_SCREEN);
     }
 
+    /** For the client test run: whether the 2D over the screen of the game in {@code slot} is a shared picture. */
+    static boolean showsSharedOnScreen(int slot) {
+        return showsOnScreen(slot) && GAMES[slot].shownShared != null;
+    }
+
     /** For the client test run: the bytes of the 2D pictures of the game in {@code slot} uploaded so far. */
     static long bytesShown(int slot) {
         return GAMES[slot] == null ? 0 : GAMES[slot].bytesShown;
     }
 
+    /** For the client test run: the shared pictures of the 2D of the game in {@code slot} shown so far. */
+    static long picturesShared(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.picturesShared();
+    }
+
+    /** For the client test run: the GL objects the 2D's pool of the game in {@code slot} holds. */
+    static int sharedObjects(int slot) {
+        return GAMES[slot] == null ? 0 : GAMES[slot].share.objects();
+    }
+
     /** The picture of the first game whose 2D shows on the Editor Monitor's panel, or null when none does. */
     static @Nullable EditorTexture panelPicture() {
         for (Canvas canvas : GAMES) {
-            if (canvas != null && canvas.shows(Messages.CANVAS_PANEL)) {
+            // Only the 2D over the screen is shared.
+            if (canvas != null && canvas.shows(Messages.CANVAS_PANEL) && canvas.shownShared == null) {
                 return canvas.texture;
             }
         }
@@ -118,22 +137,38 @@ public final class GameScreen {
                 RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
             }
             var target = Minecraft.getInstance().getMainRenderTarget();
-            CanvasFrameHead head = canvas.head;
+            CanvasShared shared = canvas.shownShared;
+            CanvasArea head = shared != null ? shared : canvas.head;
             // The game's window has Minecraft's size, so its pixels fall on the screen's unless a resize is on its way.
-            canvas.texture.filter(head.windowWidth() != target.width || head.windowHeight() != target.height);
-            RenderSystem.setShaderTexture(0, canvas.texture.getId());
+            boolean linear = head.windowWidth() != target.width || head.windowHeight() != target.height;
+            float right = 1f;
+            float bottom = 1f;
+            if (shared != null) {
+                int texture = canvas.share.texture(shared.slot(), 0);
+                GlStateManager._bindTexture(texture);
+                int filter = linear ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, filter);
+                RenderSystem.setShaderTexture(0, texture);
+                // The picture fills only the top left of the slot.
+                right = shared.width() / (float) canvas.share.poolWidth();
+                bottom = shared.height() / (float) canvas.share.poolHeight();
+            } else {
+                canvas.texture.filter(linear);
+                RenderSystem.setShaderTexture(0, canvas.texture.getId());
+            }
             Matrix4f pose = graphics.pose().last().pose();
             float toGuiX = graphics.guiWidth() / (float) head.windowWidth();
             float toGuiY = graphics.guiHeight() / (float) head.windowHeight();
             float left = head.x() * toGuiX;
             float top = head.y() * toGuiY;
-            float right = (head.x() + head.width()) * toGuiX;
-            float bottom = (head.y() + head.height()) * toGuiY;
+            float rightX = (head.x() + head.width()) * toGuiX;
+            float bottomY = (head.y() + head.height()) * toGuiY;
             BufferBuilder quad = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
             quad.addVertex(pose, left, top, 0).setUv(0f, 0f);
-            quad.addVertex(pose, left, bottom, 0).setUv(0f, 1f);
-            quad.addVertex(pose, right, bottom, 0).setUv(1f, 1f);
-            quad.addVertex(pose, right, top, 0).setUv(1f, 0f);
+            quad.addVertex(pose, left, bottomY, 0).setUv(0f, bottom);
+            quad.addVertex(pose, rightX, bottomY, 0).setUv(right, bottom);
+            quad.addVertex(pose, rightX, top, 0).setUv(right, 0f);
             BufferUploader.drawWithShader(quad.buildOrThrow());
         }
         if (began) {
@@ -151,7 +186,10 @@ public final class GameScreen {
         private final GameLink.Game game;
         private @Nullable EditorTexture texture;
         /** Where the texture's pixels sit in the game's window. Set with the texture. */
-        private @Nullable CanvasFrameHead head;
+        private @Nullable CanvasArea head;
+        private final SharedPictures<CanvasShared> share;
+        /** The shared picture that shows in place of the texture, or null. */
+        private @Nullable CanvasShared shownShared;
         /** FRAME_CREDITs sent: the game answers each with one picture, and holds it while it has no 2D to show. */
         private long creditsSent;
         private long lastCreditNanos;
@@ -165,8 +203,9 @@ public final class GameScreen {
         /** The picture uploaded last came after the place, so it shows what the game draws there now. */
         private boolean fresh;
 
-        private Canvas(GameLink.Game game) {
+        private Canvas(int slot, GameLink.Game game) {
             this.game = game;
+            this.share = SharedPictures.canvas(slot);
         }
 
         private void update(Minecraft minecraft) {
@@ -184,6 +223,11 @@ public final class GameScreen {
                         EditorMonitor.show(minecraft);
                     }
                 }
+            }
+            // Offered once the 2D first shows over the screen, the only place it is shared, and followed from then on for resizes.
+            if (place == Messages.CANVAS_SCREEN || share.offered()) {
+                var target = minecraft.getMainRenderTarget();
+                share.follow(view.canvasShare(), target.width, target.height);
             }
             long received = view.canvas().received();
             long nanos = System.nanoTime();
@@ -206,23 +250,35 @@ public final class GameScreen {
                 head = newHead;
                 bytesShown += pixels.remaining();
             });
+            // The view link's reader keeps one picture waiting, so a shared one taken here is the newer.
+            CanvasShared shared = share.take(view.canvasShare());
+            if (share.takeShownFreed()) {
+                shownShared = null;
+            }
+            if (shared != null || taken) {
+                share.show(view.canvasShare(), shared);
+                shownShared = shared;
+                taken = true;
+            }
             unchangedInARow = taken ? 0 : unchangedInARow + (int) (counted - answersSeen);
             answersSeen = counted;
             // Every answer, a picture or one that says the 2D did not change, leaves the texture showing what the game draws.
-            if (texture != null) {
+            if (texture != null || shownShared != null) {
                 uploadedNumber = counted;
             }
             fresh = uploadedNumber > now.picturesBefore();
         }
 
         private boolean shows(int at) {
-            return place == at && fresh && texture != null && head != null;
+            return place == at && fresh && (shownShared != null || texture != null && head != null);
         }
 
         private void free() {
             if (texture != null) {
                 texture.releaseId();
             }
+            GameLink.View view = game.view();
+            share.free(view == null ? null : view.canvasShare());
         }
     }
 }

@@ -35,9 +35,10 @@ public:
     // The game renderer's backend, its share kind (bridge_protocol.gd's ShareKind) and its GPU's adapter id, or a reason it
     // cannot share.
     [[nodiscard]] godot::Dictionary m_describe() const;
-    // Makes the pool, replacing any earlier one: its "handles" (each slot's colour then depth), "memory_bytes" for each image and
-    // "textures" (RenderingDevice RIDs in the same order), or a "reason" it could not.
-    [[nodiscard]] godot::Dictionary m_createPool(int slots, godot::Vector2i size);
+    // Makes the pool, replacing any earlier one, with an image in each of formats, RenderingDevice data formats, for each slot: its
+    // "handles" (each slot's images in the formats' order), "memory_bytes" for each image and "textures" (RenderingDevice RIDs in
+    // the same order), or a "reason" it could not.
+    [[nodiscard]] godot::Dictionary m_createPool(int slots, godot::Vector2i size, const godot::PackedInt32Array &formats);
     // Called once the frame that carries a copy is submitted. The value passes when the GPU has run the copy.
     [[nodiscard]] std::int64_t m_markSubmitted();
     // On the worker thread only: whether the value passed within timeout_ms.

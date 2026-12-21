@@ -31,7 +31,7 @@ func test_a_window_with_no_size_stops_the_share() -> void:
 
 
 func test_a_result_or_a_slot_of_a_pool_a_newer_offer_replaced_changes_nothing() -> void:
-	var share := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass)
+	var share := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass, BridgeProtocol.PoolId.WORLD)
 	share._generation = 2
 	share._state = PictureShare.State.AWAITING_RESULT
 	share._slots = PictureSlots.new(PictureShare.POOL_SLOTS)
@@ -47,19 +47,20 @@ func test_a_result_or_a_slot_of_a_pool_a_newer_offer_replaced_changes_nothing() 
 func test_the_proof_s_digest_is_the_sha_256_of_the_colour_then_the_depth() -> void:
 	var colour := PackedByteArray([1, 2, 3, 4])
 	var depth := PackedByteArray([5, 6, 7, 8])
-	assert_str(PictureShare.digest(colour, depth).hex_encode()).is_equal(
+	assert_str(PictureShare.digest([colour, depth]).hex_encode()).is_equal(
 			"66840dda154e8a113c31dd0ad32f7f3a366a80e8136979d8f5a101d3d29d6f72")
 
 
 func test_headless_the_game_says_why_it_cannot_share() -> void:
 	var library: String = PictureShare.LIBRARY_FILES.get(OS.get_name(), "")
-	var described := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass).describe()
+	var described := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass, BridgeProtocol.PoolId.WORLD).describe()
 	# With the library built, the headless test run has no RenderingDevice. Without it, the script says the library is missing.
 	if FileAccess.file_exists(library):
 		assert_str(described[&"reason"]).starts_with("The game has no RenderingDevice")
 	else:
 		assert_str(described[&"reason"]).starts_with("The Bridge has no sharing library")
-	var answer := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass).answer(_d3d12_offer)
+	var answer := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass, BridgeProtocol.PoolId.CANVAS).answer(_d3d12_offer)
 	assert_int(answer.size()).is_equal(1)
 	assert_int(answer[0][BridgeProtocol.LENGTH_BYTES]).is_equal(BridgeProtocol.MessageType.SHARE_STATE)
-	assert_int(answer[0][BridgeProtocol.HEADER_BYTES]).is_equal(0)
+	assert_int(answer[0][BridgeProtocol.HEADER_BYTES]).is_equal(BridgeProtocol.PoolId.CANVAS)
+	assert_int(answer[0][BridgeProtocol.HEADER_BYTES + 1]).is_equal(0)

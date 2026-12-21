@@ -73,10 +73,12 @@ import org.slf4j.Logger;
  * <p>Both games' pictures must then show. On Forward+, unless {@code -Pgdinmc.share=off} holds the offer back, each game must share
  * them, and its first shared picture must read back right. Game 0's Origin marker must show its pink in front of a block behind it,
  * and a block in front of it must hide it. Then the run measures the pictures a second and the time from a VIEW to the frame that
- * shows its picture, and on Forward+ at least one picture in that time must have come shared. A run that picks a renderer measures
+ * shows its picture, and on Forward+ at least one picture in that time must have come shared. Before it measures, the sample's
+ * HudLabel must show its orange over the screen, on Forward+ from a picture of game 0's 2D shared in its own pool, and the
+ * measurement logs the 2D's shared pictures and the bytes it sent over the view link. A run that picks a renderer measures
  * again at 1920x1080. On Forward+ both games must first share at that size, in pools made for it, and again once the window is back
  * at 1280x720. Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep
- * sharing, and only game 1's GL objects may be left.
+ * sharing, and only game 1's GL objects, its world's and its 2D's, may be left.
  *
  * <p>With every other sound source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both
  * games, then back to 0, where it must rise (#157). At noon the sample's Dimmed marker must be down in both games, as their lit
@@ -116,6 +118,9 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_MEASURE = 100;
     /** How much the marker's pixel must change, red, green and blue together, to count as something else. */
     private static final int OTHER_COLOUR = 90;
+    /** The middle of the sample's HudLabel, in the game's window and so in Minecraft's, and the label's background. */
+    private static final int[] HUD_LABEL_MIDDLE = {72, 40};
+    private static final int[] HUD_LABEL_RGB = {255, 136, 0};
     /** How many shared pictures game 1 must show, and frames Minecraft must draw, after game 0 is killed. */
     private static final int AFTER_THE_KILL = 20;
     private static final int TICKS_BEFORE_THE_SHOT = 20;
@@ -149,7 +154,8 @@ public final class ScreenshotDirector {
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, WAITING_FOR_THE_PICTURES,
-        CHECKING_THE_PROOF, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, MEASURING, WAITING_FOR_A_SHARED_PICTURE,
+        CHECKING_THE_PROOF, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_HUD, MEASURING,
+        WAITING_FOR_A_SHARED_PICTURE,
         WAITING_FOR_THE_NEW_POOLS, KILLING_GAME_0, CHECKING_THE_KILL, FOCUS_TO_STOP, STOPPING, REMOVING_THE_AUTOLOAD, QUITTING, FAILING,
         DONE
     }
@@ -178,6 +184,11 @@ public final class ScreenshotDirector {
     private static long framesBefore;
     private static long picturesBefore;
     private static long sharedBefore;
+    private static long canvasSharedBefore;
+    private static long canvasBytesBefore;
+    /** A pixel of the window to read at the next frame, and the colour read there, or -1. */
+    private static int @Nullable [] screenPixelAt;
+    private static int screenPixel = -1;
     /** {@link GameViewRenderer#delayNanos} when the measuring began. */
     private static long delayBefore;
     private static boolean measuredLarge;
@@ -363,7 +374,24 @@ public final class ScreenshotDirector {
                     pixelAt = null;
                     runCommands(minecraft, List.of("setblock %s minecraft:air".formatted(markerBlock(-1)),
                             "setblock %s minecraft:air".formatted(markerBlock(2))));
+                    // The games' 2D shows only with Minecraft's HUD.
+                    minecraft.options.hideGui = false;
+                    enter(Phase.CHECKING_THE_HUD);
+                }
+            }
+            case CHECKING_THE_HUD -> {
+                boolean ready = sharesInThisRun() ? GameScreen.showsSharedOnScreen(0) : GameScreen.showsOnScreen(0);
+                boolean shows = ready && screenPixel != -1 && Math.abs(red(screenPixel) - HUD_LABEL_RGB[0]) <= 8
+                        && Math.abs(green(screenPixel) - HUD_LABEL_RGB[1]) <= 8 && Math.abs(blue(screenPixel) - HUD_LABEL_RGB[2]) <= 8;
+                if (waitUntil(shows, "game 0's HudLabel over the screen%s, the label's pixel is %s".formatted(
+                        sharesInThisRun() ? " from a shared picture" : "", colour(screenPixel)))) {
+                    LOGGER.info("[screenshots] Game 0's HudLabel shows over the screen{}, {}", sharesInThisRun() ? " from a shared picture" : "",
+                            colour(screenPixel));
+                    screenPixel = -1;
                     enter(Phase.MEASURING);
+                } else if (ready) {
+                    // Read again each tick until the label's orange shows, as the 2D's first picture may come before the world's.
+                    screenPixelAt = HUD_LABEL_MIDDLE;
                 }
             }
             case MEASURING -> {
@@ -373,6 +401,8 @@ public final class ScreenshotDirector {
                     }
                     picturesBefore = GameViewRenderer.picturesShown(0);
                     sharedBefore = GameViewRenderer.picturesShared(0);
+                    canvasSharedBefore = GameScreen.picturesShared(0);
+                    canvasBytesBefore = GameScreen.bytesShown(0);
                     framesBefore = framesDrawn;
                     delayBefore = GameViewRenderer.delayNanos(0);
                 } else if (ticksInPhase == TICKS_BEFORE_MEASURING + TICKS_TO_MEASURE) {
@@ -385,6 +415,8 @@ public final class ScreenshotDirector {
                             String.format(Locale.ROOT, "%.1f", pictures / seconds), shared,
                             String.format(Locale.ROOT, "%.1f", (framesDrawn - framesBefore) / seconds),
                             String.format(Locale.ROOT, "%.1f", (GameViewRenderer.delayNanos(0) - delayBefore) / 1e6 / Math.max(1, pictures)));
+                    LOGGER.info("[screenshots] Meanwhile game 0's 2D showed {} shared pictures and sent {} bytes over its view link",
+                            GameScreen.picturesShared(0) - canvasSharedBefore, GameScreen.bytesShown(0) - canvasBytesBefore);
                     if (sharesInThisRun() && shared == 0) {
                         // CI's software rendering can starve the games for the whole measurement, so the run waits for one.
                         enter(Phase.WAITING_FOR_A_SHARED_PICTURE);
@@ -423,14 +455,14 @@ public final class ScreenshotDirector {
             }
             case CHECKING_THE_KILL -> {
                 long shared = GameViewRenderer.picturesShared(1) - sharedBefore;
-                if (waitUntil(GamePlay.view(0) == null && GameViewRenderer.sharedObjects(0) == 0
-                        && SharedPictures.liveObjects() == GameViewRenderer.sharedObjects(1) && shared >= AFTER_THE_KILL
+                int gameOnesObjects = GameViewRenderer.sharedObjects(1) + GameScreen.sharedObjects(1);
+                if (waitUntil(GamePlay.view(0) == null && GameViewRenderer.sharedObjects(0) == 0 && GameScreen.sharedObjects(0) == 0
+                        && SharedPictures.liveObjects() == gameOnesObjects && shared >= AFTER_THE_KILL
                         && framesDrawn - framesBefore >= AFTER_THE_KILL, "game 0 to end after its process was killed and leave only game"
-                        + " 1's GL objects, %d of %d, while game 1 keeps sharing, %d pictures since".formatted(
-                        GameViewRenderer.sharedObjects(1), SharedPictures.liveObjects(), shared))) {
+                        + " 1's GL objects, %d of %d, while game 1 keeps sharing, %d pictures since".formatted(gameOnesObjects,
+                        SharedPictures.liveObjects(), shared))) {
                     LOGGER.info("[screenshots] Game 0 ended when its process was killed, Minecraft drew {} frames since, game 1 shared {}"
                             + " pictures and holds the only {} GL objects left", framesDrawn - framesBefore, shared, SharedPictures.liveObjects());
-                    minecraft.options.hideGui = false;
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -516,6 +548,12 @@ public final class ScreenshotDirector {
             }
             // One read a tick: a whole frame's readback is slow under CI's software rendering.
             pixelAt = null;
+        } else if (screenPixelAt != null) {
+            try (NativeImage frame = Screenshot.takeScreenshot(minecraft.getMainRenderTarget())) {
+                screenPixel = frame.getPixelRGBA(Math.clamp(screenPixelAt[0], 0, frame.getWidth() - 1),
+                        Math.clamp(screenPixelAt[1], 0, frame.getHeight() - 1));
+            }
+            screenPixelAt = null;
         }
         if (pendingShot != null) {
             Screenshot.grab(minecraft.gameDirectory, pendingShot, minecraft.getMainRenderTarget(),
@@ -621,7 +659,6 @@ public final class ScreenshotDirector {
             resizedBack = true;
             resize(minecraft, 1280, 720);
         } else {
-            minecraft.options.hideGui = false;
             // Play ended Focus, so G brings it back for F8.
             KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
             enter(Phase.FOCUS_TO_STOP);
@@ -652,7 +689,7 @@ public final class ScreenshotDirector {
 
     private static @Nullable ShareState shareState(int slot) {
         GameLink.View view = GamePlay.view(slot);
-        return view == null ? null : view.shareState();
+        return view == null ? null : view.worldShare().shareState();
     }
 
     /** The test project's renderer, as -Pgdinmc.renderer sets it. */

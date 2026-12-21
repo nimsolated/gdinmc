@@ -4,16 +4,22 @@ extends RefCounted
 ## the editor does no extra work while the Editor Monitor is out of view. An idle editor
 ## draws nothing new, so it sends nothing either. The mod may ask for half-size
 ## pictures, which the GPU shrinks before they are read. A game's 2D sends only the rect
-## that [member region] gives, and says so when it did not change.
+## that [member region] gives, and says so when it did not change. While [member use_share] is
+## on, the rect goes into a slot of [member share]'s pool on the GPU instead.
 
 const BridgeConnection := preload("bridge_connection.gd")
 const BridgeProtocol := preload("bridge_protocol.gd")
+const PictureShare := preload("game/picture_share.gd")
 ## A read that never came back must not keep an idle editor drawing.
 const MAX_FLUSHES := 8
 
 ## For a game's 2D: gives the rect of the viewport that may hold some, and makes each picture a CANVAS_FRAME of only that rect.
 ## Empty for the editor, which sends its whole picture as a FRAME.
 var region := Callable()
+## For a game's 2D: the pool its pictures go into while [member use_share] is on. The capture hands it the copies it recorded once
+## the frame that carries them is drawn, before it records more, as a game's view hands its own pool the world's.
+var share: PictureShare
+var use_share := false
 
 var _viewport: Viewport
 var _connection: BridgeConnection
@@ -130,6 +136,8 @@ func flush_reads() -> void:
 
 
 func _on_frame_post_draw() -> void:
+	if share:
+		share.submit_copies()
 	if _flushing:
 		return
 	if not _catching_up:
@@ -153,6 +161,8 @@ func _capture() -> void:
 		# arrives a few frames later and costs the editor's frame nothing.
 		var size := _device_texture_size
 		var rect := _rect_in(size)
+		if share and use_share and region.is_valid() and _put_in_pool(source, size, rect):
+			return
 		var texture := _device_texture if rect.size == size else _copy_region(rect)
 		_pending_reads += 1
 		_device.texture_get_data_async(texture, 0, func(pixels: PackedByteArray) -> void:
@@ -173,6 +183,20 @@ func _capture() -> void:
 	if image.get_format() != Image.FORMAT_RGBA8:
 		image.convert(Image.FORMAT_RGBA8)
 	_send(window_size, rect, image.get_data())
+
+
+## Copies [param rect] of [param source]'s picture of [param size] into a slot of [member share]'s pool, and returns whether that
+## answered the credit. The pool's first picture is read at once for its digest, which must be known before the frame that
+## carries the copy is drawn. It goes only into the slot, which the mod shows once the digest matches.
+func _put_in_pool(source: Viewport, size: Vector2i, rect: Rect2i) -> bool:
+	var route := share.copy([source.get_texture().get_rid()], rect.position, rect.size, {&"rect": rect, &"window_size": size})
+	if route == PictureShare.Route.SOCKET:
+		return false
+	if route == PictureShare.Route.PROOF:
+		share.prove([_device.texture_get_data(_device_texture if rect.size == size else _copy_region(rect), 0)])
+	# The mod shows the slot, or nothing new, so the next picture on the socket goes whole.
+	_last_window_size = Vector2i.ZERO
+	return true
 
 
 ## The rect to send of a picture of [param size]: [member region]'s, inside the picture and one pixel at least, or all of it.
