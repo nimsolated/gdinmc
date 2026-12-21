@@ -2,8 +2,8 @@
 # Bridge's game_protocol_test.gd both read this file, so the Java and GDScript sides cannot drift apart.
 # name = hex of the whole message, length prefix included
 
-# HELLO, game protocol 11, token "abc123"
-hello = 0d000000010b0000000600616263313233
+# HELLO, game protocol 12, token "abc123"
+hello = 0d000000010c0000000600616263313233
 # WELCOME, game 3
 welcome = 050000006503000000
 # VIEW_HELLO, token "abc123", game 3, window 0x000a0b2c, process 4242
@@ -35,6 +35,12 @@ world = 220000006ad20400000070170000030000000000003f0000803e040000000000403f0000
 # PLACEMENT of an origin at (10.25, -58.375, -4.5) facing north, 2 quarter turns: the cells count from the block corner
 # (10, -59, -5), which sits at (-0.25, -0.625, -0.5) in the game's space
 placement = 1a0000006d0a000000c5fffffffbffffff000080be000020bf000000bf02
+
+# CASTERS: the game asks for the cubes that cast its shadows
+casters = 020000001001
+# CASTER_CUBES under that PLACEMENT: blocks (11, -60, -7) and (8, -59, -5) as cubes centred at (1.25, -1.125, -2) and
+# (-1.75, -0.125, 0) in the game's space, each a MultiMesh transform: basis rows, each followed by the centre's coordinate
+caster_cubes = 650000006f020000000000803f00000000000000000000a03f000000000000803f00000000000090bf00000000000000000000803f000000c00000803f00000000000000000000e0bf000000000000803f00000000000000be00000000000000000000803f00000000
 # ENTITIES, two entries. Entity 5 comes whole: SPAWN with uuid 00112233-4455-6677-8899-aabbccddeeff, a player, no body, type
 # string 6; MOVE at (1.5, 0, -2.25) moving (5, 0, -2.5) a second, yaw 90, pitch -30, head yaw 45; STATE on ground, sprinting and
 # the Owner, pose string 7, 0.6 wide and 1.8 high, air 300; LINKS no vehicle, no leash holder and passenger 9; NAME "Steve" with no

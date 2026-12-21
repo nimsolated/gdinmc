@@ -248,6 +248,21 @@ class GameMessagesTest {
     }
 
     @Test
+    void casterCubesMatchTheExampleUnderItsPlacement() {
+        Placement placement = new Placement(10.25, -58.375, -4.5, 180f);
+        int[] cubes = {11, -60, -7, 8, -59, -5, 99, 99, 99};
+        assertArrayEquals(examples.get("caster_cubes"),
+                bytes(GameMessages.encodeCasterCubes(ByteBuffer.allocate(0), cubes, 2, placement)));
+    }
+
+    @Test
+    void castersMatchTheExampleAndOnlyZeroOrOneIsRead() throws ProtocolException {
+        assertTrue(GameMessages.decodeCasters(payload("casters")));
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeCasters(ByteBuffer.wrap(new byte[] {2})));
+        assertThrows(ProtocolException.class, () -> GameMessages.decodeCasters(ByteBuffer.wrap(new byte[] {1, 0})));
+    }
+
+    @Test
     void answersMatchTheExamplesOneAfterAnotherInAGrowingBuffer() {
         ByteBuffer answers = ByteBuffer.allocate(4);
         answers = GameMessages.appendAnswer(answers, 7, GameMessages.QUERY_BLOCK, new int[] {1, 2, 3}, 3);

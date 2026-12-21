@@ -297,6 +297,8 @@ public final class GameLink implements AutoCloseable {
                     if (refusals != null) {
                         started.send(refusals);
                     }
+                } else if (type == GameMessages.CASTERS) {
+                    started.castersAsked = GameMessages.decodeCasters(payload.order(ByteOrder.LITTLE_ENDIAN));
                 } else {
                     started.inbox.add(GameMessages.decode(type, payload));
                 }
@@ -469,6 +471,8 @@ public final class GameLink implements AutoCloseable {
         private final AtomicLong waiting = new AtomicLong();
         /** Why the mod ended the game itself, which the reader reports in place of the closed channel. */
         private volatile @Nullable String endReason;
+        /** The game's last CASTERS. */
+        private volatile boolean castersAsked;
 
         private Game(SocketChannel channel, int id) {
             this.channel = channel;
@@ -502,6 +506,11 @@ public final class GameLink implements AutoCloseable {
         /** The changes to Minecraft the game asked for, for the client tick to pass on. */
         public ActionQueue actions() {
             return actions;
+        }
+
+        /** Whether the game asks for CASTER_CUBES, as its last CASTERS said. */
+        public boolean castersAsked() {
+            return castersAsked;
         }
 
         /** The block, biome and light queries the game asked, for the client tick to answer. */

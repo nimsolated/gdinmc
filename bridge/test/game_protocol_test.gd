@@ -83,6 +83,23 @@ func test_block_cells_match_the_example() -> void:
 	assert_array(message[&"cells"]).is_equal(PackedInt32Array([1, -1, -3, 0, -2, 5, 7, -1]))
 
 
+func test_casters_match_the_example() -> void:
+	assert_array(GameProtocol.encode_casters(true)).is_equal(_examples["casters"])
+	assert_array(GameProtocol.encode_casters(false)).is_equal("020000001000".hex_decode())
+
+
+func test_caster_cubes_match_the_example() -> void:
+	var message := GameProtocol.decode(_examples["caster_cubes"])
+	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.CASTER_CUBES)
+	assert_int(message[&"count"]).is_equal(2)
+	assert_array(message[&"transforms"]).is_equal(PackedFloat32Array([1, 0, 0, 1.25, 0, 1, 0, -1.125, 0, 0, 1, -2,
+			1, 0, 0, -1.75, 0, 1, 0, -0.125, 0, 0, 1, 0]))
+	# A count that does not fit the length is malformed.
+	var short := _examples["caster_cubes"].slice(0, GameProtocol.HEADER_BYTES + 4 + GameProtocol.CASTER_CUBE_BYTES)
+	short.encode_u32(0, short.size() - 4)
+	assert_dict(GameProtocol.decode(short)).is_empty()
+
+
 func test_owner_matches_the_example() -> void:
 	var message := GameProtocol.decode(_examples["owner"])
 	assert_int(message[&"type"]).is_equal(GameProtocol.MessageType.OWNER)

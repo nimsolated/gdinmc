@@ -54,6 +54,8 @@ public final class GamePlay {
     private static final GameBlocks[] GAMES = new GameBlocks[GameLink.MAX_GAMES];
     /** Per slot, what the live game there reads of the world, or null. */
     private static final GameWorld[] WORLDS = new GameWorld[GameLink.MAX_GAMES];
+    /** Per slot, the cubes that cast the live game's shadows there, or null. */
+    private static final GameCasters[] CASTERS = new GameCasters[GameLink.MAX_GAMES];
     /** The session whose editor runs the live games, or null while no game runs. */
     private static @Nullable EditorSession playingOn;
     /** The Owner's dimension at Play. */
@@ -142,6 +144,11 @@ public final class GamePlay {
                 game.blockChanged(pos);
             }
         }
+        for (GameCasters casters : CASTERS) {
+            if (casters != null) {
+                casters.blockChanged(pos);
+            }
+        }
     }
 
     @SubscribeEvent
@@ -163,6 +170,11 @@ public final class GamePlay {
         for (GameBlocks game : GAMES) {
             if (game != null) {
                 game.chunkChanged(pos.x, pos.z);
+            }
+        }
+        for (GameCasters casters : CASTERS) {
+            if (casters != null) {
+                casters.chunkChanged(pos.x, pos.z);
             }
         }
     }
@@ -189,6 +201,11 @@ public final class GamePlay {
         for (GameBlocks game : GAMES) {
             if (game != null) {
                 game.chunksChanged();
+            }
+        }
+        for (GameCasters casters : CASTERS) {
+            if (casters != null) {
+                casters.chunksChanged();
             }
         }
     }
@@ -224,10 +241,12 @@ public final class GamePlay {
                 ServerValues.tick();
                 ServerWrites.tick();
             }
+            Vec3 camera = minecraft.gameRenderer.getMainCamera().getPosition();
             for (int slot = 0; slot < GAMES.length; slot++) {
                 if (GAMES[slot] != null) {
                     GAMES[slot].tick(minecraft.level, player);
                     WORLDS[slot].tick(minecraft.level);
+                    CASTERS[slot].tick(minecraft.level, camera);
                 }
             }
             // One body for every game's actions of this tick.
@@ -285,6 +304,7 @@ public final class GamePlay {
         GameScreen.start(slot, game);
         GAMES[slot] = new GameBlocks(game, at);
         WORLDS[slot] = new GameWorld(game, at, GAMES[slot].cells());
+        CASTERS[slot] = new GameCasters(game, at);
     }
 
     /** Frees what {@code game} left, if the Play still holds it, and ends the Play with its last game. */
@@ -305,6 +325,7 @@ public final class GamePlay {
     private static void free(int slot) {
         GAMES[slot] = null;
         WORLDS[slot] = null;
+        CASTERS[slot] = null;
         GameViewRenderer.end(slot);
         GameScreen.end(slot);
     }

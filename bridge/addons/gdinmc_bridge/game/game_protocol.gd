@@ -4,7 +4,7 @@ extends RefCounted
 ## messages are: [u32 length][u8 type][payload], little-endian, strings as a u16 byte count and UTF-8.
 ## No class_name: only the Minecraft classes add global names to players' projects (ADR 0007).
 
-const GAME_PROTOCOL_VERSION := 11
+const GAME_PROTOCOL_VERSION := 12
 const HEADER_BYTES := 5
 
 const TRANSFORM_ENTRY_BYTES := 4 + 12 * 4
@@ -14,6 +14,8 @@ const REGION_BYTES := 7 * 4
 const BOX_BYTES := 6 * 4
 ## A cell is x, y, z then its shape id, as i32.
 const CELL_BYTES := 4 * 4
+## A cube of CASTER_CUBES is a MultiMesh's 3D transform, 12 f32.
+const CASTER_CUBE_BYTES := 12 * 4
 ## Whether the Owner is in the game, its box, then where its body goes.
 const OWNER_MESSAGE_BYTES := HEADER_BYTES + 1 + 9 * 4
 ## BODY's flag for a RigidBody3D that is not frozen: the Owner's body leads into it, so the Owner pushes it.
@@ -76,6 +78,8 @@ enum MessageType {
 	VIEW_HELLO = 14,
 	## [P] The game's changes to Minecraft (ADR 0010).
 	ACTIONS = 15,
+	## [P] Whether the game asks for CASTER_CUBES.
+	CASTERS = 16,
 	WELCOME = 101,
 	BLOCK_SHAPES = 102,
 	BLOCK_CELLS = 103,
@@ -87,6 +91,8 @@ enum MessageType {
 	PLACEMENT = 109,
 	## [P] Minecraft's results of the game's ACTIONS.
 	ACTION_RESULTS = 110,
+	## [P] Minecraft's cubes round the camera that the game's lights' shadows meet.
+	CASTER_CUBES = 111,
 }
 
 ## ENTITIES' groups, by their bit in an entry's mask. An entry's groups follow its mask in bit order, and GONE comes alone.
@@ -325,6 +331,13 @@ static func encode_hello(token: String) -> PackedByteArray:
 	message.put_u16(bytes.size())
 	message.put_data(bytes)
 	return message.data_array
+
+
+## CASTERS: whether the game wants Minecraft's cubes that cast shadows, as while its world holds a visible light with shadows.
+static func encode_casters(asking: bool) -> PackedByteArray:
+	var message := _begin(MessageType.CASTERS)
+	message.put_u8(1 if asking else 0)
+	return _end(message)
 
 
 static func encode_free(kind: FreeKind, id: int) -> PackedByteArray:
@@ -629,7 +642,8 @@ static func _entity_payload(id: int, after: int) -> PackedByteArray:
 ## and [code]&"state"[/code], key and value indices in turn, a biome's [code]&"id"[/code], [code]&"block"[/code]
 ## and [code]&"sky"[/code] light, or saved data's [code]&"value"[/code], its value tree read into Godot's types.
 ## ACTION_RESULTS has [code]&"requests"[/code], [code]&"codes"[/code] and [code]&"details"[/code], one of each per
-## result, each detail as its bytes.
+## result, each detail as its bytes. CASTER_CUBES has [code]&"count"[/code] and [code]&"transforms"[/code], 12 floats
+## a cube, as a MultiMesh's buffer takes them.
 static func decode(message: PackedByteArray) -> Dictionary:
 	if message.size() < HEADER_BYTES or message.decode_u32(0) + 4 != message.size():
 		return {}
@@ -645,6 +659,12 @@ static func decode(message: PackedByteArray) -> Dictionary:
 			if message.size() < HEADER_BYTES + 4 or message.size() != HEADER_BYTES + 4 + message.decode_u32(HEADER_BYTES) * CELL_BYTES:
 				return {}
 			return {&"type": type, &"cells": message.slice(HEADER_BYTES + 4).to_int32_array()}
+		MessageType.CASTER_CUBES:
+			if message.size() < HEADER_BYTES + 4 \
+					or message.size() != HEADER_BYTES + 4 + message.decode_u32(HEADER_BYTES) * CASTER_CUBE_BYTES:
+				return {}
+			return {&"type": type, &"count": message.decode_u32(HEADER_BYTES),
+					&"transforms": message.slice(HEADER_BYTES + 4).to_float32_array()}
 		MessageType.OWNER:
 			if message.size() != OWNER_MESSAGE_BYTES:
 				return {}
