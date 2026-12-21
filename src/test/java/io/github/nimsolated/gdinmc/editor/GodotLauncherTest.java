@@ -36,6 +36,14 @@ class GodotLauncherTest {
     }
 
     @Test
+    void theEditorDrawsWithD3D12UnlessItDrawsOnCompatibility() {
+        assertEquals(List.of("--rendering-driver", "d3d12"), GodotLauncher.editorDriver(true, "forward_plus"));
+        assertEquals(List.of("--rendering-driver", "d3d12"), GodotLauncher.editorDriver(true, "mobile"));
+        assertEquals(List.of(), GodotLauncher.editorDriver(true, "gl_compatibility"));
+        assertEquals(List.of(), GodotLauncher.editorDriver(false, "forward_plus"));
+    }
+
+    @Test
     void godotChoosesItsOwnDriverElsewhere() {
         assertEquals(EDITOR, GodotLauncher.command(GODOT, PROJECT, "Windows 11"));
         assertEquals(EDITOR, GodotLauncher.command(GODOT, PROJECT, "Mac OS X"));

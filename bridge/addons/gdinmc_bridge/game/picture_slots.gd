@@ -18,6 +18,10 @@ func take() -> int:
 	return slot
 
 
+func has_free() -> bool:
+	return _lent.has(0)
+
+
 ## Frees [param slot], and whether it was taken: a SLOT_RETURN for a slot the game never lent is a mistake to ignore.
 func give_back(slot: int) -> bool:
 	if slot < 0 or slot >= _lent.size() or _lent[slot] == 0:

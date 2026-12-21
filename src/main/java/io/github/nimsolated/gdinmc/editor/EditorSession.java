@@ -1,9 +1,13 @@
 package io.github.nimsolated.gdinmc.editor;
 
+import io.github.nimsolated.gdinmc.game.PictureSlots;
 import io.github.nimsolated.gdinmc.protocol.Messages;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameShared;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.Hello;
 import io.github.nimsolated.gdinmc.protocol.Messages.ProtocolException;
+import io.github.nimsolated.gdinmc.protocol.Messages.SharePool;
+import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.EOFException;
 import java.io.IOException;
@@ -26,6 +30,7 @@ import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntFunction;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +42,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The frame buffers are direct buffers owned by this object, so they are freed with it and never while a thread still uses them.
  */
-public final class EditorSession implements AutoCloseable {
+public final class EditorSession implements AutoCloseable, ShareLink<FrameShared> {
 
     public enum State {
         STARTING, CONNECTED, ENDED
@@ -68,6 +73,16 @@ public final class EditorSession implements AutoCloseable {
     private final GameLink gameLink;
     private final Object writeLock = new Object();
     private final FrameBuffers<FrameSize> frames = new FrameBuffers<>();
+    private volatile @Nullable ShareState shareState;
+    private volatile @Nullable SharePool sharePool;
+    private final PictureSlots<FrameShared> sharedPictures = new PictureSlots<>(
+            shared -> send(Messages.encodeSlotReturn(Messages.POOL_EDITOR, shared.generation(), shared.slot())));
+    /** The pictures that came in a shared slot, which {@link #frames} leaves out. Only the reader thread writes it. */
+    private volatile long sharedReceived;
+    /** The size of the newest picture, over the connection or in a slot. */
+    private volatile @Nullable FrameSize newestSize;
+    /** The pictures over the connection when the last FRAME_BYTES_CREDIT went. Render thread only. */
+    private long bytesAskedAt = -1;
 
     private volatile State state = State.STARTING;
     private volatile String endReason = "";
@@ -192,7 +207,13 @@ public final class EditorSession implements AutoCloseable {
         return started == null ? 0 : started.pid();
     }
 
+    /** Every picture so far, over the connection or in a slot. */
     public long framesReceived() {
+        return frames.received() + sharedReceived;
+    }
+
+    /** The pictures so far that came over the connection, which {@link #readLatestFrame} reads. */
+    public long bytePicturesReceived() {
         return frames.received();
     }
 
@@ -211,10 +232,49 @@ public final class EditorSession implements AutoCloseable {
 
     /** Asks the Bridge for another picture, unless {@link #CREDITS_IN_FLIGHT} are already asked for. Render thread only. */
     public void requestFrame() {
-        if (state == State.CONNECTED && creditsSent - frames.received() < CREDITS_IN_FLIGHT) {
+        if (state == State.CONNECTED && creditsSent - framesReceived() < CREDITS_IN_FLIGHT) {
             creditsSent++;
             send(Messages.encodeFrameCredit());
         }
+    }
+
+    /**
+     * Asks for a picture whose bytes reach Minecraft, for Watching's JPEGs. While the editor shares its pictures on the GPU, that takes a
+     * FRAME_BYTES_CREDIT, one at a time. Render thread only.
+     */
+    public void requestPictureBytes() {
+        if (sharedReceived == 0) {
+            requestFrame();
+        } else if (state == State.CONNECTED && frames.received() > bytesAskedAt) {
+            bytesAskedAt = frames.received();
+            creditsSent++;
+            send(Messages.encodeFrameBytesCredit());
+        }
+    }
+
+    @Override
+    public int pool() {
+        return Messages.POOL_EDITOR;
+    }
+
+    @Override
+    public @Nullable ShareState shareState() {
+        return shareState;
+    }
+
+    @Override
+    public @Nullable SharePool sharePool() {
+        return sharePool;
+    }
+
+    @Override
+    public PictureSlots<FrameShared> sharedPictures() {
+        return sharedPictures;
+    }
+
+    @Override
+    public long process() {
+        return editorPid();
     }
 
     /** Tells the Bridge where Minecraft's window is whenever that changes, so the editor window sits exactly behind it. */
@@ -234,6 +294,7 @@ public final class EditorSession implements AutoCloseable {
     }
 
     /** Sends a message to the Bridge, or drops it while the Bridge is not connected. */
+    @Override
     public void send(ByteBuffer message) {
         SocketChannel bridge = channel;
         if (bridge == null) {
@@ -252,12 +313,7 @@ public final class EditorSession implements AutoCloseable {
     }
 
     public @Nullable FrameSize latestFrameSize() {
-        return frames.newestMeta();
-    }
-
-    /** For the client test run: whether the newest frame is a picture rather than one flat color. */
-    public boolean latestFrameHasMoreThanOneColour() {
-        return frames.newestHasMoreThanOneColour(Integer.MAX_VALUE);
+        return newestSize;
     }
 
     /** For the client test run only. A player's editor is never stopped by the mod. */
@@ -281,6 +337,7 @@ public final class EditorSession implements AutoCloseable {
             LOGGER.info("The GDinMC Bridge connected");
             ByteBuffer header = ByteBuffer.allocate(Messages.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
             ByteBuffer frameSizeBytes = ByteBuffer.allocate(Messages.FRAME_SIZE_BYTES);
+            ByteBuffer shareBytes = ByteBuffer.allocate(Math.max(Messages.MAX_SHARE_POOL_BYTES, Messages.MAX_SHARE_STATE_BYTES));
             while (state == State.CONNECTED) {
                 readFully(bridge, header.clear());
                 int payloadLength = header.flip().getInt() - 1;
@@ -291,6 +348,22 @@ public final class EditorSession implements AutoCloseable {
                     ByteBuffer payload = ByteBuffer.allocate(1);
                     readFully(bridge, payload);
                     mouseCaptured = Messages.decodeMouseMode(payload.flip());
+                } else if (type == Messages.FRAME_SHARED && payloadLength <= Messages.MAX_FRAME_SHARED_BYTES) {
+                    readFully(bridge, shareBytes.clear().limit(payloadLength));
+                    FrameShared shared = Messages.decodeFrameShared(shareBytes.flip());
+                    // A pool's first only proves the pool and never shows.
+                    if (shared.digest().length == 0) {
+                        frames.supersede();
+                    }
+                    newestSize = new FrameSize(shared.width(), shared.height());
+                    sharedPictures.arrive(shared);
+                    sharedReceived++;
+                } else if (type == Messages.SHARE_STATE && payloadLength <= Messages.MAX_SHARE_STATE_BYTES) {
+                    readFully(bridge, shareBytes.clear().limit(payloadLength));
+                    shareState = editorPool(Messages.decodeShareState(shareBytes.flip()), ShareState::pool);
+                } else if (type == Messages.SHARE_POOL && payloadLength <= Messages.MAX_SHARE_POOL_BYTES) {
+                    readFully(bridge, shareBytes.clear().limit(payloadLength));
+                    sharePool = editorPool(Messages.decodeSharePool(shareBytes.flip()), SharePool::pool);
                 } else if (type == Messages.CURSOR_SHAPE && payloadLength == 1) {
                     ByteBuffer payload = ByteBuffer.allocate(1);
                     readFully(bridge, payload);
@@ -417,7 +490,17 @@ public final class EditorSession implements AutoCloseable {
         FrameSize size = Messages.decodeFrameSize(frameSizeBytes.flip(), payloadLength);
         ByteBuffer pixels = frames.next(size.pixelBytes());
         readFully(bridge, pixels);
+        // Newer than a picture waiting in a shared slot, which goes back first.
+        sharedPictures.giveBackWaiting();
+        newestSize = size;
         frames.publish(pixels.flip(), size);
+    }
+
+    private static <T> T editorPool(T message, ToIntFunction<T> pool) throws ProtocolException {
+        if (pool.applyAsInt(message) != Messages.POOL_EDITOR) {
+            throw new ProtocolException("The editor named pool %d".formatted(pool.applyAsInt(message)));
+        }
+        return message;
     }
 
     static void readFully(SocketChannel from, ByteBuffer into) throws IOException {

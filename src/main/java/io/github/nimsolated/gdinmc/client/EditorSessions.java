@@ -18,6 +18,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import io.github.nimsolated.gdinmc.protocol.Messages;
 import io.github.nimsolated.gdinmc.protocol.Messages.WindowRect;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -43,6 +44,9 @@ public final class EditorSessions {
 
     private static @Nullable EditorSession current;
     private static @Nullable EditorTexture texture;
+    /** The pool the current session's editor shares its pictures through, and that session. Render thread only. */
+    private static @Nullable SharedPictures<Messages.FrameShared> share;
+    private static @Nullable EditorSession sharedBy;
     /** The session whose editor window Minecraft already took focus back from. */
     private static @Nullable EditorSession focusTakenBackFrom;
     /** The editor's window, then each game's, as WindowStacking keeps them behind Minecraft's. Reused every tick. */
@@ -285,6 +289,30 @@ public final class EditorSessions {
     /** The mod's own copy of the Bridge, inside its jar. */
     private static Path bridgeSource() {
         return ModList.get().getModFileById(ModIdentity.MOD_ID).getFile().findResource(BridgeInstaller.BRIDGE_FOLDER);
+    }
+
+    /** The pool {@code session}'s editor shares its pictures through. A new session's frees the last one's. Render thread only. */
+    static SharedPictures<Messages.FrameShared> share(EditorSession session) {
+        if (sharedBy != session) {
+            freeShare();
+            share = SharedPictures.editor();
+            sharedBy = session;
+        }
+        return share;
+    }
+
+    /** Frees the editor's pool, once its session ended. Render thread only. */
+    static void freeShare() {
+        if (share != null) {
+            share.free(sharedBy);
+            share = null;
+            sharedBy = null;
+        }
+    }
+
+    /** For the client test run: the editor's pool, or null. */
+    static @Nullable SharedPictures<Messages.FrameShared> share() {
+        return share;
     }
 
     static EditorTexture texture(Minecraft minecraft) {

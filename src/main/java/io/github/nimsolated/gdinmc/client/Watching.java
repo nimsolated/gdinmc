@@ -153,7 +153,7 @@ public final class Watching {
             CREDIT.drop();
         } else if (CREDIT.held()) {
             // The Owner's own panel asks for frames only while they look at it, and Viewers need them either way.
-            session.requestFrame();
+            session.requestPictureBytes();
             PictureEncoder current = encoder;
             PictureSize maxSize = CREDIT.maxSize();
             int maxBytes = CREDIT.maxBytes();

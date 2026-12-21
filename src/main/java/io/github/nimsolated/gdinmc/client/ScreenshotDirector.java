@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import io.github.nimsolated.gdinmc.ModIdentity;
 import io.github.nimsolated.gdinmc.config.ClientConfig;
@@ -11,8 +12,10 @@ import io.github.nimsolated.gdinmc.editor.ProjectGodotFile;
 import io.github.nimsolated.gdinmc.game.GameBodies;
 import io.github.nimsolated.gdinmc.game.Placement;
 import io.github.nimsolated.gdinmc.monitor.MonitorPanel;
+import io.github.nimsolated.gdinmc.protocol.Messages.FrameShared;
 import io.github.nimsolated.gdinmc.protocol.Messages.FrameSize;
 import io.github.nimsolated.gdinmc.protocol.Messages.ShareState;
+import io.github.nimsolated.gdinmc.watch.WatchLimits;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,8 +65,13 @@ import org.slf4j.Logger;
  *
  * <p>It holds only the checks of the work in progress, so a run stays short. The run gives the test Godot ({@code gdinmc.testGodot}) a
  * project list with the sample project ({@code gdinmc.testProject}), presses the open key, adds the Bridge when asked and waits until the
- * editor's picture arrives in Focus at the window's size. It grows the window to 1920x1080, counts the editor's pictures a second
- * there for 10 seconds and shrinks it back (#115). Then F5 in the editor starts the game (ADR 0006) in two instances,
+ * editor's picture arrives in Focus at the window's size, read back from the Editor Monitor's texture. On Forward+ and Mobile the
+ * editor must then share its pictures on the GPU, its first must read back right and the Editor Monitor must show them (#177). The run
+ * grows the window to 1920x1080, counts the editor's pictures a second there for 10 seconds, none of which may come over the editor's
+ * connection while it shares, and shrinks it back (#115). F9 makes the test probe stop keeping the editor busy, and once the editor
+ * sends nothing, F10 changes the probe's text field: that one frame's picture must arrive, shared on a run that shares. A picture asked
+ * for as Watching asks must then come over the connection and become JPEG tiles within the limit. Then F5 in the editor starts the
+ * game (ADR 0006) in two instances,
  * as the test project's Run Instances asks. An F5 during the editor's first scan of the fresh project starts nothing, so the run
  * presses F5 again every 5 seconds until a game starts. It waits for the sample's Origin marker among the bodies of each game. The
  * marker, at the game's (0, 0, 0), must stand within a thousandth of a block of the centre of the Editor Monitor's panel where
@@ -78,7 +86,7 @@ import org.slf4j.Logger;
  * measurement logs the 2D's shared pictures and the bytes it sent over the view link. A run that picks a renderer measures
  * again at 1920x1080. On Forward+ both games must first share at that size, in pools made for it, and again once the window is back
  * at 1280x720. Then the run kills game 0's process while it shows a shared picture: Minecraft must keep drawing, game 1 must keep
- * sharing, and only game 1's GL objects, its world's and its 2D's, may be left.
+ * sharing, and only game 1's GL objects, its world's and its 2D's, and the editor's may be left.
  *
  * <p>With every other sound source at 0, Minecraft's master volume goes to 1, where the sample's Quiet marker must be down in both
  * games, then back to 0, where it must rise (#157). At noon the sample's Dimmed marker must be down in both games, as their lit
@@ -116,6 +124,10 @@ public final class ScreenshotDirector {
     /** The measurement starts this many ticks into its phase, once a resize has settled. */
     private static final int TICKS_BEFORE_MEASURING = 20;
     private static final int TICKS_TO_MEASURE = 100;
+    /** How long the run counts the editor's pictures a second at 1920x1080 (#115, #177). */
+    private static final int TICKS_TO_COUNT_THE_EDITOR = 200;
+    /** How long the editor must send no picture to count as idle. */
+    private static final int TICKS_IDLE = 20;
     /** How much the marker's pixel must change, red, green and blue together, to count as something else. */
     private static final int OTHER_COLOUR = 90;
     /** The middle of the sample's HudLabel, in the game's window and so in Minecraft's, and the label's background. */
@@ -153,6 +165,8 @@ public final class ScreenshotDirector {
     private static final int TICKS_TO_WAIT_FOR_THE_BLOCKS = 1200;
     private enum Phase {
         WAITING_FOR_THE_GAME, OPENING_THE_WORLD, SETTLING_IN_THE_WORLD, PICKING_THE_PROJECT, ADDING_THE_BRIDGE, WAITING_FOR_THE_PICTURE,
+        WAITING_FOR_THE_EDITOR_SHARE, GROWING_THE_EDITOR, COUNTING_THE_EDITOR_PICTURES, SHRINKING_THE_EDITOR, GOING_IDLE,
+        CHECKING_THE_CHANGE, ENCODING_A_WATCHED_PICTURE,
         STARTING_THE_GAMES, WAITING_FOR_THE_OBJECTS, CHECKING_THE_ORIGIN, CHECKING_THE_SHARE, WAITING_FOR_THE_PICTURES,
         CHECKING_THE_PROOF, CHECKING_THE_MARKER_IN_FRONT, CHECKING_THE_BLOCK_IN_FRONT, CHECKING_THE_HUD, MEASURING,
         WAITING_FOR_A_SHARED_PICTURE,
@@ -195,6 +209,15 @@ public final class ScreenshotDirector {
     /** The window's width before the run resized it, so the wait for new pools does not pass on the old ones. */
     private static int widthBeforeTheResize;
     private static boolean resizedBack;
+    /** The editor's pictures, those of them that came over its connection, and the shared ones shown, when a check began. */
+    private static long editorPicturesBefore;
+    private static long editorBytesBefore;
+    private static long editorSharedBefore;
+    private static long countStartedAt;
+    /** The tick of the phase since which the editor sent no picture. */
+    private static int idleSince;
+    private static PictureEncoder.@Nullable Picture encoded;
+    private static final PictureEncoder WATCH_ENCODER = new PictureEncoder();
 
     private ScreenshotDirector() {
     }
@@ -283,9 +306,108 @@ public final class ScreenshotDirector {
             case WAITING_FOR_THE_PICTURE -> {
                 // G opens the editor in Focus on the Editor Monitor, never on a screen of its own.
                 if (session != null && minecraft.screen instanceof MonitorFocusScreen && EditorMonitor.isOut()
-                        && fitsTheWindow(minecraft, session.latestFrameSize()) && session.latestFrameHasMoreThanOneColour()) {
+                        && fitsTheWindow(minecraft, session.latestFrameSize()) && monitorHasMoreThanOneColour(minecraft)) {
                     LOGGER.info("[screenshots] The editor's picture arrived in Focus at {} after {} frames", session.latestFrameSize(),
                             session.framesReceived());
+                    if (sharesInThisRun()) {
+                        enter(Phase.WAITING_FOR_THE_EDITOR_SHARE);
+                    } else {
+                        resizeTheEditor(minecraft, 1920, 1080, Phase.GROWING_THE_EDITOR);
+                    }
+                }
+            }
+            case WAITING_FOR_THE_EDITOR_SHARE -> {
+                SharedPictures<FrameShared> share = EditorSessions.share();
+                if (share != null && share.proof() == SharedPictures.Proof.FAILED) {
+                    throw failed("The editor's shared pictures failed, the log says why");
+                }
+                if (waitUntil(share != null && share.proof() == SharedPictures.Proof.PASSED && share.picturesShared() > 0,
+                        "the editor's first shared picture on the Editor Monitor")) {
+                    LOGGER.info("[screenshots] The Editor Monitor shows the editor's shared pictures, and their first read back right");
+                    pendingShot = "editor_shared.png";
+                    resizeTheEditor(minecraft, 1920, 1080, Phase.GROWING_THE_EDITOR);
+                }
+            }
+            case GROWING_THE_EDITOR -> {
+                if (waitUntil(minecraft.getWindow().getWidth() == 1920 && fitsTheWindow(minecraft, session.latestFrameSize())
+                        && editorSharesAtTheWindowsSize(minecraft), "the editor's picture at 1920x1080")) {
+                    enter(Phase.COUNTING_THE_EDITOR_PICTURES);
+                }
+            }
+            case COUNTING_THE_EDITOR_PICTURES -> {
+                SharedPictures<FrameShared> share = EditorSessions.share();
+                // The pictures sent over the connection while the new pool was proved arrive first.
+                if (ticksInPhase == TICKS_BEFORE_MEASURING) {
+                    editorPicturesBefore = session.framesReceived();
+                    editorBytesBefore = session.bytePicturesReceived();
+                    editorSharedBefore = share == null ? 0 : share.picturesShared();
+                    countStartedAt = System.nanoTime();
+                } else if (ticksInPhase == TICKS_BEFORE_MEASURING + TICKS_TO_COUNT_THE_EDITOR) {
+                    double seconds = (System.nanoTime() - countStartedAt) / 1e9;
+                    long bytes = session.bytePicturesReceived() - editorBytesBefore;
+                    long shown = (share == null ? 0 : share.picturesShared()) - editorSharedBefore;
+                    LOGGER.info("[screenshots] At {} on {}, {} of the editor's pictures a second reached Minecraft, {} of them over its"
+                                    + " connection, and the Editor Monitor showed {} shared ones a second", session.latestFrameSize(), renderer(),
+                            String.format(Locale.ROOT, "%.1f", (session.framesReceived() - editorPicturesBefore) / seconds), bytes,
+                            String.format(Locale.ROOT, "%.1f", shown / seconds));
+                    if (sharesInThisRun() && (bytes > 0 || shown == 0)) {
+                        throw failed("While the editor shared its pictures, %d came over its connection and %d shared ones showed"
+                                .formatted(bytes, shown));
+                    }
+                    resizeTheEditor(minecraft, 1280, 720, Phase.SHRINKING_THE_EDITOR);
+                }
+            }
+            case SHRINKING_THE_EDITOR -> {
+                if (waitUntil(minecraft.getWindow().getWidth() == 1280 && fitsTheWindow(minecraft, session.latestFrameSize()),
+                        "the editor's picture back at 1280x720")) {
+                    // The test probe stops keeping the editor busy.
+                    press(minecraft, GLFW.GLFW_KEY_F9);
+                    editorPicturesBefore = session.framesReceived();
+                    idleSince = 0;
+                    enter(Phase.GOING_IDLE);
+                }
+            }
+            case GOING_IDLE -> {
+                if (session.framesReceived() != editorPicturesBefore) {
+                    editorPicturesBefore = session.framesReceived();
+                    idleSince = ticksInPhase;
+                }
+                if (waitUntil(ticksInPhase - idleSince >= TICKS_IDLE, "the editor to go idle")) {
+                    editorBytesBefore = session.bytePicturesReceived();
+                    // The probe adds an x to its text field, and the editor draws that one frame.
+                    press(minecraft, GLFW.GLFW_KEY_F10);
+                    enter(Phase.CHECKING_THE_CHANGE);
+                }
+            }
+            case CHECKING_THE_CHANGE -> {
+                // Shared, its copy reaches the GPU only with the next frame, which the Bridge draws for an idle editor.
+                if (waitUntil(session.framesReceived() > editorPicturesBefore, "the picture of a change on an idle editor")) {
+                    boolean shared = session.bytePicturesReceived() == editorBytesBefore;
+                    if (sharesInThisRun() && !shared) {
+                        throw failed("The picture of a change on an idle editor came over its connection, not shared");
+                    }
+                    LOGGER.info("[screenshots] The picture of a change on an idle editor came {} within {} ticks",
+                            shared ? "shared" : "over its connection", ticksInPhase);
+                    press(minecraft, GLFW.GLFW_KEY_F9);
+                    editorBytesBefore = session.bytePicturesReceived();
+                    enter(Phase.ENCODING_A_WATCHED_PICTURE);
+                }
+            }
+            case ENCODING_A_WATCHED_PICTURE -> {
+                // As Watching does for Viewers: while the editor shares, it asks for one picture over the connection at a time.
+                session.requestPictureBytes();
+                if (encoded == null && session.bytePicturesReceived() > editorBytesBefore) {
+                    WATCH_ENCODER.encode(session, WatchLimits.DEFAULT.maxSize(), WatchLimits.DEFAULT.maxBytes(), picture -> {
+                        encoded = picture;
+                        return true;
+                    });
+                }
+                if (waitUntil(encoded != null, "the editor's picture as JPEG tiles for Viewers")) {
+                    if (encoded.bytes() > WatchLimits.DEFAULT.maxBytes()) {
+                        throw failed("The editor's JPEG tiles have %d bytes, over the limit".formatted(encoded.bytes()));
+                    }
+                    LOGGER.info("[screenshots] Viewers would get the editor's picture at {}x{} in {} tiles of {} bytes at quality {}",
+                            encoded.size().width(), encoded.size().height(), encoded.tiles().size(), encoded.bytes(), encoded.quality());
                     press(minecraft, GLFW.GLFW_KEY_F5);
                     presses = 1;
                     enter(Phase.STARTING_THE_GAMES);
@@ -457,12 +579,13 @@ public final class ScreenshotDirector {
                 long shared = GameViewRenderer.picturesShared(1) - sharedBefore;
                 int gameOnesObjects = GameViewRenderer.sharedObjects(1) + GameScreen.sharedObjects(1);
                 if (waitUntil(GamePlay.view(0) == null && GameViewRenderer.sharedObjects(0) == 0 && GameScreen.sharedObjects(0) == 0
-                        && SharedPictures.liveObjects() == gameOnesObjects && shared >= AFTER_THE_KILL
+                        && SharedPictures.liveObjects() == gameOnesObjects + editorSharedObjects() && shared >= AFTER_THE_KILL
                         && framesDrawn - framesBefore >= AFTER_THE_KILL, "game 0 to end after its process was killed and leave only game"
-                        + " 1's GL objects, %d of %d, while game 1 keeps sharing, %d pictures since".formatted(gameOnesObjects,
-                        SharedPictures.liveObjects(), shared))) {
+                        + " 1's and the editor's GL objects, %d and %d of %d, while game 1 keeps sharing, %d pictures since".formatted(
+                        gameOnesObjects, editorSharedObjects(), SharedPictures.liveObjects(), shared))) {
                     LOGGER.info("[screenshots] Game 0 ended when its process was killed, Minecraft drew {} frames since, game 1 shared {}"
-                            + " pictures and holds the only {} GL objects left", framesDrawn - framesBefore, shared, SharedPictures.liveObjects());
+                            + " pictures and holds {} GL objects, the editor's pool the other {}", framesDrawn - framesBefore, shared,
+                            gameOnesObjects, editorSharedObjects());
                     KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
                     enter(Phase.FOCUS_TO_STOP);
                 }
@@ -475,9 +598,10 @@ public final class ScreenshotDirector {
             }
             case STOPPING -> {
                 if (waitUntil(!GamePlay.playing() && GamePlay.bodies(0) == null && GamePlay.bodies(1) == null
-                        && !GameViewRenderer.showing(0) && !GameViewRenderer.showing(1) && SharedPictures.liveObjects() == 0,
+                        && !GameViewRenderer.showing(0) && !GameViewRenderer.showing(1)
+                        && SharedPictures.liveObjects() == editorSharedObjects(),
                         "F8 to stop both games and clear their bodies, pictures and %d shared GL objects".formatted(
-                                SharedPictures.liveObjects()))) {
+                                SharedPictures.liveObjects() - editorSharedObjects()))) {
                     LOGGER.info("[screenshots] F8 stopped both games, and their bodies, pictures and shared GL objects are gone");
                     enter(Phase.REMOVING_THE_AUTOLOAD);
                 }
@@ -662,6 +786,48 @@ public final class ScreenshotDirector {
             // Play ended Focus, so G brings it back for F8.
             KeyMapping.click(KeyMappings.OPEN_EDITOR.getKey());
             enter(Phase.FOCUS_TO_STOP);
+        }
+    }
+
+    private static void resizeTheEditor(Minecraft minecraft, int width, int height, Phase next) {
+        GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), width, height);
+        enter(next);
+    }
+
+    /** The GL objects of the editor's pool, which stays while the editor runs. */
+    private static int editorSharedObjects() {
+        SharedPictures<FrameShared> share = EditorSessions.share();
+        return share == null ? 0 : share.objects();
+    }
+
+    /** Whether, on a run that shares, the editor shares in a pool made for the window's size. */
+    private static boolean editorSharesAtTheWindowsSize(Minecraft minecraft) {
+        SharedPictures<FrameShared> share = EditorSessions.share();
+        return !sharesInThisRun() || share != null && share.proof() == SharedPictures.Proof.PASSED
+                && share.poolWidth() >= minecraft.getMainRenderTarget().width && share.poolHeight() >= minecraft.getMainRenderTarget().height;
+    }
+
+    /**
+     * Whether the Editor Monitor's texture holds more than one colour. Pictures over the connection and shared ones both end there, and a
+     * shared editor sends no more of the first kind, so the run reads the texture back.
+     */
+    private static boolean monitorHasMoreThanOneColour(Minecraft minecraft) {
+        EditorTexture texture = EditorSessions.texture(minecraft);
+        if (texture.width() == 0) {
+            return false;
+        }
+        try (NativeImage image = new NativeImage(texture.width(), texture.height(), false)) {
+            RenderSystem.bindTexture(texture.getId());
+            image.downloadTexture(0, false);
+            int first = image.getPixelRGBA(0, 0);
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    if (image.getPixelRGBA(x, y) != first) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 

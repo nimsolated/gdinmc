@@ -14,19 +14,30 @@ public final class ProjectGodotFile {
     private static final String AUTOLOAD_SECTION = "[autoload]";
     private static final String ENABLED = "enabled=";
     private static final String NAME = "config/name=";
+    private static final String RENDERING_METHOD = "renderer/rendering_method=";
 
     private ProjectGodotFile() {
     }
 
     /** The project's name from its [application] section, or null. */
     static @Nullable String name(String text) {
+        return value(text, "[application]", NAME);
+    }
+
+    /** The project's rendering method on desktop, such as forward_plus or gl_compatibility. Godot's default is forward_plus. */
+    static String renderingMethod(String text) {
+        String method = value(text, "[rendering]", RENDERING_METHOD);
+        return method == null ? "forward_plus" : method;
+    }
+
+    private static @Nullable String value(String text, String wantedSection, String key) {
         String section = "";
         for (String line : text.split("\\R")) {
             String trimmed = line.strip();
             if (trimmed.startsWith("[")) {
                 section = trimmed;
-            } else if (section.equals("[application]") && trimmed.startsWith(NAME)) {
-                return unquote(trimmed.substring(NAME.length()));
+            } else if (section.equals(wantedSection) && trimmed.startsWith(key)) {
+                return unquote(trimmed.substring(key.length()));
             }
         }
         return null;

@@ -1,6 +1,7 @@
 package io.github.nimsolated.gdinmc.editor;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -30,17 +31,29 @@ public final class GodotLauncher {
             boolean gamesDrawWithD3D12) throws IOException {
         Files.createDirectories(logFile.getParent());
         List<String> command = command(godotExecutable, project, System.getProperty("os.name"));
-        String renderer = System.getProperty("gdinmc.testRenderer", "");
-        if (testRun && !renderer.isEmpty()) {
+        String renderer = testRun ? System.getProperty("gdinmc.testRenderer", "") : "";
+        if (!renderer.isEmpty()) {
             // The test project uses Compatibility. A run can pick Forward+ or Mobile, and CI also runs Forward+ on Mesa's software Vulkan.
             command.addAll(List.of("--rendering-method", renderer));
         }
+        String method = renderer.isEmpty()
+                ? ProjectGodotFile.renderingMethod(Files.readString(project.resolve("project.godot"), StandardCharsets.UTF_8))
+                : renderer;
+        command.addAll(editorDriver(gamesDrawWithD3D12, method));
         ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(project.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile());
         putConnection(builder.environment(), port, gamePort, token, testRun, gamesDrawWithD3D12);
         return builder.start();
+    }
+
+    /**
+     * The editor draws with D3D12 along with its games, so it shares its pictures too, unless it draws on Compatibility, which has no
+     * RenderingDevice.
+     */
+    static List<String> editorDriver(boolean drawWithD3D12, String renderingMethod) {
+        return drawWithD3D12 && !renderingMethod.equals("gl_compatibility") ? List.of("--rendering-driver", "d3d12") : List.of();
     }
 
     /**

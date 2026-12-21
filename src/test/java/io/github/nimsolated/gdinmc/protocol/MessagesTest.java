@@ -68,6 +68,7 @@ class MessagesTest {
     @Test
     void frameCreditMatchesTheExample() {
         assertArrayEquals(examples.get("frame_credit"), bytes(Messages.encodeFrameCredit()));
+        assertArrayEquals(examples.get("frame_bytes_credit"), bytes(Messages.encodeFrameBytesCredit()));
     }
 
     @Test
@@ -205,6 +206,11 @@ class MessagesTest {
         assertEquals(List.of(5, 2, 3, 4, 2, 1, 1280, 720), List.of(canvas.generation(), canvas.slot(), canvas.x(), canvas.y(), canvas.width(),
                 canvas.height(), canvas.windowWidth(), canvas.windowHeight()));
         assertArrayEquals(shared.digest(), canvas.digest());
+        Messages.FrameShared frame = Messages.decodeFrameShared(payload("frame_shared"));
+        assertEquals(List.of(5, 2, 640, 360), List.of(frame.generation(), frame.slot(), frame.width(), frame.height()));
+        assertArrayEquals(shared.digest(), frame.digest());
+        ByteBuffer framePayload = payload("frame_shared");
+        assertThrows(ProtocolException.class, () -> Messages.decodeFrameShared(framePayload.slice(0, framePayload.remaining() - 1)));
         ByteBuffer canvasPayload = payload("canvas_shared");
         assertThrows(ProtocolException.class, () -> Messages.decodeCanvasShared(canvasPayload.slice(0, canvasPayload.remaining() - 1)));
         assertArrayEquals(examples.get("share_result"), bytes(Messages.encodeShareResult(Messages.POOL_CANVAS, 5, false, "GL read other bytes")));

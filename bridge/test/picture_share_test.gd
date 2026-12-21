@@ -64,3 +64,13 @@ func test_headless_the_game_says_why_it_cannot_share() -> void:
 	assert_int(answer[0][BridgeProtocol.LENGTH_BYTES]).is_equal(BridgeProtocol.MessageType.SHARE_STATE)
 	assert_int(answer[0][BridgeProtocol.HEADER_BYTES]).is_equal(BridgeProtocol.PoolId.CANVAS)
 	assert_int(answer[0][BridgeProtocol.HEADER_BYTES + 1]).is_equal(0)
+
+
+func test_only_the_editor_s_picture_waits_for_a_slot_of_a_sharing_pool() -> void:
+	for pool_id: int in [BridgeProtocol.PoolId.EDITOR, BridgeProtocol.PoolId.CANVAS]:
+		var share := PictureShare.new(func(_bytes: PackedByteArray) -> void: pass, pool_id)
+		share._state = PictureShare.State.SHARING
+		share._slots = PictureSlots.new(1)
+		assert_bool(share.is_full()).is_false()
+		share._slots.take()
+		assert_bool(share.is_full()).is_equal(pool_id == BridgeProtocol.PoolId.EDITOR)
