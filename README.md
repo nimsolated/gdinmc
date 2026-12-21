@@ -608,7 +608,7 @@ what changed. Without CMake the build warns and the jar has no native library, s
 With `-Pgdinmc.prebuiltNative` the build uses the libraries already in that folder, as CI does with the ones its `native` job builds.
 
 The jar is written to `build/libs/gdinmc-<version>.jar`. The version inside the jar, and in its Bridge's `plugin.cfg`, ends
-in the commit's time in UTC, as in `0.1.0.202612181030`, so NeoForge loads the newest of several GDinMC jars.
+in the commit's time in UTC, as in `0.2.0.202612210500`, so NeoForge loads the newest of several GDinMC jars.
 
 ## Test
 
