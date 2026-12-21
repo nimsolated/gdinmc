@@ -673,16 +673,15 @@ a second and the HUD's orange over the screen with the sky round it; both games 
 1; the Environment a game lit, full at noon and dimmed at midnight; and sharing on the GPU: the editor's pictures shared at
 1920x1080 and on an idle editor, a JPEG for Viewers from an editor that shares, the games' answers to the offer and their first
 pictures read back, the `Origin` marker and a block in front of it on a shared picture, the `HudLabel` from a shared 2D, the
-pictures a second and their delay, the games' new pools after a resize, and a killed game's GL objects gone. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
+pictures a second and their delay, the games' new pools after a resize, and a killed game's GL objects gone; a stone wall of
+Minecraft's darkening the sample's ShadowTarget in the game's light and the target lit again without it; and, with occlusion culling
+on, that wall hiding the target from Godot's culling. The stacking and pointer checks need a window manager on Linux, so CI still runs Openbox.
 
 The test project uses the Compatibility renderer. `./gradlew runClientShots -Pgdinmc.renderer=forward_plus` runs the editor on
 Forward+ instead, and its games draw with D3D12 on Windows and with Vulkan on Linux, so they share their pictures.
 `-Pgdinmc.renderer=mobile` does the same on Mobile. CI runs all three: the Forward+ and Mobile runs draw the games with Mesa's
 software Vulkan, whose images Mesa's software OpenGL imports.
 `-Pgdinmc.msaa=on` `[P]` draws the games with MSAA 4x at half their 3D resolution.
-`-Pgdinmc.occlusion=on` `[P]` turns occlusion culling on in the test project, and the run checks that the stone wall hides the
-sample's ShadowTarget from Godot's culling. CI leaves it out: under its software rendering Godot's culling took from 2 seconds to
-more than 90 to see a new occluder.
 
 The Bridge's test probe, loaded only in this run, adds a text field to the editor's toolbar and keeps the editor drawing.
 

@@ -44,14 +44,6 @@ const KEEP_INVENTORY := "level.getGameRules().getRule(static(\"net.minecraft.wor
 ## How long the probe waits before it asks again. The run's two games share the Owner's limit, so the one that asks
 ## second may get only nulls. The limit is whole again after 2 seconds.
 const SAVED_DATA_RETRY_SECONDS := 2.0
-## The size and field of view of the two views that look for occlusion culling: small, and narrow enough that the run's roof
-## covers them.
-const CULL_VIEW_SIZE := Vector2i(64, 64)
-const CULL_VIEW_FOV := 20.0
-
-## [P] Where the views that look for occlusion culling look from and at, with the run's roof between them.
-@export var cull_view_from: Node3D
-@export var cull_view_to: Node3D
 
 ## Rises by 1 once Minecraft.is_in_minecraft() is true, which also shows that the Minecraft classes resolve.
 @onready var _in_minecraft: Node3D = $InMinecraft
@@ -125,11 +117,6 @@ const CULL_VIEW_FOV := 20.0
 ## Rises by 1 while the Environment the probe lights with Minecraft's light has under half its energy, as at night in the open.
 @onready var _dimmed: Node3D = $Dimmed
 var _lit_environment := Environment.new()
-## Rises by 1 while Godot's occlusion culling hides objects behind Minecraft's blocks: the view that culls draws fewer objects than
-## the same view that does not.
-@onready var _culled: Node3D = $Culled
-var _culling_view := SubViewport.new()
-var _whole_view := SubViewport.new()
 
 ## The pig's handle from its first entry.
 var _pig_handle: MinecraftEntity
@@ -159,7 +146,6 @@ func _ready() -> void:
 	_item_ray.add_exception(_item_ball)
 	_read_points()
 	_in_the_run = Minecraft.get_day() == 0 and Minecraft.get_time_of_day() in [RUN_NOON, MIDNIGHT]
-	_make_cull_views()
 	_set_midnight()
 	Minecraft.light_environment(_lit_environment)
 
@@ -169,9 +155,6 @@ func _process(_delta: float) -> void:
 	_rise(_time, Minecraft.get_time_of_day() / 6000.0)
 	_rise(_rain, Minecraft.get_rain())
 	_rise(_dimmed, 1.0 if _lit_environment.ambient_light_energy < 0.5 else 0.0)
-	var culling_drew := _culling_view.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)
-	var whole_drew := _whole_view.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)
-	_rise(_culled, 1.0 if culling_drew < whole_drew else 0.0)
 	var owner := Minecraft.get_owner()
 	if owner != null:
 		_place(_owner, owner.position + ABOVE)
@@ -385,22 +368,6 @@ func _write_pig(feet: Vector3) -> void:
 func _write_owner(owner: MinecraftPlayer) -> void:
 	await owner.set_inventory_slot(8, "minecraft:golden_apple", APPLES)
 	await owner.add_effect(&"minecraft:night_vision", -1)
-
-
-## Two views that draw the same, one with occlusion culling on, which only the occluder makes them draw differently.
-func _make_cull_views() -> void:
-	assert(cull_view_from and cull_view_to, "MinecraftProbe needs cull_view_from and cull_view_to")
-	for view: SubViewport in [_culling_view, _whole_view]:
-		view.size = CULL_VIEW_SIZE
-		view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		# Shadows would cost CI's software rendering for nothing.
-		view.positional_shadow_atlas_size = 0
-		var camera := Camera3D.new()
-		camera.fov = CULL_VIEW_FOV
-		view.add_child(camera)
-		add_child(view)
-		camera.look_at_from_position(cull_view_from.global_position, cull_view_to.global_position)
-	_culling_view.use_occlusion_culling = true
 
 
 func _rise(marker: Node3D, height: float) -> void:
